@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { createServer } from "node:http";
 import { test } from "node:test";
 import { fauxAssistantMessage, fauxToolCall, startPi } from "../../../test/harness.mts";
@@ -66,3 +68,26 @@ test("a long page is cut, with the whole page saved to a file to read the rest f
 	assert.match(text, /^line 1\n[^]*\nline 2000\n\n\[Cut at 2000 of 3000 lines [^\]]*read it from line 2001 for the rest\.\]$/);
 	assert.equal(readFileSync(details.file, "utf8"), pages["/long"][1]);
 });
+
+// Another extension's search tool, kept off until it's needed, as pi-web-access does
+const search = join(mkdtempSync(join(tmpdir(), "search-")), "search.ts");
+writeFileSync(
+	search,
+	`export default (pi) => {
+	pi.registerTool({ name: "web_search", label: "Search", description: "Search the web", parameters: { type: "object", properties: {} }, execute: async () => ({ content: [] }) });
+	pi.on("session_start", () => pi.setActiveTools(pi.getActiveTools().filter((name) => name !== "web_search")));
+};`,
+);
+
+for (const [withSearch, shown, hidden] of [[false, "There is no web search.", "Use web_search only"], [true, "Use web_search only for open-ended questions", "There is no web search."]] as const) {
+	test(`${withSearch ? "with" : "without"} a web_search tool, Pi is told ${withSearch ? "to search only when fetching can't find it" : "there's no search"}`, async () => {
+		let prompt = "";
+		// The system prompt travels in the request's messages
+		const reply = (context: any) => ((prompt = JSON.stringify(context.messages)), fauxAssistantMessage("Hi."));
+		const pi = await startPi({ extensions: withSearch ? [...extensions, search] : extensions, replies: [reply] });
+		await pi.session.prompt("hi");
+		assert.ok(prompt.includes(shown));
+		assert.ok(!prompt.includes(hidden));
+		await pi.dispose();
+	});
+}
