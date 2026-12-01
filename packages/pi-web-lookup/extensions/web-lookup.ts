@@ -75,6 +75,10 @@ const rawGitHub = (url: URL) => {
 	return blob ? new URL(`https://raw.githubusercontent.com/${blob[1]}/${blob[2]}`) : url;
 };
 
+const NO_SEARCH = "There is no web search. When you know the site but not the page, fetch its /llms.txt (an index of its docs pages) or /sitemap.xml first, then the page you need.";
+// With a search extension such as pi-web-access as well, search stays for what fetching can't find
+const WITH_SEARCH = "Fetch pages on sites you know directly instead of searching: when you know the site but not the page, fetch its /llms.txt (an index of its docs pages) or /sitemap.xml first, then the page you need. Use web_search only for open-ended questions, or when fetching doesn't find it.";
+
 export default function (pi: ExtensionAPI) {
 	pi.registerTool({
 		name: "web_fetch",
@@ -83,7 +87,7 @@ export default function (pi: ExtensionAPI) {
 			"Fetch a web page and return it as markdown (HTML is converted; text, markdown and JSON come back as they are). Long pages are cut, with the full text saved to a file you can read.",
 		promptSnippet: "Fetch a URL and read it as markdown",
 		promptGuidelines: [
-			"There is no web search. When you know the site but not the page, fetch its /llms.txt (an index of its docs pages) or /sitemap.xml first, then the page you need.",
+			NO_SEARCH,
 			"For papers and facts, fetch a search API that needs no key, such as api.crossref.org/works?query=..., export.arxiv.org/api/query?search_query=... or en.wikipedia.org/w/api.php?action=query&list=search&srsearch=...&format=json.",
 			"Search engines' results pages (Google, DuckDuckGo, Brave, Ecosia, Yahoo) are blocked, so don't fetch them.",
 			"For GitHub, use the gh CLI through bash when it's installed; otherwise fetch api.github.com, which needs no key.",
@@ -121,5 +125,11 @@ export default function (pi: ExtensionAPI) {
 			const note = `\n\n[Cut at ${cut.outputLines} of ${cut.totalLines} lines (${formatSize(cut.totalBytes)}). The full page is in ${file}; read it from line ${cut.outputLines + 1} for the rest.]`;
 			return { content: [{ type: "text", text: cut.content + note }], details: { url: response.url, file } };
 		},
+	});
+
+	pi.on("before_agent_start", async (event) => {
+		const guidelines = event.systemPromptOptions.toolGuidelines;
+		// Registered is enough: pi-web-access keeps web_search off until Pi asks for it with web_enable
+		if (guidelines.web_fetch && pi.getAllTools().some((tool) => tool.name === "web_search")) guidelines.web_fetch = guidelines.web_fetch.map((line) => (line === NO_SEARCH ? WITH_SEARCH : line));
 	});
 }
