@@ -101,8 +101,14 @@ export default function (pi: ExtensionAPI) {
 			if (!response.ok) throw new Error(`${response.status} ${response.statusText} from ${url}`);
 			const type = response.headers.get("content-type") ?? "";
 			if (!/^text\/|json|xml|javascript/.test(type) && type) throw new Error(`${url} is ${type.split(";")[0]}, which can't be read as text`);
-			if (Number(response.headers.get("content-length")) > MAX_DOWNLOAD) throw new Error(`${url} is larger than ${formatSize(MAX_DOWNLOAD)}`);
-			const body = await response.text();
+			// Counted while it downloads, since a streamed response doesn't say its size up front
+			const chunks: Uint8Array[] = [];
+			let size = 0;
+			for await (const chunk of response.body ?? []) {
+				if ((size += chunk.length) > MAX_DOWNLOAD) throw new Error(`${url} is larger than ${formatSize(MAX_DOWNLOAD)}`);
+				chunks.push(chunk);
+			}
+			const body = Buffer.concat(chunks).toString("utf8");
 			const html = /html/.test(type) || (!type && /^\s*<(!doctype|html)/i.test(body));
 			const text = html ? toMarkdown(body, response.url) : /json/.test(type) ? indented(body) : /<(urlset|sitemapindex)\b/.test(body) ? sitemap(body) : body;
 			const cut = truncateHead(text);

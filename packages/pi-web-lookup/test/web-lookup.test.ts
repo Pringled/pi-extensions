@@ -20,6 +20,12 @@ const pages: Record<string, [string, string]> = {
 
 async function fetchPage(path: string) {
 	const server = createServer((req, res) => {
+		// Streamed without a content-length, so only counting while it downloads catches it
+		if (req.url === "/huge") {
+			res.writeHead(200, { "content-type": "text/plain" });
+			for (let i = 0; i < 11; i++) res.write("x".repeat(1024 * 1024));
+			return res.end();
+		}
 		// Like Wikipedia, which turns away clients that pretend to be a browser
 		if (req.url === "/wiki" && req.headers["user-agent"]?.startsWith("Mozilla")) return res.writeHead(429).end();
 		const page = req.url === "/wiki" ? pages["/notes.md"] : pages[req.url ?? ""];
@@ -47,6 +53,7 @@ for (const [path, expected] of [
 	["/missing", /^404 Not Found/],
 	["/sitemap.xml", /^https:\/\/a\.dev\/\nhttps:\/\/a\.dev\/docs$/],
 	["/wiki", /^# Notes/],
+	["/huge", /is larger than 10/],
 	["/api.json", /^\{\n "items": \[\n  \{\n   "title": "paper 0"\n  \},[^]*\[Cut at/],
 ] as const) {
 	test(`${path} comes back as ${expected}`, async () => {
