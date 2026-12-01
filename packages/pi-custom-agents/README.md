@@ -26,6 +26,7 @@ Review this branch against main for bugs. $ARGUMENTS
 - `/agent review` runs it in the background while you keep working. `/agent review focus on the auth code` puts the rest where the prompt says `$ARGUMENTS`, or after the prompt when it doesn't.
 - `/agent <prompt>` runs any other prompt the same way, with the model you're on.
 - `/agent` on its own lists your agents.
+- `--model <model>` and `--fork` before the name or prompt override the agent's model and context for one run, for example `/agent --model github-copilot/gpt-6.1-terra review` or `/agent --fork try the other approach`. Pi matches model names loosely, so `--model sonnet:high` works too.
 
 By default, an agent starts without any context. For an agent that should have the conversation's context, add `context: fork` to its frontmatter:
 

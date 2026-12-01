@@ -207,13 +207,21 @@ export default function (pi: ExtensionAPI) {
 	});
 
 	pi.registerCommand("agent", {
-		description: "Run an agent from ~/.pi/agent/agents, or any prompt, in the background: /agent <name> [arguments] or /agent <prompt>",
+		description: "Run an agent from ~/.pi/agent/agents, or any prompt, in the background: /agent [--model <model>] [--fork] <name> [arguments] or <prompt>",
 		getArgumentCompletions: (prefix) => {
 			const matches = agents().filter((agent) => agent.name.startsWith(prefix.trim()));
 			return matches.length ? matches.map((agent) => ({ value: agent.name, label: agent.name, description: agent.description })) : null;
 		},
-		handler: async (args, ctx) => {
-			const [first = "", ...rest] = args.trim().split(/\s+/);
+		handler: async (line, ctx) => {
+			// Leading --model <model> and --fork apply to this run, over what the agent's file says
+			let args = line.trim();
+			let model: string | undefined;
+			let forked = false;
+			for (let flag; (flag = /^(?:--model\s+(\S+)|--fork)(?:\s+|$)/.exec(args)); args = args.slice(flag[0].length)) {
+				if (flag[1]) model = flag[1];
+				else forked = true;
+			}
+			const [first = "", ...rest] = args.split(/\s+/);
 			if (!first) {
 				const list = agents().map((agent) => `${agent.name}${agent.description ? ` · ${agent.description}` : ""}`);
 				return ctx.ui.notify(list.length ? `Agents:\n${list.join("\n")}` : `No agents yet: add a markdown file to ${join(getAgentDir(), "agents")}`, "info");
@@ -223,9 +231,10 @@ export default function (pi: ExtensionAPI) {
 			const current = ctx.model && `${ctx.model.provider}/${ctx.model.id}`;
 			const label = agent ? named(args) : prompted(args);
 			const prompt = agent ? fill(agent.prompt, rest.join(" ")) : args.trim();
-			const fork = agent?.context === "fork" ? ctx.sessionManager.getSessionFile() : undefined;
-			if (agent?.context === "fork" && !fork) return ctx.ui.notify(`${label} starts from this conversation, which isn't saved`, "warning");
-			void run(ctx, label, prompt, agent?.model ?? current, undefined, fork).then(({ id, text, failed, time }) =>
+			forked ||= agent?.context === "fork";
+			const fork = forked ? ctx.sessionManager.getSessionFile() : undefined;
+			if (forked && !fork) return ctx.ui.notify(`${label} starts from this conversation, which isn't saved`, "warning");
+			void run(ctx, label, prompt, model ?? agent?.model ?? current, undefined, fork).then(({ id, text, failed, time }) =>
 				pi.sendMessage(
 					{
 						customType: "subagent",
