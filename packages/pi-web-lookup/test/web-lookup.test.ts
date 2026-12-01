@@ -4,7 +4,7 @@ import { createServer } from "node:http";
 import { test } from "node:test";
 import { fauxAssistantMessage, fauxToolCall, startPi } from "../../../test/harness.mts";
 
-const extensions = ["packages/pi-webpage/extensions/webpage.ts"];
+const extensions = ["packages/pi-web-lookup/extensions/web-lookup.ts"];
 const pages: Record<string, [string, string]> = {
 	"/page": [
 		"text/html",

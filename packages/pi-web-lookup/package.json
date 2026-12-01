@@ -1,10 +1,10 @@
 {
-  "name": "pi-webpage",
+  "name": "pi-web-lookup",
   "version": "0.1.0",
   "license": "MIT",
   "author": "Thomas van Dongen",
   "type": "module",
-  "homepage": "https://github.com/pringled/pi-extensions/tree/main/packages/pi-webpage#readme",
+  "homepage": "https://github.com/pringled/pi-extensions/tree/main/packages/pi-web-lookup#readme",
   "bugs": {
     "url": "https://github.com/pringled/pi-extensions/issues"
   },
@@ -13,7 +13,7 @@
     "README.md",
     "LICENSE"
   ],
-  "description": "Lets Pi read web pages as markdown, with no API key",
+  "description": "Lets Pi look things up on the web with no search API key: docs, pricing, papers and any URL, as markdown",
   "keywords": [
     "pi-package",
     "pi",
@@ -25,11 +25,11 @@
   "repository": {
     "type": "git",
     "url": "git+https://github.com/pringled/pi-extensions.git",
-    "directory": "packages/pi-webpage"
+    "directory": "packages/pi-web-lookup"
   },
   "pi": {
     "extensions": [
-      "./extensions/webpage.ts"
+      "./extensions/web-lookup.ts"
     ]
   },
   "peerDependencies": {

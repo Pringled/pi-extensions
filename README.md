@@ -42,7 +42,7 @@ A set of extensions that make [Pi](https://pi.dev) nicer to use. They're minimal
 | [`pi-checkpoints`](packages/pi-checkpoints) | Rewind the files Pi edited along with the conversation. | [![npm](https://img.shields.io/npm/v/pi-checkpoints)](https://www.npmjs.com/package/pi-checkpoints) |
 | [`pi-feedback`](packages/pi-feedback) | Give Pi feedback on its changes: comment on lines in a GitHub-style browser view and send them back. | [![npm](https://img.shields.io/npm/v/pi-feedback)](https://www.npmjs.com/package/pi-feedback) |
 | [`pi-model-pick`](packages/pi-model-pick) | A model picker with favorite and recent models first. | [![npm](https://img.shields.io/npm/v/pi-model-pick)](https://www.npmjs.com/package/pi-model-pick) |
-| [`pi-webpage`](packages/pi-webpage) | Lets Pi read web pages as markdown, with no API key. | [![npm](https://img.shields.io/npm/v/pi-webpage)](https://www.npmjs.com/package/pi-webpage) |
+| [`pi-web-lookup`](packages/pi-web-lookup) | Lets Pi look things up on the web with no search API key, reading pages as markdown. | [![npm](https://img.shields.io/npm/v/pi-web-lookup)](https://www.npmjs.com/package/pi-web-lookup) |
 
 <details>
 <summary>Demos</summary>
@@ -128,7 +128,7 @@ pi install npm:pi-custom-agents
 pi install npm:pi-checkpoints
 pi install npm:pi-feedback
 pi install npm:pi-model-pick
-pi install npm:pi-webpage
+pi install npm:pi-web-lookup
 pi install npm:pi-next-prompt
 pi install npm:pi-away
 pi install npm:pi-heads-up

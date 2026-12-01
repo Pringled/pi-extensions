@@ -8,7 +8,7 @@ const TIMEOUT_MS = 30_000;
 const MAX_DOWNLOAD = 10 * 1024 * 1024;
 // Some sites turn away clients that don't look like a browser, and others (Wikipedia) the ones that pretend to be one
 const BROWSER = "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130 Safari/537.36";
-const HONEST = "pi-webpage (+https://github.com/pringled/pi-extensions)";
+const HONEST = "pi-web-lookup (+https://github.com/pringled/pi-extensions)";
 
 const ENTITIES: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " ", mdash: "—", ndash: "–", hellip: "…", rsquo: "’", lsquo: "‘", rdquo: "”", ldquo: "“", copy: "©" };
 const decode = (text: string) =>
@@ -109,7 +109,7 @@ export default function (pi: ExtensionAPI) {
 			// A first line longer than the whole limit, such as minified code, is cut within the line
 			if (cut.firstLineExceedsLimit) cut.content = text.slice(0, cut.maxBytes);
 			if (!cut.truncated) return { content: [{ type: "text", text: text || `(the page has no text${html ? "; it probably needs JavaScript to show its content" : ""})` }], details: { url: response.url } };
-			const file = join(mkdtempSync(join(tmpdir(), "pi-webpage-")), "page.md");
+			const file = join(mkdtempSync(join(tmpdir(), "pi-web-lookup-")), "page.md");
 			writeFileSync(file, text);
 			const note = `\n\n[Cut at ${cut.outputLines} of ${cut.totalLines} lines (${formatSize(cut.totalBytes)}). The full page is in ${file}; read it from line ${cut.outputLines + 1} for the rest.]`;
 			return { content: [{ type: "text", text: cut.content + note }], details: { url: response.url, file } };
