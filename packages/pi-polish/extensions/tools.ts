@@ -376,12 +376,17 @@ class DiffView implements Component {
 		path = "",
 	) {
 		const palette = (this.palette = paletteFor(theme));
-		// Highlight all bodies as one snippet so multi-line strings and docstrings color correctly
+		// Highlight each side of the diff as one snippet so multi-line strings and docstrings color correctly
 		const bodies = lines.map((line) => (/^[+\- ]\s*\d*\s(.*)$/.exec(line)?.[1] ?? line.slice(1)).replace(/\t/g, "    "));
-		const code = bodies.join("\n");
 		const lang = getLanguageFromPath(path);
-		const highlighted = shikiLines(code, path, palette) ?? (lang ? highlightCode(code, lang) : []);
-		this.highlighted = highlighted.length === bodies.length ? highlighted : bodies.map((b) => theme.fg("toolTitle", b));
+		const side = (skip: string) => {
+			const index = lines.flatMap((line, i) => (line[0] === skip ? [] : [i]));
+			const code = index.map((i) => bodies[i]).join("\n");
+			const highlighted = shikiLines(code, path, palette) ?? (lang ? highlightCode(code, lang) : []);
+			return highlighted.length === index.length ? new Map(index.map((i, k) => [i, highlighted[k]])) : undefined;
+		};
+		const [before, after] = [side("+"), side("-")];
+		this.highlighted = bodies.map((b, i) => (lines[i][0] === "-" ? before : after)?.get(i) ?? theme.fg("toolTitle", b));
 
 		// Pair each run of removed lines with the added run right after it, line by line, and mark the changed words
 		for (let i = 0; i < lines.length; ) {
