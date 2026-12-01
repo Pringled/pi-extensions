@@ -61,6 +61,13 @@ A set of extensions that make [Pi](https://pi.dev) nicer to use. They're minimal
   <img src="https://raw.githubusercontent.com/Pringled/pi-extensions/main/assets/images/pi-custom-agents-light.gif" alt="pi-custom-agents demo">
 </picture>
 
+**pi-web-lookup**
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Pringled/pi-extensions/main/assets/images/pi-web-lookup-dark.gif">
+  <img src="https://raw.githubusercontent.com/Pringled/pi-extensions/main/assets/images/pi-web-lookup-light.gif" alt="pi-web-lookup demo">
+</picture>
+
 **pi-model-pick**
 
 <picture>

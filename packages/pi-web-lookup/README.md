@@ -2,6 +2,11 @@
 
 Lets [Pi](https://pi.dev) look things up on the web with no search API key. It adds one tool, `web_fetch`, which takes a URL and returns the page's main content as markdown, without the menus, scripts and footers.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Pringled/pi-extensions/main/assets/images/pi-web-lookup-dark.gif">
+  <img src="https://raw.githubusercontent.com/Pringled/pi-extensions/main/assets/images/pi-web-lookup-light.gif" alt="pi-web-lookup demo">
+</picture>
+
 ```bash
 pi install npm:pi-web-lookup
 ```

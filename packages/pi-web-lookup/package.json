@@ -30,7 +30,8 @@
   "pi": {
     "extensions": [
       "./extensions/web-lookup.ts"
-    ]
+    ],
+    "image": "https://raw.githubusercontent.com/Pringled/pi-extensions/main/assets/images/pi-web-lookup-dark.gif"
   },
   "peerDependencies": {
     "@earendil-works/pi-coding-agent": "*",
