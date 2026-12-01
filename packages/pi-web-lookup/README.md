@@ -14,8 +14,8 @@ Give Pi a URL, or ask about something on a site it knows, for example "check the
 - Text and markdown come back as they are, JSON indented and a sitemap as a list of its pages. A file on GitHub comes back as its raw text.
 - A long page is cut, with the full text saved to a file Pi can read the rest from.
 
-## Why no search
+## How it finds pages
 
-Most of my own searches were for docs, pricing, papers and code on sites I could already name. Many docs sites list their pages in `/llms.txt` or `/sitemap.xml`, so Pi fetches those first when it knows the site but not the page, papers and facts come from Crossref, arXiv and Wikipedia, and GitHub from the `gh` CLI.
+Most searches are for docs, pricing, papers and code on sites the model already knows. Many docs sites list their pages in `/llms.txt` or `/sitemap.xml`, so Pi fetches those first when it knows the site but not the page. Papers and facts come from Crossref, arXiv and Wikipedia, which need no key, and GitHub from the `gh` CLI.
 
-I checked this on 60 of my past searches: Pi with only `web_fetch` gave the same answer as the original web search for 6 in 10, and part of it for most of the rest. What it can't do is open-ended discovery (what's out there for X, news, blog posts) and pages that need JavaScript to show anything.
+The main benefit is that you don't need an API key, which [pi-web-access](https://www.npmjs.com/package/pi-web-access) and other search packages do, for search APIs such as OpenAI, Brave, Exa or Tavily. For broad, open-ended questions (what's out there for X, news, blog posts) you still need one of those, but for most lookups this gets you most of the way without a key.
