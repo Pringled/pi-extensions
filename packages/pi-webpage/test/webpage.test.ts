@@ -8,18 +8,21 @@ const extensions = ["packages/pi-webpage/extensions/webpage.ts"];
 const pages: Record<string, [string, string]> = {
 	"/page": [
 		"text/html",
-		`<html><head><title>Docs</title><script>track()</script></head><body><nav><a href="/">Home</a></nav><main><h2>Install</h2><p>Run <code>pi install</code> &amp; <a href="/next">read on</a>.</p><ul><li><p>one</p></li><li>two</li></ul><pre><code>a &lt; b</code></pre></main><footer>©</footer></body></html>`,
+		`<html><head><title>Docs</title><script>track()</script></head><body><nav><a href="/">Home</a></nav><main><h2>Install</h2><p>Run <code>pi install</code> &amp; <a href="/next">read on</a>.</p><ul><li><p>one</p></li><li></li><li>two</li></ul><pre><code>a &lt; b</code></pre></main><footer>©</footer></body></html>`,
 	],
 	"/notes.md": ["text/markdown", "# Notes\n\nPlain text comes back as it is."],
 	"/long": ["text/plain", Array.from({ length: 3000 }, (_, i) => `line ${i + 1}`).join("\n")],
 	"/file.pdf": ["application/pdf", "%PDF-1.7"],
+	"/sitemap.xml": ["application/xml", `<?xml version="1.0"?><urlset><url><loc>https://a.dev/</loc></url><url>\n<loc>https://a.dev/docs</loc></url></urlset>`],
 	// Bigger than the cut limit, all on one line, like a search API's answer
 	"/api.json": ["application/json", JSON.stringify({ items: Array.from({ length: 2000 }, (_, i) => ({ title: `paper ${i}` })) })],
 };
 
 async function fetchPage(path: string) {
 	const server = createServer((req, res) => {
-		const page = pages[req.url ?? ""];
+		// Like Wikipedia, which turns away clients that pretend to be a browser
+		if (req.url === "/wiki" && req.headers["user-agent"]?.startsWith("Mozilla")) return res.writeHead(429).end();
+		const page = req.url === "/wiki" ? pages["/notes.md"] : pages[req.url ?? ""];
 		res.writeHead(page ? 200 : 404, { "content-type": page?.[0] ?? "text/plain" }).end(page?.[1] ?? "missing");
 	});
 	await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -42,6 +45,8 @@ for (const [path, expected] of [
 	["/notes.md", /^# Notes\n\nPlain text comes back as it is\.$/],
 	["/file.pdf", /is application\/pdf, which can't be read as text/],
 	["/missing", /^404 Not Found/],
+	["/sitemap.xml", /^https:\/\/a\.dev\/\nhttps:\/\/a\.dev\/docs$/],
+	["/wiki", /^# Notes/],
 	["/api.json", /^\{\n "items": \[\n  \{\n   "title": "paper 0"\n  \},[^]*\[Cut at/],
 ] as const) {
 	test(`${path} comes back as ${expected}`, async () => {
