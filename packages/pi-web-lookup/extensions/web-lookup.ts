@@ -85,6 +85,7 @@ export default function (pi: ExtensionAPI) {
 		promptGuidelines: [
 			"There is no web search. When you know the site but not the page, fetch its /llms.txt (an index of its docs pages) or /sitemap.xml first, then the page you need.",
 			"For papers and facts, fetch a search API that needs no key, such as api.crossref.org/works?query=..., export.arxiv.org/api/query?search_query=... or en.wikipedia.org/w/api.php?action=query&list=search&srsearch=...&format=json.",
+			"Google and DuckDuckGo results pages are blocked, so don't fetch them.",
 			"For GitHub repos, issues and code, prefer the gh CLI through bash.",
 		],
 		parameters: Type.Object({ url: Type.String({ description: "The full http(s) URL" }) }),
