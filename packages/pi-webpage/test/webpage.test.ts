@@ -1,0 +1,53 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { createServer } from "node:http";
+import { test } from "node:test";
+import { fauxAssistantMessage, fauxToolCall, startPi } from "../../../test/harness.mts";
+
+const extensions = ["packages/pi-webpage/extensions/webpage.ts"];
+const pages: Record<string, [string, string]> = {
+	"/page": [
+		"text/html",
+		`<html><head><title>Docs</title><script>track()</script></head><body><nav><a href="/">Home</a></nav><main><h2>Install</h2><p>Run <code>pi install</code> &amp; <a href="/next">read on</a>.</p><ul><li><p>one</p></li><li>two</li></ul><pre><code>a &lt; b</code></pre></main><footer>©</footer></body></html>`,
+	],
+	"/notes.md": ["text/markdown", "# Notes\n\nPlain text comes back as it is."],
+	"/long": ["text/plain", Array.from({ length: 3000 }, (_, i) => `line ${i + 1}`).join("\n")],
+	"/file.pdf": ["application/pdf", "%PDF-1.7"],
+};
+
+async function fetchPage(path: string) {
+	const server = createServer((req, res) => {
+		const page = pages[req.url ?? ""];
+		res.writeHead(page ? 200 : 404, { "content-type": page?.[0] ?? "text/plain" }).end(page?.[1] ?? "missing");
+	});
+	await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+	const url = `http://127.0.0.1:${(server.address() as { port: number }).port}${path}`;
+	const pi = await startPi({ extensions, replies: [fauxAssistantMessage(fauxToolCall("web_fetch", { url })), fauxAssistantMessage("Done.")] });
+	await pi.session.prompt("read it");
+	const result = pi.session.messages.find((m: any) => m.role === "toolResult") as any;
+	await pi.dispose();
+	server.close();
+	return { text: result.content.map((c: any) => c.text).join(""), isError: result.isError, details: result.details, url };
+}
+
+test("an HTML page comes back as markdown of its main content, without menus or scripts", async () => {
+	const { text, url } = await fetchPage("/page");
+	const base = url.replace("/page", "");
+	assert.equal(text, `# Docs\n\n## Install\n\nRun \`pi install\` & [read on](${base}/next).\n\n- one\n- two\n\n\`\`\`\na < b\n\`\`\``);
+});
+
+for (const [path, expected] of [
+	["/notes.md", /^# Notes\n\nPlain text comes back as it is\.$/],
+	["/file.pdf", /is application\/pdf, which can't be read as text/],
+	["/missing", /^404 Not Found/],
+] as const) {
+	test(`${path} comes back as ${expected}`, async () => {
+		assert.match((await fetchPage(path)).text, expected);
+	});
+}
+
+test("a long page is cut, with the whole page saved to a file to read the rest from", async () => {
+	const { text, details } = await fetchPage("/long");
+	assert.match(text, /^line 1\n[^]*\nline 2000\n\n\[Cut at 2000 of 3000 lines [^\]]*read it from line 2001 for the rest\.\]$/);
+	assert.equal(readFileSync(details.file, "utf8"), pages["/long"][1]);
+});
