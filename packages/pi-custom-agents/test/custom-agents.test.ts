@@ -24,6 +24,7 @@ writeFileSync(join(getAgentDir(), "agents", "review.md"), "---\ndescription: Rev
 for (const [line, label, prompt, model] of [
 	["/agent review the auth code", "agent review the auth code", "Review the auth code for bugs.", "openai/gpt-5"],
 	["/agent  fix   the tests", 'agent "fix the tests"', "fix   the tests", "faux/faux-1"],
+	["/agent --model sonnet:high review the auth code", "agent review the auth code", "Review the auth code for bugs.", "sonnet:high"],
 ]) {
 	test(`${line} runs in the background and its report comes back`, async () => {
 		const pi = await startPi({ extensions });
@@ -44,17 +45,19 @@ for (const [line, label, prompt, model] of [
 	});
 }
 
-test("an agent with context: fork starts from a copy of this conversation, which has to be saved", async () => {
-	const pi = await startPi({ extensions });
-	await pi.command("/agent explore");
-	assert.deepEqual(pi.ui.notes.at(-1), { message: "agent explore starts from this conversation, which isn't saved", type: "warning" });
-	(pi.session.sessionManager as any).getSessionFile = () => "/saved/session.jsonl";
-	await pi.command("/agent explore");
-	const message: any = await until(() => pi.session.messages.find((m: any) => m.customType === "subagent"));
-	const args = JSON.parse(message.details.text);
-	assert.equal(args[args.indexOf("--fork") + 1], "/saved/session.jsonl");
-	await pi.dispose();
-});
+for (const [line, label] of [["/agent explore", "agent explore"], ["/agent --fork try it", 'agent "try it"']]) {
+	test(`${line} starts from a copy of this conversation, which has to be saved`, async () => {
+		const pi = await startPi({ extensions });
+		await pi.command(line);
+		assert.deepEqual(pi.ui.notes.at(-1), { message: `${label} starts from this conversation, which isn't saved`, type: "warning" });
+		(pi.session.sessionManager as any).getSessionFile = () => "/saved/session.jsonl";
+		await pi.command(line);
+		const message: any = await until(() => pi.session.messages.find((m: any) => m.customType === "subagent"));
+		const args = JSON.parse(message.details.text);
+		assert.equal(args[args.indexOf("--fork") + 1], "/saved/session.jsonl");
+		await pi.dispose();
+	});
+}
 
 test("an agent file with broken frontmatter says what's wrong without breaking the other agents", async () => {
 	writeFileSync(join(getAgentDir(), "agents", "broken.md"), "---\ndescription: Shrink it: fast\n---\nShrink it.\n");
