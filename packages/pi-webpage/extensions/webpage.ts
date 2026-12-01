@@ -55,6 +55,15 @@ export function toMarkdown(html: string, base: string): string {
 	return title && !text.startsWith(`# ${title}`) ? `# ${title}\n\n${text}` : text;
 }
 
+// An API answers JSON on one line, which can't be cut by lines, so spread it out
+const indented = (json: string) => {
+	try {
+		return JSON.stringify(JSON.parse(json), null, 1);
+	} catch {
+		return json;
+	}
+};
+
 // A file on GitHub reads better as its raw text than as the page around it
 const rawGitHub = (url: URL) => {
 	const blob = url.hostname === "github.com" && /^\/([^/]+\/[^/]+)\/blob\/(.+)$/.exec(url.pathname);
@@ -70,6 +79,7 @@ export default function (pi: ExtensionAPI) {
 		promptSnippet: "Fetch a URL and read it as markdown",
 		promptGuidelines: [
 			"There is no web search. When you know the site but not the page, fetch its /llms.txt (an index of its docs pages) or /sitemap.xml first, then the page you need.",
+			"For papers and facts, fetch a search API that needs no key, such as api.crossref.org/works?query=..., export.arxiv.org/api/query?search_query=... or en.wikipedia.org/w/api.php?action=query&list=search&srsearch=...&format=json.",
 			"For GitHub repos, issues and code, prefer the gh CLI through bash.",
 		],
 		parameters: Type.Object({ url: Type.String({ description: "The full http(s) URL" }) }),
@@ -85,8 +95,10 @@ export default function (pi: ExtensionAPI) {
 			if (!/^text\/|json|xml|javascript/.test(type) && type) throw new Error(`${url} is ${type.split(";")[0]}, which can't be read as text`);
 			if (Number(response.headers.get("content-length")) > MAX_DOWNLOAD) throw new Error(`${url} is larger than ${formatSize(MAX_DOWNLOAD)}`);
 			const body = await response.text();
-			const text = /html/.test(type) || (!type && /^\s*<(!doctype|html)/i.test(body)) ? toMarkdown(body, response.url) : body;
+			const text = /html/.test(type) || (!type && /^\s*<(!doctype|html)/i.test(body)) ? toMarkdown(body, response.url) : /json/.test(type) ? indented(body) : body;
 			const cut = truncateHead(text);
+			// A first line longer than the whole limit, such as minified code, is cut within the line
+			if (cut.firstLineExceedsLimit) cut.content = text.slice(0, cut.maxBytes);
 			if (!cut.truncated) return { content: [{ type: "text", text: text || "(the page has no text)" }], details: { url: response.url } };
 			const file = join(mkdtempSync(join(tmpdir(), "pi-webpage-")), "page.md");
 			writeFileSync(file, text);

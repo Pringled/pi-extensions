@@ -13,6 +13,8 @@ const pages: Record<string, [string, string]> = {
 	"/notes.md": ["text/markdown", "# Notes\n\nPlain text comes back as it is."],
 	"/long": ["text/plain", Array.from({ length: 3000 }, (_, i) => `line ${i + 1}`).join("\n")],
 	"/file.pdf": ["application/pdf", "%PDF-1.7"],
+	// Bigger than the cut limit, all on one line, like a search API's answer
+	"/api.json": ["application/json", JSON.stringify({ items: Array.from({ length: 2000 }, (_, i) => ({ title: `paper ${i}` })) })],
 };
 
 async function fetchPage(path: string) {
@@ -40,6 +42,7 @@ for (const [path, expected] of [
 	["/notes.md", /^# Notes\n\nPlain text comes back as it is\.$/],
 	["/file.pdf", /is application\/pdf, which can't be read as text/],
 	["/missing", /^404 Not Found/],
+	["/api.json", /^\{\n "items": \[\n  \{\n   "title": "paper 0"\n  \},[^]*\[Cut at/],
 ] as const) {
 	test(`${path} comes back as ${expected}`, async () => {
 		assert.match((await fetchPage(path)).text, expected);
