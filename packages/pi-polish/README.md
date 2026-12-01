@@ -13,7 +13,7 @@ pi install npm:pi-polish
 
 ## Features
 
-- Shell commands, file reads, searches and MCP calls in a row fold into one line, such as `Ran 3 shell commands, read 2 files`. Click a row (or press `ctrl+o` for all of them) to see each command and its output.
+- Shell commands, file reads, searches, web fetches and MCP calls in a row fold into one line, such as `Ran 3 shell commands, read 2 files`. Click a row (or press `ctrl+o` for all of them) to see each command and its output.
 - Edits and new files show as diffs with syntax highlighting, in your Pi theme's colors.
 - A dot shows each tool's state: pulsing while it runs, grey when done, red when it failed, green for edits.
 - An orange status line shows what Pi is doing, the time and the tokens so far, and a dim line says how long it worked when it's done.
