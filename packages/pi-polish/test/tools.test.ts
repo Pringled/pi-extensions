@@ -86,7 +86,7 @@ test("a diff whose removed and added lines don't make valid code together still 
 
 test("a diff with the same Go lines on both sides still renders", async () => {
 	const pi = await startPi({ extensions, mode: "print" });
-	const diff = ["-1 type T struct {", "+1 type U struct {", ' 2     r.AccessTokenClaims = &authn.Claims[authn.AccessTokenClaims]{Rest: authn.AccessTokenClaims{ServiceIdentity: "provisioning.grafana.app"}}'];
+	const diff = ["-1 type T struct {", "+1 type U struct {", ' 2     a.SomeLongField = &pkg.GenericTypeName[pkg.TypeParameterName]{Inner: pkg.TypeParameterName{Name: "a.long.example.value"}}'];
 	const args = { path: "main.go", edits: [] };
 	const context = { toolCallId: "e1", args, expanded: false, isError: false, isPartial: false, executionStarted: true, invalidate() {} };
 	const renderers = pi.runner.resolveToolRenderers("edit", () => undefined)!;
@@ -94,7 +94,7 @@ test("a diff with the same Go lines on both sides still renders", async () => {
 	const [removed, added, unchanged] = lines.slice(1).map((line) => line.trim().replace(/\s+/g, " "));
 	assert.equal(removed, "1 - type T struct {");
 	assert.equal(added, "1 + type U struct {");
-	assert.match(unchanged, /^2 r\.AccessTokenClaims = &authn\.Claims/);
+	assert.match(unchanged, /^2 a\.SomeLongField = &pkg\.GenericTypeName/);
 	await pi.dispose();
 });
 
