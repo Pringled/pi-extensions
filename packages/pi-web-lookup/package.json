@@ -1,0 +1,40 @@
+{
+  "name": "pi-web-lookup",
+  "version": "0.1.0",
+  "license": "MIT",
+  "author": "Thomas van Dongen",
+  "type": "module",
+  "homepage": "https://github.com/pringled/pi-extensions/tree/main/packages/pi-web-lookup#readme",
+  "bugs": {
+    "url": "https://github.com/pringled/pi-extensions/issues"
+  },
+  "files": [
+    "extensions",
+    "README.md",
+    "LICENSE"
+  ],
+  "description": "Lets Pi look things up on the web with no search API key: docs, pricing, papers and any URL, as markdown",
+  "keywords": [
+    "pi-package",
+    "pi",
+    "pi-coding-agent",
+    "fetch",
+    "web",
+    "markdown"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/pringled/pi-extensions.git",
+    "directory": "packages/pi-web-lookup"
+  },
+  "pi": {
+    "extensions": [
+      "./extensions/web-lookup.ts"
+    ],
+    "image": "https://raw.githubusercontent.com/Pringled/pi-extensions/main/assets/images/pi-web-lookup-dark.gif"
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-coding-agent": "*",
+    "typebox": "*"
+  }
+}

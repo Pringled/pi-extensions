@@ -57,8 +57,8 @@ const DIFF_PREVIEW_LINES = 16;
 const BG_RESET = "\x1b[49m";
 const FG_RESET = "\x1b[39m";
 
-type Kind = "bash" | "read" | "search" | "list" | "tools" | "mcp" | "code";
-const KIND_OF: Record<string, Kind> = { bash: "bash", read: "read", grep: "search", find: "search", ls: "list", tool_search: "tools", codemode: "code" };
+type Kind = "bash" | "read" | "search" | "list" | "tools" | "mcp" | "code" | "fetch";
+const KIND_OF: Record<string, Kind> = { bash: "bash", read: "read", grep: "search", find: "search", ls: "list", tool_search: "tools", codemode: "code", web_fetch: "fetch" };
 // Pi names MCP tools mcp__<server>__<tool>
 const kindOf = (toolName: string): Kind | undefined => KIND_OF[toolName] ?? (toolName.startsWith("mcp__") ? "mcp" : undefined);
 const VERBS: Record<Kind, [done: string, running: string, one: string, many: string]> = {
@@ -69,6 +69,7 @@ const VERBS: Record<Kind, [done: string, running: string, one: string, many: str
 	tools: ["Ran", "Running", "tool search", "tool searches"],
 	mcp: ["Called", "Calling", "MCP tool", "MCP tools"],
 	code: ["Ran", "Running", "codemode script", "codemode scripts"],
+	fetch: ["Fetched", "Fetching", "page", "pages"],
 };
 
 interface Member {
@@ -118,6 +119,8 @@ function label(toolName: string, args: any, cwd: string): string {
 			return `Search "${args?.pattern ?? ""}"${args?.path ? ` in ${shortPath(args.path, cwd)}` : ""}`;
 		case "find":
 			return `Find "${args?.pattern ?? ""}"${args?.path ? ` in ${shortPath(args.path, cwd)}` : ""}`;
+		case "web_fetch":
+			return `Fetch ${args?.url ?? ""}`;
 		case "tool_search":
 			return `Search tools "${args?.query ?? ""}"`;
 		case "ls":
