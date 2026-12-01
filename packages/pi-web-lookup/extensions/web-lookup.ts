@@ -86,7 +86,7 @@ export default function (pi: ExtensionAPI) {
 			"There is no web search. When you know the site but not the page, fetch its /llms.txt (an index of its docs pages) or /sitemap.xml first, then the page you need.",
 			"For papers and facts, fetch a search API that needs no key, such as api.crossref.org/works?query=..., export.arxiv.org/api/query?search_query=... or en.wikipedia.org/w/api.php?action=query&list=search&srsearch=...&format=json.",
 			"Search engines' results pages (Google, DuckDuckGo, Brave, Ecosia, Yahoo) are blocked, so don't fetch them.",
-			"For GitHub repos, issues and code, prefer the gh CLI through bash.",
+			"For GitHub, use the gh CLI through bash when it's installed; otherwise fetch api.github.com, which needs no key.",
 		],
 		parameters: Type.Object({ url: Type.String({ description: "The full http(s) URL" }) }),
 		async execute(_id, { url: raw }, signal): Promise<{ content: { type: "text"; text: string }[]; details: { url: string; file?: string } }> {
