@@ -84,6 +84,20 @@ test("a diff whose removed and added lines don't make valid code together still 
 	await pi.dispose();
 });
 
+test("a diff with the same Go lines on both sides still renders", async () => {
+	const pi = await startPi({ extensions, mode: "print" });
+	const diff = ["-1 type T struct {", "+1 type U struct {", ' 2     a.SomeLongField = &pkg.GenericTypeName[pkg.TypeParameterName]{Inner: pkg.TypeParameterName{Name: "a.long.example.value"}}'];
+	const args = { path: "main.go", edits: [] };
+	const context = { toolCallId: "e1", args, expanded: false, isError: false, isPartial: false, executionStarted: true, invalidate() {} };
+	const renderers = pi.runner.resolveToolRenderers("edit", () => undefined)!;
+	const lines = plain(renderers.renderResult!({ content: [], details: { diff: diff.join("\n") } } as any, { expanded: false, isPartial: false }, theme, context as any).render(200));
+	const [removed, added, unchanged] = lines.slice(1).map((line) => line.trim().replace(/\s+/g, " "));
+	assert.equal(removed, "1 - type T struct {");
+	assert.equal(added, "1 + type U struct {");
+	assert.match(unchanged, /^2 a\.SomeLongField = &pkg\.GenericTypeName/);
+	await pi.dispose();
+});
+
 test("with pi-background, a command that can move to the background says so under its row", async () => {
 	const pi = await startPi({
 		extensions: [...extensions, "packages/pi-background/extensions/background.ts"],
