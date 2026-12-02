@@ -40,9 +40,9 @@ A set of extensions that make [Pi](https://pi.dev) nicer to use. They're minimal
 | [`pi-background`](packages/pi-background) | Background jobs and a bash timeout, so Pi never blocks or hangs. | [![npm](https://img.shields.io/npm/v/pi-background)](https://www.npmjs.com/package/pi-background) |
 | [`pi-custom-agents`](packages/pi-custom-agents) | Write your own subagents as markdown files and run them in the background with `/agent`. | [![npm](https://img.shields.io/npm/v/pi-custom-agents)](https://www.npmjs.com/package/pi-custom-agents) |
 | [`pi-web-lookup`](packages/pi-web-lookup) | Look things up on the web with no search API key, reading pages as markdown. | [![npm](https://img.shields.io/npm/v/pi-web-lookup)](https://www.npmjs.com/package/pi-web-lookup) |
+| [`pi-tasklist`](packages/pi-tasklist) | A task list that stays up to date in long runs, even after compaction. | [![npm](https://img.shields.io/npm/v/pi-tasklist)](https://www.npmjs.com/package/pi-tasklist) |
 | [`pi-model-pick`](packages/pi-model-pick) | A model picker with favorite and recent models first. | [![npm](https://img.shields.io/npm/v/pi-model-pick)](https://www.npmjs.com/package/pi-model-pick) |
 | [`pi-checkpoints`](packages/pi-checkpoints) | Rewind the files Pi edited along with the conversation. | [![npm](https://img.shields.io/npm/v/pi-checkpoints)](https://www.npmjs.com/package/pi-checkpoints) |
-| [`pi-feedback`](packages/pi-feedback) | Give Pi feedback on its changes: comment on lines in a GitHub-style browser view and send them back. | [![npm](https://img.shields.io/npm/v/pi-feedback)](https://www.npmjs.com/package/pi-feedback) |
 
 <details>
 <summary>Demos</summary>
@@ -68,6 +68,13 @@ A set of extensions that make [Pi](https://pi.dev) nicer to use. They're minimal
   <img src="https://raw.githubusercontent.com/Pringled/pi-extensions/main/assets/images/pi-web-lookup-light.gif" alt="pi-web-lookup demo">
 </picture>
 
+**pi-tasklist**
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Pringled/pi-extensions/main/assets/images/pi-tasklist-dark.gif">
+  <img src="https://raw.githubusercontent.com/Pringled/pi-extensions/main/assets/images/pi-tasklist-light.gif" alt="pi-tasklist demo">
+</picture>
+
 **pi-model-pick**
 
 <picture>
@@ -80,13 +87,6 @@ A set of extensions that make [Pi](https://pi.dev) nicer to use. They're minimal
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Pringled/pi-extensions/main/assets/images/pi-checkpoints-dark.gif">
   <img src="https://raw.githubusercontent.com/Pringled/pi-extensions/main/assets/images/pi-checkpoints-light.gif" alt="pi-checkpoints demo">
-</picture>
-
-**pi-feedback**
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Pringled/pi-extensions/main/assets/images/pi-feedback-dark.gif">
-  <img src="https://raw.githubusercontent.com/Pringled/pi-extensions/main/assets/images/pi-feedback-light.gif" alt="pi-feedback demo">
 </picture>
 
 </details>
@@ -133,9 +133,9 @@ pi install npm:pi-context-bar
 pi install npm:pi-background
 pi install npm:pi-custom-agents
 pi install npm:pi-web-lookup
+pi install npm:pi-tasklist
 pi install npm:pi-model-pick
 pi install npm:pi-checkpoints
-pi install npm:pi-feedback
 pi install npm:pi-next-prompt
 pi install npm:pi-away
 pi install npm:pi-heads-up

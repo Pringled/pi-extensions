@@ -16,16 +16,17 @@ function row(pi: Pi, name: string, id: string, args: unknown, expanded = false) 
 const click = (component: any) => component.handleMouse({ type: "click", button: "left", x: 0, y: 0 });
 
 test("consecutive reads, commands and fetches fold into one summary row, which a click or ctrl+o opens", async () => {
-	// pi-web-lookup's web_fetch joins the group too
+	// pi-web-lookup's web_fetch joins the group too, and pi-tasklist's todo calls don't split it
 	const server = createServer((_req, res) => res.writeHead(200, { "content-type": "text/plain" }).end("page"));
 	await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
 	const url = `http://127.0.0.1:${(server.address() as { port: number }).port}/`;
-	const pi = await startPi({ extensions: [...extensions, "packages/pi-web-lookup/extensions/web-lookup.ts"] });
+	const pi = await startPi({ extensions: [...extensions, "packages/pi-web-lookup/extensions/web-lookup.ts", "packages/pi-tasklist/extensions/tasklist.ts"] });
 	writeFileSync(join(pi.cwd, "a.txt"), "alpha\n");
 	writeFileSync(join(pi.cwd, "b.txt"), "beta\n");
 	const calls = [
 		fauxToolCall("read", { path: "a.txt" }, { id: "r1" }),
 		fauxToolCall("read", { path: "b.txt" }, { id: "r2" }),
+		fauxToolCall("todo", { todos: [{ content: "Look around", status: "in_progress" }] }, { id: "t1" }),
 		fauxToolCall("bash", { command: "echo hi" }, { id: "b1" }),
 		fauxToolCall("web_fetch", { url }, { id: "f1" }),
 	];
@@ -35,7 +36,7 @@ test("consecutive reads, commands and fetches fold into one summary row, which a
 
 	assert.deepEqual(plain(first().render(80)), ["  Read 2 files, ran 1 shell command, fetched 1 page"]);
 	assert.deepEqual(plain(row(pi, "read", "r2", calls[1].arguments).render(80)), []);
-	assert.deepEqual(plain(row(pi, "bash", "b1", calls[2].arguments).render(80)), []);
+	assert.deepEqual(plain(row(pi, "bash", "b1", calls[3].arguments).render(80)), []);
 
 	const tree = ["● Read 2 files, ran 1 shell command, fetched 1 page", "  ├ ● Read a.txt", "  │   alpha", "  ├ ● Read b.txt", "  │   beta", "  ├ ● $ echo hi", "  │   hi", `  └ ● Fetch ${url}`, "      page"];
 	click(first());
