@@ -513,7 +513,8 @@ export default async function (pi: ExtensionAPI) {
 				if (part.type !== "toolCall") continue;
 				const result = results.get(part.id);
 				if (kindOf(part.name)) assign(part.id, part.name, part.arguments, true, Boolean(result?.isError), result);
-				else current = undefined;
+				// pi-tasklist's todo calls neither join nor end a group
+				else if (part.name !== "todo") current = undefined;
 			}
 		}
 		current = undefined;
@@ -545,7 +546,7 @@ export default async function (pi: ExtensionAPI) {
 	});
 	pi.on("tool_execution_start", async (event) => {
 		// Calls a codemode script makes show inside its own row, so they don't join or end a group
-		if (event.parentToolCallId) return;
+		if (event.parentToolCallId || event.toolName === "todo") return;
 		if (!kindOf(event.toolName)) {
 			current = undefined;
 			return;
