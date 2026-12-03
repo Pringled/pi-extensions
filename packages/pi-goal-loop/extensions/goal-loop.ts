@@ -30,7 +30,7 @@ export default function (pi: ExtensionAPI) {
 	let quiet = 0;
 
 	// pi-heads-up leaves its second look to the goal check while a goal is active
-	(globalThis as any)[Symbol.for("pi-goalmode.active")] = () => Boolean(goal);
+	(globalThis as any)[Symbol.for("pi-goal-loop.active")] = () => Boolean(goal);
 
 	const maxTurns = () => {
 		const n = (pi.getSettings() as { goal?: { maxTurns?: unknown } }).goal?.maxTurns;

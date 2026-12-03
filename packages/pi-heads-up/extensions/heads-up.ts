@@ -48,8 +48,8 @@ export default function (pi: ExtensionAPI) {
 		const send = (pi.getSettings() as { headsUp?: { send?: unknown } }).headsUp?.send === true;
 		const first = event.messages.find((m) => m.role === "user");
 		if (send && JSON.stringify(first?.content ?? "").includes(LABEL)) return;
-		// While pi-goalmode has a goal, its check after each run takes the place of the second look
-		if ((globalThis as any)[Symbol.for("pi-goalmode.active")]?.()) return;
+		// While pi-goal-loop has a goal, its check after each run takes the place of the second look
+		if ((globalThis as any)[Symbol.for("pi-goal-loop.active")]?.()) return;
 
 		const controller = new AbortController();
 		pending = controller;

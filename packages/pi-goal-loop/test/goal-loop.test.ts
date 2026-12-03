@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { fauxAssistantMessage, fauxToolCall, startPi, until } from "../../../test/harness.mts";
 
-const extensions = ["packages/pi-goalmode/extensions/goalmode.ts"];
+const extensions = ["packages/pi-goal-loop/extensions/goal-loop.ts"];
 const goalMessages = (pi: any): string[] => pi.session.messages.filter((m: any) => m.role === "custom" && m.customType === "goal").map((m: any) => m.content);
 
 test("Pi keeps working until a second look, on the model checkModel names, says the goal is met, with the reason it isn't yet as guidance", async () => {

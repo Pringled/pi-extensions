@@ -1,14 +1,14 @@
-# pi-goalmode
+# pi-goal-loop
 
 Keeps [Pi](https://pi.dev) working until a goal is actually met, instead of stopping early or saying it's done before it is. You set a condition, and each time Pi stops, a check of the conversation decides whether it holds. If it doesn't, Pi gets what's still missing and keeps going.
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Pringled/pi-extensions/main/assets/images/pi-goalmode-dark.gif">
-  <img src="https://raw.githubusercontent.com/Pringled/pi-extensions/main/assets/images/pi-goalmode-light.gif" alt="pi-goalmode demo">
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Pringled/pi-extensions/main/assets/images/pi-goal-loop-dark.gif">
+  <img src="https://raw.githubusercontent.com/Pringled/pi-extensions/main/assets/images/pi-goal-loop-light.gif" alt="pi-goal-loop demo">
 </picture>
 
 ```bash
-pi install npm:pi-goalmode
+pi install npm:pi-goal-loop
 ```
 
 ## Usage
