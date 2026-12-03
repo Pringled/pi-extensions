@@ -1,4 +1,4 @@
-Output "assets/images/pi-goalmode-dark.gif"
+Output "assets/images/pi-goal-loop-dark.gif"
 
 Source "scripts/demo/style-dark.tape"
 Set Height 760
