@@ -47,7 +47,7 @@ test("esc dismisses the suggestion", async () => {
 });
 
 test("a reply that isn't a short one-line prompt isn't suggested", async () => {
-	for (const reply of ["", "first line\nsecond line", "x".repeat(101)]) {
+	for (const reply of ["", "NONE", "first line\nsecond line", "x".repeat(101)]) {
 		const { pi, line } = await suggest(reply);
 		assert.equal(line(), "> _");
 		await pi.dispose();

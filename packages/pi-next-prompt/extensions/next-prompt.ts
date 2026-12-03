@@ -3,7 +3,7 @@ import { normalizeContext } from "@earendil-works/pi-ai";
 import { convertToLlm, CustomEditor, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Key, matchesKey, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 
-const PROMPT = `[Suggestion mode] Predict what the user will type next in this conversation. Write it the way they would: a short instruction, question or reply in their language and tone, under 12 words. A good suggestion is the obvious next step, such as approving something you proposed or asking for the follow-up they are likely to want. Reply with only the suggestion, no quotes. If there is no obvious next step, reply with nothing.`;
+const PROMPT = `[Suggestion mode] Predict what the user will type next in this conversation. Write it the way they would: a short instruction, question or reply in their language and tone, under 12 words. A good suggestion is the obvious next step, such as approving something you proposed or asking for the follow-up they are likely to want. Reply with only the suggestion, no quotes. If there is no obvious next step, reply with exactly: NONE`;
 const MAX_LENGTH = 100;
 
 export default function (pi: ExtensionAPI) {
@@ -56,7 +56,7 @@ export default function (pi: ExtensionAPI) {
 					.join("")
 					.trim()
 					.replace(/^["'`]|["'`]$/g, "");
-				if (!text || text.includes("\n") || text.length > MAX_LENGTH) return;
+				if (!text || /^none\.?$/i.test(text) || text.includes("\n") || text.length > MAX_LENGTH) return;
 				suggestion = text;
 				redraw();
 			} catch {
