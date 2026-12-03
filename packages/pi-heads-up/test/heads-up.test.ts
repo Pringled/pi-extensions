@@ -26,3 +26,19 @@ test("a quick question doesn't get a second look", async () => {
 	assert.equal(pi.faux.getPendingResponseCount(), 1);
 	await pi.dispose();
 });
+
+test('with "send" on, the note goes to Pi as a message, and its answer to the note gets no second look', async () => {
+	const pi = await startPi({
+		extensions,
+		settings: { headsUp: { send: true } },
+		replies: [threeCalls, fauxAssistantMessage("All done."), fauxAssistantMessage("The tests weren't run."), threeCalls, fauxAssistantMessage("Ran them, they pass."), fauxAssistantMessage("unused")],
+	});
+	await pi.session.prompt("do it");
+	await until(() => pi.faux.getPendingResponseCount() === 1);
+	await new Promise((r) => setTimeout(r, 50));
+	const prompts = pi.session.messages.filter((m: any) => m.role === "user").map((m: any) => JSON.stringify(m.content));
+	assert.match(prompts[1], /✦ heads-up: The tests weren't run\./);
+	assert.equal(pi.faux.getPendingResponseCount(), 1);
+	assert.equal(pi.ui.widget("heads-up"), undefined);
+	await pi.dispose();
+});
