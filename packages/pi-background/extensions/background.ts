@@ -301,6 +301,8 @@ export default function (pi: ExtensionAPI) {
 	// HINT_AFTER_MS. Shared so pi-polish can show the hint under the command's row instead of in the jobs line.
 	const hinted = new Map<string, () => void>();
 	(globalThis as any)[Symbol.for("pi-background.movable")] = hinted;
+	// How many jobs are running, so pi-goalmode waits for them before checking a goal
+	(globalThis as any)[Symbol.for("pi-background.running")] = () => running().length;
 	(globalThis as any)[Symbol.for("pi-background.moveKey")] = moveKey;
 	let stopMoveKey = () => {};
 	const jobsWidget = (theme: any, ctx: ExtensionContext) => {

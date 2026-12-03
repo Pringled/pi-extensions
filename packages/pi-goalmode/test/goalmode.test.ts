@@ -1,0 +1,103 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { fauxAssistantMessage, fauxToolCall, startPi, until } from "../../../test/harness.mts";
+
+const extensions = ["packages/pi-goalmode/extensions/goalmode.ts"];
+const goalMessages = (pi: any): string[] => pi.session.messages.filter((m: any) => m.role === "custom" && m.customType === "goal").map((m: any) => m.content);
+
+test("Pi keeps working until a second look, on the model checkModel names, says the goal is met, with the reason it isn't yet as guidance", async () => {
+	const checkedBy: string[] = [];
+	const check = (text: string) => (_context: unknown, _options: unknown, _state: unknown, model: { id: string }) => {
+		checkedBy.push(model.id);
+		return fauxAssistantMessage(text);
+	};
+	const pi = await startPi({
+		extensions,
+		models: ["main", "careful"],
+		settings: { goal: { checkModel: "faux/careful" } },
+		replies: [fauxAssistantMessage("Fixed the parser."), check("NOT MET\nThe tests weren't run."), fauxAssistantMessage("Ran pytest, 12 passed."), check("MET: pytest passed.")],
+	});
+	await pi.command("/goal the tests pass");
+	await until(() => goalMessages(pi).some((m) => m.startsWith("Goal met")));
+	assert.deepEqual(goalMessages(pi), ["Goal: the tests pass", "Goal not met yet: The tests weren't run.\nKeep working toward the goal: the tests pass", "Goal met: pytest passed."]);
+	assert.deepEqual(checkedBy, ["careful", "careful"]);
+	await pi.dispose();
+});
+
+test("the goal stops at its turn or token limit", async () => {
+	const pi = await startPi({
+		extensions,
+		replies: [fauxAssistantMessage(fauxToolCall("bash", { command: "echo parser" })), fauxAssistantMessage("Started."), fauxAssistantMessage("NOT MET: the parser tests weren't run."), fauxAssistantMessage("Still on it.")],
+	});
+	await pi.command("/goal --turns 1 --tokens 5M the parser works");
+	await until(() => goalMessages(pi).some((m) => m.startsWith("Goal stopped")));
+	assert.match(goalMessages(pi).at(-1)!, /^Goal stopped at its limit \(1\/1 turns · \d+k\/5M tokens\) without being met: the parser works$/);
+	assert.equal(pi.faux.getPendingResponseCount(), 0);
+	await pi.dispose();
+});
+
+test("while a pi-background job runs, the check waits for it", async () => {
+	(globalThis as any)[Symbol.for("pi-background.running")] = () => 1;
+	const pi = await startPi({ extensions, replies: [fauxAssistantMessage("Started the benchmark in the background."), fauxAssistantMessage("unused")] });
+	await pi.command("/goal the benchmark ran");
+	await until(() => pi.faux.getPendingResponseCount() === 1);
+	await new Promise((r) => setTimeout(r, 50));
+	assert.equal(pi.faux.getPendingResponseCount(), 1);
+	assert.deepEqual(goalMessages(pi), ["Goal: the benchmark ran"]);
+	delete (globalThis as any)[Symbol.for("pi-background.running")];
+	await pi.dispose();
+});
+
+test("the goal pauses when Pi needs the user or stops using tools, and carries on after the user's reply", async () => {
+	const ran = fauxAssistantMessage(fauxToolCall("bash", { command: "echo deploy" }));
+	const pi = await startPi({
+		extensions,
+		replies: [
+			fauxAssistantMessage("I need the staging API key to deploy."),
+			fauxAssistantMessage("STUCK: Pi needs the staging API key."),
+			ran,
+			fauxAssistantMessage("Deployed."),
+			fauxAssistantMessage("MET: the deploy command ran."),
+			fauxAssistantMessage("Thinking."),
+			fauxAssistantMessage("NOT MET: nothing ran."),
+			fauxAssistantMessage("Still thinking."),
+			fauxAssistantMessage("NOT MET: nothing ran."),
+			fauxAssistantMessage("Hmm."),
+		],
+	});
+	await pi.command("/goal staging is deployed");
+	await until(() => goalMessages(pi).some((m) => m.startsWith("Goal paused")));
+	assert.equal(goalMessages(pi).at(-1), "Goal paused: Pi needs the staging API key. Reply to carry on, or /goal clear to drop it.");
+	assert.deepEqual(pi.ui.widget("goal"), ["◎ Goal staging is deployed · paused, waiting for you"]);
+	await pi.session.prompt("the key is in .env");
+	await until(() => goalMessages(pi).some((m) => m.startsWith("Goal met")));
+	assert.equal(pi.ui.widget("goal"), undefined);
+
+	await pi.command("/goal the release notes are written");
+	await until(() => goalMessages(pi).filter((m) => m.startsWith("Goal paused")).length === 2);
+	assert.equal(goalMessages(pi).at(-1), "Goal paused: Pi used no tools in its last 3 turns. Reply to carry on, or /goal clear to drop it.");
+	assert.equal(pi.faux.getPendingResponseCount(), 0);
+	await pi.dispose();
+});
+
+test("a message from the user while a check runs makes that check out of date, so Pi isn't sent back twice", async () => {
+	let release = () => {};
+	const gate = new Promise<void>((resolve) => (release = resolve));
+	const pi = await startPi({
+		extensions,
+		replies: [
+			fauxAssistantMessage("Did the first half."),
+			async () => (await gate, fauxAssistantMessage("NOT MET: the second half is missing.")),
+			// The out-of-date check answers while the user's run is still going
+			async () => (release(), await new Promise((r) => setTimeout(r, 50)), fauxAssistantMessage("Did the second half.")),
+			fauxAssistantMessage("MET: both halves are done."),
+		],
+	});
+	await pi.command("/goal both halves are done");
+	await until(() => pi.faux.getPendingResponseCount() === 2);
+	await pi.session.prompt("also do the second half");
+	await until(() => goalMessages(pi).some((m) => m.startsWith("Goal met")));
+	await new Promise((r) => setTimeout(r, 50));
+	assert.deepEqual(goalMessages(pi), ["Goal: both halves are done", "Goal met: both halves are done."]);
+	await pi.dispose();
+});

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Records the README demos (assets/images/pi-*-{dark,light}.gif and .png) from the tapes in this folder.
-# Pass demo names (full, polish, background, model-pick, context-bar, checkpoints, next-prompt, away, heads-up, custom-agents, web-lookup, tasklist) to record only those, and THEMES=dark or THEMES=light for one theme. Uses your pi login. Set PI_PREFIX to wrap pi in a sandbox, e.g. PI_PREFIX="nono run --profile pi --allow-cwd --allow $TMPDIR --".
+# Pass demo names (full, polish, background, model-pick, context-bar, checkpoints, next-prompt, away, heads-up, custom-agents, web-lookup, tasklist, goalmode) to record only those, and THEMES=dark or THEMES=light for one theme. Uses your pi login. Set PI_PREFIX to wrap pi in a sandbox, e.g. PI_PREFIX="nono run --profile pi --allow-cwd --allow $TMPDIR --".
 set -euo pipefail
 
 cd "$(dirname "$0")/../.."
@@ -11,7 +11,7 @@ agent="${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}"
 provider="${DEMO_PROVIDER:-github-copilot}"
 model="${DEMO_MODEL:-claude-opus-5.5}"
 demos=("$@")
-[ $# -eq 0 ] && demos=(full polish background model-pick context-bar checkpoints next-prompt away heads-up custom-agents web-lookup tasklist)
+[ $# -eq 0 ] && demos=(full polish background model-pick context-bar checkpoints next-prompt away heads-up custom-agents web-lookup tasklist goalmode)
 
 root=$(mktemp -d)
 trap 'rm -rf "$root"' EXIT
@@ -22,7 +22,7 @@ root=$(cd "$root" && pwd -P)
 (cd packages/pi-polish && npm install --omit=peer --no-audit --no-fund --silent)
 cp -R packages "$root/packages"
 export PI_PREFIX="${PI_PREFIX:-}"
-export PI_FLAGS="--no-session --no-extensions -e $root/packages/pi-polish -e $root/packages/pi-background -e $root/packages/pi-model-pick -e $root/packages/pi-context-bar -e $root/packages/pi-checkpoints -e $root/packages/pi-next-prompt -e $root/packages/pi-away -e $root/packages/pi-heads-up -e $root/packages/pi-custom-agents -e $root/packages/pi-web-lookup -e $root/packages/pi-tasklist"
+export PI_FLAGS="--no-session --no-extensions -e $root/packages/pi-polish -e $root/packages/pi-background -e $root/packages/pi-model-pick -e $root/packages/pi-context-bar -e $root/packages/pi-checkpoints -e $root/packages/pi-next-prompt -e $root/packages/pi-away -e $root/packages/pi-heads-up -e $root/packages/pi-custom-agents -e $root/packages/pi-web-lookup -e $root/packages/pi-tasklist -e $root/packages/pi-goalmode"
 # VHS can't click, so the custom-agents demo runs pi through click.py, which clicks text the tape names
 export CLICK="uv run -q --with pyte python $PWD/scripts/demo/click.py"
 
@@ -43,6 +43,11 @@ EOF
 EOF
   cp -R scripts/demo/agents "$home/.pi/agent/agents"
   cp -R scripts/demo/stats "$home/stats"
+  # The goal demo trains a small classifier of its own
+  if [ "$demo" = goalmode ]; then
+    cp -R scripts/demo/classifier "$home/classifier"
+    git -C "$home/classifier" init -q && git -C "$home/classifier" add . && git -C "$home/classifier" -c user.name=demo -c user.email=demo@example.com commit -qm "Add classifier"
+  fi
   git -C "$home/stats" init -q
   git -C "$home/stats" add .
   git -C "$home/stats" -c user.name=demo -c user.email=demo@example.com commit -qm "Add stats helpers and training script"
