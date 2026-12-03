@@ -21,6 +21,12 @@ When there's something worth knowing, a note shows above the input:
 
 Quick questions don't get a second look, only tasks where Pi used a few tools. The note clears when you send your next message.
 
+To have Pi act on the note itself, for example during a long run you're not watching, set this in Pi's `settings.json`. Pi gets the note as a message instead, and its answer to it gets no second look.
+
+```json
+{ "headsUp": { "send": true } }
+```
+
 ## How it works
 
 The second look reuses Pi's model and prompt cache, so it's quick and cheap. It's told to leave out anything Pi's reply already says and anything minor.

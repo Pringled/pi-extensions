@@ -6,6 +6,7 @@ import { visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 const PROMPT = `[Heads-up mode] Look back at the last task in this conversation. Is there one thing the user should know because it changes what they should do next, and that they could easily have missed? For example a claim in the last reply that wasn't actually checked, a result that looks wrong, a tradeoff made without saying so, or a change beyond what they asked for. Don't flag general caveats or uncertainty that comes with the work, such as small samples, single runs or untested edge cases, unless it makes a stated conclusion unreliable. Leave out anything the last reply already says clearly, and anything minor. Most tasks need no heads-up. If there is such a thing, describe it in one or two plain sentences, at most 40 words, without markdown, in the user's language. Otherwise reply with exactly: NONE`;
 // A quick question doesn't need a second look, only real work does
 const MIN_TOOL_CALLS = 3;
+const LABEL = "✦ heads-up: ";
 
 export default function (pi: ExtensionAPI) {
 	let pending: AbortController | undefined;
@@ -19,12 +20,11 @@ export default function (pi: ExtensionAPI) {
 				? (_tui, theme) => ({
 						invalidate() {},
 						render(width: number) {
-							const label = "✦ heads-up: ";
-							const indent = visibleWidth(label);
+							const indent = visibleWidth(LABEL);
 							return [
 								"",
 								...wrapTextWithAnsi(note, Math.max(10, width - indent - 1)).map(
-									(line, i) => (i === 0 ? theme.fg("warning", label) : " ".repeat(indent)) + theme.fg("muted", line),
+									(line, i) => (i === 0 ? theme.fg("warning", LABEL) : " ".repeat(indent)) + theme.fg("muted", line),
 								),
 							];
 						},
@@ -44,6 +44,10 @@ export default function (pi: ExtensionAPI) {
 		const reply = event.messages.at(-1);
 		if (ctx.mode !== "tui" || !ctx.model || reply?.role !== "assistant" || reply.stopReason !== "stop") return;
 		if (ctx.hasPendingMessages() || event.messages.filter((m) => m.role === "toolResult").length < MIN_TOOL_CALLS) return;
+		// With "headsUp": { "send": true } in pi's settings.json, the note goes to Pi instead, once: its answer to a note gets no second look
+		const send = (pi.getSettings() as { headsUp?: { send?: unknown } }).headsUp?.send === true;
+		const first = event.messages.find((m) => m.role === "user");
+		if (send && JSON.stringify(first?.content ?? "").includes(LABEL)) return;
 
 		const controller = new AbortController();
 		pending = controller;
@@ -69,7 +73,9 @@ export default function (pi: ExtensionAPI) {
 					.replace(/`/g, "")
 					.replace(/\s+/g, " ")
 					.trim();
-				if (note && !/^none\.?$/i.test(note)) show(ctx, note);
+				if (!note || /^none\.?$/i.test(note)) return;
+				if (send) pi.sendUserMessage(LABEL + note);
+				else show(ctx, note);
 			} catch {
 				// The note is optional, so failures stay quiet
 			}
