@@ -41,6 +41,7 @@ A set of extensions that make [Pi](https://pi.dev) nicer to use. They're minimal
 | [`pi-custom-agents`](packages/pi-custom-agents) | Write your own subagents as markdown files and run them in the background with `/agent`. | [![npm](https://img.shields.io/npm/v/pi-custom-agents)](https://www.npmjs.com/package/pi-custom-agents) |
 | [`pi-web-lookup`](packages/pi-web-lookup) | Look things up on the web with no search API key, reading pages as markdown. | [![npm](https://img.shields.io/npm/v/pi-web-lookup)](https://www.npmjs.com/package/pi-web-lookup) |
 | [`pi-tasklist`](packages/pi-tasklist) | A task list that stays up to date in long runs, even after compaction. | [![npm](https://img.shields.io/npm/v/pi-tasklist)](https://www.npmjs.com/package/pi-tasklist) |
+| [`pi-goalmode`](packages/pi-goalmode) | Keep Pi working until a goal is met, checked after every turn. | [![npm](https://img.shields.io/npm/v/pi-goalmode)](https://www.npmjs.com/package/pi-goalmode) |
 | [`pi-model-pick`](packages/pi-model-pick) | A model picker with favorite and recent models first. | [![npm](https://img.shields.io/npm/v/pi-model-pick)](https://www.npmjs.com/package/pi-model-pick) |
 | [`pi-checkpoints`](packages/pi-checkpoints) | Rewind the files Pi edited along with the conversation. | [![npm](https://img.shields.io/npm/v/pi-checkpoints)](https://www.npmjs.com/package/pi-checkpoints) |
 
@@ -73,6 +74,13 @@ A set of extensions that make [Pi](https://pi.dev) nicer to use. They're minimal
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Pringled/pi-extensions/main/assets/images/pi-tasklist-dark.gif">
   <img src="https://raw.githubusercontent.com/Pringled/pi-extensions/main/assets/images/pi-tasklist-light.gif" alt="pi-tasklist demo">
+</picture>
+
+**pi-goalmode**
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Pringled/pi-extensions/main/assets/images/pi-goalmode-dark.gif">
+  <img src="https://raw.githubusercontent.com/Pringled/pi-extensions/main/assets/images/pi-goalmode-light.gif" alt="pi-goalmode demo">
 </picture>
 
 **pi-model-pick**
@@ -134,6 +142,7 @@ pi install npm:pi-background
 pi install npm:pi-custom-agents
 pi install npm:pi-web-lookup
 pi install npm:pi-tasklist
+pi install npm:pi-goalmode
 pi install npm:pi-model-pick
 pi install npm:pi-checkpoints
 pi install npm:pi-next-prompt
