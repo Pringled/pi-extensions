@@ -36,14 +36,26 @@ test("the goal stops at its turn or token limit", async () => {
 	await pi.dispose();
 });
 
-test("while a pi-background job runs, the check waits for it", async () => {
-	(globalThis as any)[Symbol.for("pi-background.running")] = () => 1;
-	const pi = await startPi({ extensions, replies: [fauxAssistantMessage("Started the benchmark in the background."), fauxAssistantMessage("unused")] });
+test("while a pi-background job runs, the check waits for it, and Pi's replies to the job's updates don't count as turns without tools", async () => {
+	let running = 1;
+	(globalThis as any)[Symbol.for("pi-background.running")] = () => running;
+	const pi = await startPi({
+		extensions,
+		replies: [fauxAssistantMessage("Started the benchmark in the background."), fauxAssistantMessage("Halfway there."), fauxAssistantMessage("The benchmark took 1.2s."), fauxAssistantMessage("MET: the benchmark ran in 1.2s.")],
+	});
 	await pi.command("/goal the benchmark ran");
-	await until(() => pi.faux.getPendingResponseCount() === 1);
-	await new Promise((r) => setTimeout(r, 50));
-	assert.equal(pi.faux.getPendingResponseCount(), 1);
+	await until(() => pi.faux.getPendingResponseCount() === 3);
+	const wake = async (content: string) => {
+		const left = pi.faux.getPendingResponseCount();
+		await pi.session.sendCustomMessage({ customType: "background", content, display: true }, { triggerTurn: true });
+		await until(() => pi.faux.getPendingResponseCount() === left - 1 && !pi.session.isStreaming);
+	};
+	await wake("bg1: 50%");
 	assert.deepEqual(goalMessages(pi), ["Goal: the benchmark ran"]);
+	running = 0;
+	await wake("bg1 exited 0");
+	await until(() => goalMessages(pi).length === 2);
+	assert.equal(goalMessages(pi)[1], "Goal met: the benchmark ran in 1.2s.");
 	delete (globalThis as any)[Symbol.for("pi-background.running")];
 	await pi.dispose();
 });
