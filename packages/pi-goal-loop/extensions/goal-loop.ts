@@ -144,12 +144,15 @@ export default function (pi: ExtensionAPI) {
 		checking?.abort();
 		status(ctx);
 	});
-	// A message from the user steers the work, so the count of runs without tools starts again
+	// A message from the user steers the work, so the count of runs without tools starts again. Only runs the goal started
+	// count: one woken by something else, such as a pi-background job ending, may rightly just report without tools
+	let started = false;
 	pi.on("before_agent_start", async (event) => {
 		if (event.messageType === "user") quiet = 0;
+		started = event.messageType === "custom" && event.message.customType === "goal";
 	});
 	pi.on("agent_end", async (event) => {
-		if (!goal) return;
+		if (!goal || !started) return;
 		const worked = event.messages.some((m) => m.role === "assistant" && m.content.some((part) => part.type === "toolCall"));
 		quiet = worked ? 0 : quiet + 1;
 	});
