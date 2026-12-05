@@ -36,7 +36,7 @@ test("the goal stops at its turn or token limit", async () => {
 	await pi.dispose();
 });
 
-test("while a pi-background job runs, the check waits for it, and Pi's replies to the job's updates don't count as turns without tools", async () => {
+test("while a pi-background job runs, the check waits for it, Pi's replies to the job's updates don't count as turns without tools, and each run saves the tokens used", async () => {
 	let running = 1;
 	(globalThis as any)[Symbol.for("pi-background.running")] = () => running;
 	const pi = await startPi({
@@ -52,6 +52,8 @@ test("while a pi-background job runs, the check waits for it, and Pi's replies t
 	};
 	await wake("bg1: 50%");
 	assert.deepEqual(goalMessages(pi), ["Goal: the benchmark ran"]);
+	const saved: any[] = pi.session.sessionManager.getEntries().filter((e: any) => e.type === "custom" && e.customType === "goal");
+	assert.ok(saved.at(-1).data.tokens > 0);
 	running = 0;
 	await wake("bg1 exited 0");
 	await until(() => goalMessages(pi).length === 2);

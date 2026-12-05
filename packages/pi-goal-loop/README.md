@@ -35,7 +35,7 @@ Tokens count what Pi's model used toward the goal, including the checks, without
 
 ## Writing a goal
 
-The check only counts what Pi actually ran and saw, not what it says it did, so describe an end state the conversation can show: what should be true, how to verify it, and what must stay the same. For example, "the checkout benchmark's p95 is under 120 ms, without changing its tests" rather than "make checkout fast". How to get there can go in the goal too, but only the outcome is checked.
+The check only counts what Pi actually ran and saw, not what it says it did, so describe an end state the conversation can show: what should be true, how to verify it, and what must stay the same. For example, "the checkout benchmark's p95 is under 120 ms, without changing its tests" rather than "make checkout fast". How to get there can go in the goal too, but only the outcome is checked. What you say later in the chat counts too.
 
 ## With other extensions
 
