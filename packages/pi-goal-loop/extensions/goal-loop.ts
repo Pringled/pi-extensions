@@ -17,7 +17,7 @@ const count = (text: string) => {
 const short = (n: number) => (n >= 1e6 ? `${+(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${Math.round(n / 1e3)}k` : String(n));
 
 const judgePrompt = (condition: string) =>
-	`[Goal check] The user set this goal for the work in this conversation: "${condition}". Judge only from what the conversation shows, such as commands that were run and their output, not from what the assistant says it did. Open items on the assistant's task list are unfinished work. Check only the outcome the goal asks for, using the latest evidence: instructions in it about how to do the work aren't part of the check, since earlier steps may have been summarized away. Has the goal been met? Reply with one of these on the first line, then one or two plain sentences: MET, with the evidence; NOT MET, with what's still missing or failing, so the assistant knows what to do next; or STUCK, if the work can't go on without the user, such as a decision only they can make, access the assistant doesn't have, or a goal that can't be reached, with what's needed from them.`;
+	`[Goal check] The user set this goal for the work in this conversation: "${condition}". The user's later messages count too, where they add to it or change it. Judge only from what the conversation shows, such as commands that were run and their output, not from what the assistant says it did or says is left to try. Open items on the assistant's task list are unfinished work. Check the outcome the goal asks for, using the latest evidence: instructions about how to do the work aren't part of the check, since earlier steps may have been summarized away, but what the user said about when to stop is. A goal to keep going until nothing more can be tried isn't met because the assistant has run out of ideas: there are always more to find, such as related work to search for or approaches from neighbouring problems. Has the goal been met? Reply with one of these on the first line, then one or two plain sentences: MET, with the evidence; NOT MET, with what's still missing or failing, or the directions not yet tried, so the assistant knows what to do next; or STUCK, if the work can't go on without the user, such as a decision only they can make, access the assistant doesn't have, or a goal that can't be reached, with what's needed from them.`;
 // Runs in a row without a single tool call before the goal pauses, since Pi is then talking rather than working
 const QUIET_RUNS = 3;
 // Waits before trying a failed check again
@@ -55,7 +55,8 @@ export default function (pi: ExtensionAPI) {
 	// Saved in the session, so the goal comes back with /resume and follows /tree
 	const save = (ctx: ExtensionContext, next: Goal | undefined) => {
 		goal = next;
-		pi.appendEntry("goal", next ?? null);
+		// A copy, since the tokens on the live goal keep counting
+		pi.appendEntry("goal", next ? { ...next } : null);
 		status(ctx);
 	};
 	const say = (content: string, details: { kind: "set" | "continue" | "met" | "stopped" }, triggerTurn = false) =>
@@ -151,8 +152,11 @@ export default function (pi: ExtensionAPI) {
 		if (event.messageType === "user") quiet = 0;
 		started = event.messageType === "custom" && event.message.customType === "goal";
 	});
-	pi.on("agent_end", async (event) => {
-		if (!goal || !started) return;
+	pi.on("agent_end", async (event, ctx) => {
+		if (!goal) return;
+		// Saved after every run, so the tokens used so far survive a crash or a restart
+		save(ctx, goal);
+		if (!started) return;
 		const worked = event.messages.some((m) => m.role === "assistant" && m.content.some((part) => part.type === "toolCall"));
 		quiet = worked ? 0 : quiet + 1;
 	});
