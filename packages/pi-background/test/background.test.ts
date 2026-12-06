@@ -63,6 +63,14 @@ test("a job that prints nothing for 10 minutes wakes Pi to check on it, once per
 	await pi.dispose();
 });
 
+test("a bg_run command that starts with sleep is refused, since Pi is woken when jobs exit", async () => {
+	const pi = await bgRun("sleep 90; grep Error bg1.log", ["Ok."]);
+	await pi.session.prompt("wait for it");
+	assert.match(text(last(pi, "toolResult")), /^Don't start a job with sleep to wait/);
+	assert.equal(last(pi, "toolResult").isError, true);
+	await pi.dispose();
+});
+
 // --mode rpc waits only when the process that started pi sets PI_BACKGROUND_SETTLE_WAIT=1
 for (const [mode, wait, waits] of [["print", undefined, true], ["rpc", "1", true], ["rpc", undefined, false]] as const) {
 	test(`--mode ${mode}${wait ? " with PI_BACKGROUND_SETTLE_WAIT=1" : ""} ${waits ? "waits for a running job and lets Pi read its result" : "settles while the job runs"}`, async (t) => {
