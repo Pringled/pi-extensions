@@ -24,17 +24,38 @@ test("Pi keeps working until a second look, on the model checkModel names, says 
 	await pi.dispose();
 });
 
-test("the goal stops at its turn or token limit", async () => {
+test("the goal stops after its checks", async () => {
 	const pi = await startPi({
 		extensions,
 		replies: [fauxAssistantMessage(fauxToolCall("bash", { command: "echo parser" })), fauxAssistantMessage("Started."), fauxAssistantMessage("NOT MET: the parser tests weren't run."), fauxAssistantMessage("Still on it.")],
 	});
-	await pi.command("/goal --turns 1 --tokens 5M the parser works");
+	await pi.command("/goal --turns 1 the parser works");
 	await until(() => goalMessages(pi).some((m) => m.startsWith("Goal stopped")));
-	assert.match(goalMessages(pi).at(-1)!, /^Goal stopped at its limit \(1\/1 turns · \d+k\/5M tokens\) without being met: the parser works$/);
+	assert.match(goalMessages(pi).at(-1)!, /^Goal stopped at 1 check \(\d+k? tokens · 0m\) without being met: the parser works$/);
 	assert.equal(pi.faux.getPendingResponseCount(), 0);
 	await pi.dispose();
 });
+
+// Pi may keep a pi-background job running all the time, so these limits don't wait for jobs
+for (const [flags, hit, usage] of [["--tokens 1", "its token limit", /\d+k?\/1 tokens · \d+m/], ["--time 1m", "its time limit", /\d+k? tokens · 2m\/1m/]] as const) {
+	test(`the goal stops at ${hit}, also while a background job runs`, async () => {
+		(globalThis as any)[Symbol.for("pi-background.running")] = () => 1;
+		const now = Date.now;
+		let later = 0;
+		const pi = await startPi({ extensions, replies: [() => ((later = 2 * 60_000), fauxAssistantMessage("Started the benchmark in the background."))] });
+		Date.now = () => now() + later;
+		try {
+			await pi.command(`/goal ${flags} the benchmark ran`);
+			await until(() => goalMessages(pi).some((m) => m.startsWith("Goal stopped")));
+			assert.match(goalMessages(pi).at(-1)!, new RegExp(`^Goal stopped at ${hit} \\(${usage.source}\\) without being met: the benchmark ran$`));
+			assert.equal(pi.ui.widget("goal"), undefined);
+		} finally {
+			Date.now = now;
+			delete (globalThis as any)[Symbol.for("pi-background.running")];
+		}
+		await pi.dispose();
+	});
+}
 
 test("while a pi-background job runs, the check waits for it, Pi's replies to the job's updates don't count as turns without tools, and each run saves the tokens used", async () => {
 	let running = 1;

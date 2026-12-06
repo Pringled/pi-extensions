@@ -3,16 +3,27 @@ import { normalizeContext } from "@earendil-works/pi-ai";
 import { convertToLlm, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { truncateToWidth, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 
-// Tokens counts what Pi's model calls used toward the goal, cache reads left out since they cost little
-type Goal = { condition: string; turns: number; tokens: number; maxTurns: number; maxTokens?: number };
+// Tokens counts what Pi's model calls used toward the goal, cache reads left out since they cost little. Turns counts the
+// checks that sent Pi back to work, and since is when the goal was set
+type Goal = { condition: string; turns: number; tokens: number; maxTurns: number; maxTokens?: number; since?: number; maxTime?: number };
 
-// Turns Pi works on its own before the goal stops, unless /goal --turns or settings.json's "goal": { "maxTurns": ... } says otherwise
+// Checks that may send Pi back before the goal stops, unless /goal --turns or settings.json's "goal": { "maxTurns": ... }
+// says otherwise. A backstop for a goal that has no token or time limit and keeps being judged unmet
 const MAX_TURNS = 20;
 
 // 5M, 500k or 2000000
 const count = (text: string) => {
 	const match = /^(\d+(?:\.\d+)?)([km]?)$/i.exec(text);
 	return match ? Math.round(Number(match[1]) * ({ k: 1e3, m: 1e6 }[match[2].toLowerCase()] ?? 1)) : undefined;
+};
+// 8h, 90m or 1.5h, in ms
+const time = (text: string) => {
+	const match = /^(\d+(?:\.\d+)?)([hm])$/i.exec(text);
+	return match ? Math.round(Number(match[1]) * (match[2].toLowerCase() === "h" ? 3_600_000 : 60_000)) : undefined;
+};
+const clock = (ms: number) => {
+	const m = Math.floor(ms / 60_000);
+	return m >= 60 ? `${Math.floor(m / 60)}h${m % 60 ? `${m % 60}m` : ""}` : `${m}m`;
 };
 const short = (n: number) => (n >= 1e6 ? `${+(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${Math.round(n / 1e3)}k` : String(n));
 
@@ -36,7 +47,11 @@ export default function (pi: ExtensionAPI) {
 		const n = (pi.getSettings() as { goal?: { maxTurns?: unknown } }).goal?.maxTurns;
 		return typeof n === "number" && n > 0 ? n : MAX_TURNS;
 	};
-	const usage = (g: Goal) => `${g.turns}/${g.maxTurns} turns · ${short(g.tokens)}${g.maxTokens ? `/${short(g.maxTokens)}` : ""} tokens`;
+	const elapsed = (g: Goal) => Date.now() - (g.since ?? Date.now());
+	const usage = (g: Goal) => `${short(g.tokens)}${g.maxTokens ? `/${short(g.maxTokens)}` : ""} tokens · ${clock(elapsed(g))}${g.maxTime ? `/${clock(g.maxTime)}` : ""}`;
+	// The limit the goal has reached, if any
+	const limit = (g: Goal) =>
+		g.maxTokens && g.tokens >= g.maxTokens ? "its token limit" : g.maxTime && elapsed(g) >= g.maxTime ? "its time limit" : g.turns >= g.maxTurns ? `${g.turns} ${g.turns === 1 ? "check" : "checks"}` : undefined;
 	// One line above the input while a goal is set: the goal, then its usage, or what it's waiting on. A click unfolds the
 	// whole goal under it, and another folds it again
 	let unfolded = false;
@@ -92,20 +107,23 @@ export default function (pi: ExtensionAPI) {
 		goal = undefined;
 		quiet = 0;
 		for (const entry of ctx.sessionManager.getBranch()) if (entry.type === "custom" && entry.customType === "goal") goal = (entry.data as Goal | null) ?? undefined;
+		// A goal saved before the time was kept counts from now
+		if (goal) goal.since ??= Date.now();
 		status(ctx);
 	};
 	pi.on("session_start", restore);
 	pi.on("session_tree", restore);
 
 	pi.registerCommand("goal", {
-		description: "Keep Pi working until a condition is met: /goal [--turns 50] [--tokens 5M] <condition>, /goal to see it, /goal clear to stop",
+		description: "Keep Pi working until a condition is met: /goal [--tokens 5M] [--time 8h] <condition>, /goal to see it, /goal clear to stop",
 		handler: async (args, ctx) => {
 			let condition = args.trim();
-			const limits: { turns?: number; tokens?: number } = {};
-			for (let flag; (flag = /^--(turns|tokens)\s+(\S+)\s*/.exec(condition)); condition = condition.slice(flag[0].length)) {
-				const n = count(flag[2]);
-				if (!n) return ctx.ui.notify(`--${flag[1]} takes a number, such as 50 or 5M.`, "error");
-				limits[flag[1] as "turns" | "tokens"] = n;
+			const limits: { turns?: number; tokens?: number; time?: number } = {};
+			for (let flag; (flag = /^--(turns|tokens|time)\s+(\S+)\s*/.exec(condition)); condition = condition.slice(flag[0].length)) {
+				const name = flag[1] as "turns" | "tokens" | "time";
+				const n = name === "time" ? time(flag[2]) : count(flag[2]);
+				if (!n) return ctx.ui.notify(name === "time" ? "--time takes hours or minutes, such as 8h or 90m." : `--${name} takes a number, such as 50 or 5M.`, "error");
+				limits[name] = n;
 			}
 			if (!condition) return ctx.ui.notify(goal ? `Goal: ${goal.condition} (${usage(goal)})` : "No goal set. Use /goal <condition>.", "info");
 			if (condition === "clear") {
@@ -115,7 +133,7 @@ export default function (pi: ExtensionAPI) {
 			}
 			quiet = 0;
 			unfolded = false;
-			save(ctx, { condition, turns: 0, tokens: 0, maxTurns: limits.turns ?? maxTurns(), maxTokens: limits.tokens });
+			save(ctx, { condition, turns: 0, tokens: 0, maxTurns: limits.turns ?? maxTurns(), maxTokens: limits.tokens, since: Date.now(), maxTime: limits.time });
 			say(`Goal: ${condition}`, { kind: "set" }, true);
 		},
 	});
@@ -218,14 +236,16 @@ export default function (pi: ExtensionAPI) {
 	pi.on("agent_settled", async (event, ctx) => {
 		// Escape hands control back to the user; the goal is checked again after their next message
 		if (!goal || event.aborted || !ctx.model || ctx.hasPendingMessages()) return;
+		const current = goal;
+		// Before waiting for jobs, since Pi may keep one running all the time. Jobs still running carry on, but Pi isn't sent back
+		const hit = limit(current);
+		if (hit) {
+			save(ctx, undefined);
+			return say(`Goal stopped at ${hit} (${usage(current)}) without being met: ${current.condition}`, { kind: "stopped" });
+		}
 		// pi-background wakes Pi when a job ends, so the check waits for that
 		const running = (globalThis as any)[Symbol.for("pi-background.running")] as (() => number) | undefined;
 		if (running?.()) return;
-		const current = goal;
-		if (current.turns >= current.maxTurns || (current.maxTokens && current.tokens >= current.maxTokens)) {
-			save(ctx, undefined);
-			return say(`Goal stopped at its limit (${usage(current)}) without being met: ${current.condition}`, { kind: "stopped" });
-		}
 
 		if (quiet >= QUIET_RUNS) return pause(ctx, `Pi used no tools in its last ${quiet} turns.`);
 
