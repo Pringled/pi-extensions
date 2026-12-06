@@ -53,6 +53,8 @@ export default function (pi: ExtensionAPI) {
 		g.maxCost && g.cost >= g.maxCost ? "its cost limit" : g.maxTime && elapsed(g) >= g.maxTime ? "its time limit" : g.turns >= g.maxTurns ? `${g.turns} ${g.turns === 1 ? "check" : "checks"}` : undefined;
 	// The limit the goal is close to, if any
 	const near = (g: Goal) => (g.maxCost && g.cost >= WRAP_UP * g.maxCost ? "cost" : g.maxTime && elapsed(g) >= WRAP_UP * g.maxTime ? "time" : undefined);
+	// pi-tasklist shows the goal on its card
+	(globalThis as any)[Symbol.for("pi-goal-loop.goal")] = () => goal && { condition: goal.condition, usage: usage(goal) };
 	// One line above the input while a goal is set: the goal, then its usage, or what it's waiting on. A click unfolds the
 	// whole goal under it, and another folds it again
 	let unfolded = false;

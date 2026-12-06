@@ -11,8 +11,15 @@ Sleep 4s
 Show
 
 Sleep 1s
-Type@20ms "Add median, mode, variance and percentile to stats.py, one at a time, each with a test."
+Type@20ms "Find the fastest way to compute variance in stats.py: try 4 implementations one at a time, time each one, and keep the fastest."
 Sleep 500ms
 Enter
+Wait+Screen@240s /✓ 3 done/
+Sleep 1s
+Type@60ms "/tasks"
+Sleep 300ms
+Enter
+Sleep 3s
+Escape
 Wait+Screen@240s /Worked for/
 Sleep 6s

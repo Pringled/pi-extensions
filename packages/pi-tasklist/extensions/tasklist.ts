@@ -1,13 +1,15 @@
 import { StringEnum } from "@earendil-works/pi-ai";
 import type { ExtensionAPI, ExtensionContext, Theme } from "@earendil-works/pi-coding-agent";
-import { truncateToWidth } from "@earendil-works/pi-tui";
+import { Key, matchesKey, truncateToWidth, type TuiMouseEvent, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
 
-type Todo = { content: string; status: "pending" | "in_progress" | "completed" };
+// result is what a finished item showed, such as a score, so the list doubles as a log of what was tried
+type Todo = { content: string; status: "pending" | "in_progress" | "completed"; result?: string };
 
 const MARKS = { completed: "✓", in_progress: "◐", pending: "○" };
 
-const describe = (todos: Todo[]) => todos.map((todo) => `${MARKS[todo.status]} ${todo.content}${todo.status === "in_progress" ? " (in progress)" : ""}`).join("\n");
+const describe = (todos: Todo[]) =>
+	todos.map((todo) => `${MARKS[todo.status]} ${todo.content}${todo.status === "in_progress" ? " (in progress)" : ""}${todo.result ? ` → ${todo.result}` : ""}`).join("\n");
 const open = (todos: Todo[]) => todos.some((todo) => todo.status !== "completed");
 const progress = (todos: Todo[]) => `${todos.filter((todo) => todo.status === "completed").length}/${todos.length}`;
 const current = (todos: Todo[]) => todos.find((todo) => todo.status === "in_progress")?.content;
@@ -15,6 +17,9 @@ const current = (todos: Todo[]) => todos.find((todo) => todo.status === "in_prog
 const BAR = 16;
 // A list Pi hasn't touched for this many prompts is left over from earlier work, so it goes
 const STALE_PROMPTS = 2;
+
+// The time since the item in progress started, once it's a minute
+const minutes = (since?: number) => (since && Date.now() - since >= 60_000 ? ` · ${Math.floor((Date.now() - since) / 60_000)}m` : "");
 
 // One line per item. Unless showDone, done items fold into a count
 function items(theme: Theme, todos: Todo[], width: number, since?: number, showDone = false) {
@@ -25,7 +30,7 @@ function items(theme: Theme, todos: Todo[], width: number, since?: number, showD
 		...(showDone ? done.map(struck) : done.length ? [theme.fg("dim", `${MARKS.completed} ${done.length} done`)] : []),
 		...left.map((todo) =>
 			todo.status === "in_progress"
-				? `${theme.fg("warning", MARKS.in_progress)} ${theme.bold(todo.content)}${since && Date.now() - since >= 60_000 ? theme.fg("dim", ` · ${Math.floor((Date.now() - since) / 60_000)}m`) : ""}`
+				? `${theme.fg("warning", MARKS.in_progress)} ${theme.bold(todo.content)}${theme.fg("dim", minutes(since))}`
 				: `${theme.fg("dim", MARKS.pending)} ${todo.content}`,
 		),
 	];
@@ -39,8 +44,36 @@ function heading(theme: Theme, todos: Todo[]) {
 	return `${theme.fg(done === todos.length ? "success" : "accent", "● ")}${theme.fg("toolTitle", "Tasks")} ${bar} ${theme.fg("dim", `${done}/${todos.length}`)}`;
 }
 
+// Pi may write the summary over several lines
+const lines = (text: string, width: number) => text.split("\n").flatMap((line) => wrapTextWithAnsi(line, Math.max(10, width)));
+
+// The card: every item with its result on the left, and beside it Pi's summary and the goal, if pi-goal-loop has one set.
+// In a narrow terminal those go above the list instead
+function card(theme: Theme, todos: Todo[], sections: { title: string; text: string }[], width: number, since?: number) {
+	const wide = sections.length > 0 && width >= 80;
+	const left = wide ? Math.floor(width * 0.52) : width;
+	const list = todos.flatMap((todo) => {
+		const mark = todo.status === "completed" ? theme.fg("success", MARKS.completed) : todo.status === "in_progress" ? theme.fg("warning", MARKS.in_progress) : theme.fg("dim", MARKS.pending);
+		const text = todo.status === "in_progress" ? theme.bold(todo.content) + theme.fg("dim", minutes(since)) : todo.status === "completed" ? todo.content : theme.fg("muted", todo.content);
+		return [
+			...lines(text, left - 4).map((line, i) => (i ? "   " : ` ${mark} `) + line),
+			...(todo.result ? lines(todo.result, left - 6).map((line) => "     " + theme.fg("dim", line)) : []),
+		];
+	});
+	const side = (room: number) => sections.flatMap(({ title, text }, i) => [...(i ? [""] : []), theme.fg("toolTitle", title), ...lines(text, room).map((line) => theme.fg("muted", line))]);
+	if (!wide) return sections.length ? [...side(width - 2).map((line) => " " + line), "", ...list] : list;
+	const right = side(width - left - 3);
+	return Array.from({ length: Math.max(list.length, right.length) }, (_, i) => {
+		const row = truncateToWidth(list[i] ?? "", left);
+		// Reset, so a bold item wrapped over lines doesn't carry into the right column
+		return `${row}\x1b[0m${" ".repeat(Math.max(0, left - visibleWidth(row)))}${theme.fg("borderMuted", "│ ")}${right[i] ?? ""}`;
+	});
+}
+
 export default function (pi: ExtensionAPI) {
 	let todos: Todo[] = [];
+	// Pi's short account of what it has tried, what worked and what's next, shown on the card
+	let summary = "";
 	// When the item in progress started, for its timer
 	let since: number | undefined;
 	let collapsed = false;
@@ -48,25 +81,98 @@ export default function (pi: ExtensionAPI) {
 	// Prompts since Pi last wrote the list
 	let untouched = 0;
 
-	const set = (next: Todo[], at = Date.now()) => {
+	// A call without a summary keeps the last one, and the summary goes with the list
+	const set = (next: Todo[], nextSummary?: string, at = Date.now()) => {
 		if (current(next) !== current(todos)) since = current(next) ? at : undefined;
 		todos = next;
+		summary = next.length ? (nextSummary ?? summary) : "";
 	};
 
-	// Open, it's the list; collapsed (click it), one line with the item in progress. Once everything is done, only the
-	// heading with its full bar stays, until the run ends
+	// While pi-goal-loop has a goal set, the list is the plan for it: the user's questions in between don't make it stale,
+	// and a finished list stays as the record of what was tried until Pi adds the next items
+	const goalSet = () => Boolean((globalThis as any)[Symbol.for("pi-goal-loop.active")]?.());
+	// pi-goal-loop's goal, if one is set, with its cost and time so far
+	const goal = () => (globalThis as any)[Symbol.for("pi-goal-loop.goal")]?.() as { condition: string; usage: string } | undefined;
+
+	// A card over the conversation until esc or a click on its title, scrolling when it's taller than the terminal allows. The
+	// list above the input hides meanwhile, since the card shows all of it. Over /bg's output, esc goes back to that
+	let carded = false;
+	const showCard = async (ctx: ExtensionContext) => {
+		if (!ctx.hasUI || carded) return;
+		if (!todos.length) return ctx.ui.notify("No tasks yet.", "info");
+		carded = true;
+		show(ctx);
+		try {
+			await ctx.ui.custom<void>((tui, theme, _kb, done) => {
+				let top = 0;
+				// For the timer on the item in progress
+				const timer = setInterval(() => tui.requestRender(), 30_000);
+				const page = () => Math.max(5, Math.floor(tui.terminal.rows * 0.8) - 4);
+				const scroll = (delta: number) => {
+					top = Math.max(0, top + delta);
+					tui.requestRender();
+				};
+				return {
+					dispose: () => clearInterval(timer),
+					invalidate() {},
+					handleInput: (data: string) => {
+						if (matchesKey(data, Key.escape) || matchesKey(data, Key.ctrl("c")) || data === "q") return done();
+						if (matchesKey(data, Key.up)) return scroll(-1);
+						if (matchesKey(data, Key.down)) return scroll(1);
+						if (matchesKey(data, Key.pageUp)) return scroll(-page());
+						if (matchesKey(data, Key.pageDown)) return scroll(page());
+					},
+					handleMouse: (event: TuiMouseEvent) => {
+						if (event.type === "wheel" && event.wheelDelta) return scroll(event.wheelDelta), { handled: true };
+						if (event.type !== "click" || event.button !== "left" || event.y !== 0) return undefined;
+						done();
+						return { handled: true };
+					},
+					render(width: number) {
+						const goalNow = goal();
+						const sections = [...(goalNow ? [{ title: "Goal", text: `${goalNow.condition}\n${goalNow.usage}` }] : []), ...(summary ? [{ title: "Summary", text: summary }] : [])];
+						const inner = width - 4;
+						const body = card(theme, todos, sections, inner, since);
+						top = Math.min(top, Math.max(0, body.length - page()));
+						const shown = body.slice(top, top + page());
+						const frame = (text: string) => theme.fg("border", text);
+						const row = (line: string) => frame("│ ") + truncateToWidth(line, inner) + "\x1b[0m" + " ".repeat(Math.max(0, inner - visibleWidth(line))) + frame(" │");
+						const head = ` ${heading(theme, todos)} `;
+						const hint = theme.fg("dim", ` ${body.length > page() ? `↑↓ ${top + 1}–${top + shown.length} of ${body.length} · ` : ""}esc close `);
+						return [
+							frame("╭─") + head + frame("─".repeat(Math.max(1, width - 4 - visibleWidth(head) - visibleWidth(hint)))) + hint + frame("─╮"),
+							row(""),
+							...shown.map(row),
+							row(""),
+							frame(`╰${"─".repeat(width - 2)}╯`),
+						].map((line) => truncateToWidth(line, width));
+					},
+				};
+			}, { overlay: true, overlayOptions: { width: "84%", minWidth: 60, maxHeight: "80%", anchor: "center" } });
+		} finally {
+			carded = false;
+			show(ctx);
+		}
+	};
+	pi.registerCommand("tasks", { description: "Show the task list with each item's result, Pi's summary and the goal", handler: async (_args, ctx) => showCard(ctx) });
+	pi.registerShortcut(Key.alt("t"), { description: "Show the task list with each item's result, Pi's summary and the goal", handler: (ctx) => showCard(ctx) });
+
+	// Open, it's the list; collapsed, one line with the item in progress. Once everything is done, only the heading with
+	// its full bar stays, until the run ends
 	const show = (ctx: ExtensionContext) => {
 		if (ctx.mode !== "tui") return;
-		if (!todos.length) return ctx.ui.setWidget("tasklist", undefined);
+		if (!todos.length || carded) return ctx.ui.setWidget("tasklist", undefined);
 		ctx.ui.setWidget("tasklist", (tui, theme) => {
 			return {
 				invalidate() {},
-				// Clicking "✓ N done" (the line under the heading) unfolds the done items, and clicking any of them folds them back;
-				// anywhere else folds the whole list
+				// Clicking the heading opens the card, and "✓ N done" (the line under it) unfolds the done items, which a click
+				// on any of them folds back. A click on an open item folds the list, and on the folded list unfolds it
 				handleMouse(event: { type: string; button?: string; y: number }) {
-					if (event.type !== "click" || event.button !== "left" || !open(todos)) return undefined;
+					if (event.type !== "click" || event.button !== "left") return undefined;
 					const done = todos.filter((todo) => todo.status === "completed").length;
-					if (!collapsed && done && event.y >= 1 && event.y <= (showDone ? done : 1)) showDone = !showDone;
+					if ((!collapsed || !open(todos)) && event.y === 0) void showCard(ctx);
+					else if (!open(todos)) return undefined;
+					else if (!collapsed && done && event.y >= 1 && event.y <= (showDone ? done : 1)) showDone = !showDone;
 					else collapsed = !collapsed;
 					tui.requestRender();
 					return { handled: true };
@@ -84,19 +190,18 @@ export default function (pi: ExtensionAPI) {
 
 	// The list is whatever the last todo call on this branch set, so it follows /tree, /fork and compaction
 	const restore = async (_event: unknown, ctx: ExtensionContext) => {
-		todos = [];
-		since = undefined;
+		set([]);
 		untouched = 0;
 		for (const entry of ctx.sessionManager.getBranch()) {
 			if (entry.type !== "message") continue;
 			if (entry.message.role === "user") untouched++;
 			if (entry.message.role === "toolResult" && entry.message.toolName === "todo" && !entry.message.isError) {
-				set((entry.message.details as any)?.todos ?? todos, Date.parse(entry.timestamp));
+				set((entry.message.details as any)?.todos ?? todos, (entry.message.details as any)?.summary, Date.parse(entry.timestamp));
 				untouched = 0;
 			}
 		}
 		// A finished list went away when its run ended, and one left alone for more than STALE_PROMPTS prompts at the next prompt
-		if (!open(todos) || untouched > STALE_PROMPTS) todos = [];
+		if (!goalSet() && (!open(todos) || untouched > STALE_PROMPTS)) set([]);
 		show(ctx);
 	};
 	pi.on("session_start", restore);
@@ -105,17 +210,17 @@ export default function (pi: ExtensionAPI) {
 	// A list Pi has left alone for STALE_PROMPTS of the user's prompts is left over from earlier work. Only the user's
 	// messages count, not runs that pi-goal-loop or a background job start, during which Pi is still on the same work
 	pi.on("message_start", async (event, ctx) => {
-		if (event.message.role !== "user") return;
+		if (event.message.role !== "user" || goalSet()) return;
 		if (todos.length && untouched >= STALE_PROMPTS) {
-			todos = [];
+			set([]);
 			show(ctx);
 		}
 		untouched++;
 	});
 	// A finished list shows its full bar until Pi's reply, which sums up the work, then goes
 	pi.on("agent_end", async (_event, ctx) => {
-		if (!todos.length || open(todos)) return;
-		todos = [];
+		if (!todos.length || open(todos) || goalSet()) return;
+		set([]);
 		show(ctx);
 	});
 
@@ -130,20 +235,26 @@ export default function (pi: ExtensionAPI) {
 			"Keep exactly one item in_progress while you work. Send the updated list as soon as an item is done, not several at once at the end.",
 			"Only mark an item completed when it's really done: not while tests fail or the work is partial.",
 			"When the user moves on to something else, send a new list for that, or an empty list if it doesn't need one, instead of leaving old items open.",
+			"For long work such as experiments, keep finished items in the list with a result: what it showed, in a few words with the numbers (\"+0.7 nDCG on BEIR, kept\", \"OOM at 22 GB, dropped\"). Whenever you add a result, also update the summary: the best so far, what worked and what didn't, and what's next, in two to four short lines. The user reads both to see where the work stands.",
 		],
 		parameters: Type.Object({
 			todos: Type.Array(
 				Type.Object({
 					content: Type.String({ description: "What to do, short and imperative" }),
 					status: StringEnum(["pending", "in_progress", "completed"] as const),
+					result: Type.Optional(Type.String({ description: "For a finished item, what it showed, in a few words" })),
 				}),
 			),
+			summary: Type.Optional(Type.String({ description: "Where the work stands, in two to four short lines; leave out to keep the last one" })),
 		}),
 		async execute(_id, params, _signal, _onUpdate, ctx) {
-			set(params.todos as Todo[]);
+			const given = params.summary?.trim();
+			set(params.todos as Todo[], given);
 			untouched = 0;
 			show(ctx);
-			return { content: [{ type: "text", text: todos.length ? describe(todos) : "The todo list is empty." }], details: { todos } };
+			// Results without a summary leave the card half empty, so Pi is asked for one
+			const ask = !summary && todos.some((todo) => todo.result) ? "\nNo summary yet: add one in your next update, with the best so far and what's next." : "";
+			return { content: [{ type: "text", text: todos.length ? describe(todos) + ask : "The todo list is empty." }], details: { todos, summary: given } };
 		},
 		// The list above the input shows where Pi is, so the chat only shows updates expanded (ctrl+o): the list as it was then
 		renderShell: "self",
@@ -164,9 +275,13 @@ export default function (pi: ExtensionAPI) {
 		const last = event.messages.at(-1);
 		// Right after a todo call, its result already shows the list. Custom messages, such as pi-goal-loop's or a background
 		// job's, start runs too
-		if (!open(todos) || (last?.role !== "user" && last?.role !== "toolResult" && last?.role !== "custom") || (last.role === "toolResult" && last.toolName === "todo")) return;
+		if ((!open(todos) && !goalSet()) || (last?.role !== "user" && last?.role !== "toolResult" && last?.role !== "custom") || (last.role === "toolResult" && last.toolName === "todo")) return;
+		// Under a goal Pi keeps a list even before it has one, and adds the next items once everything on it is done
+		const text = !todos.length
+			? "A goal is set and you have no todo list. Write one with the todo tool: the steps or ideas you'll work through toward the goal, so the user can follow along."
+			: `Your todo list, as you last wrote it. Send the updated list with the todo tool as soon as an item is done, and before your final answer.${open(todos) ? (goalSet() ? "" : " If the user has moved on to something else, send an empty list or a new one.") : " Everything on it is done but the goal isn't met yet: keep the finished items and add the next steps or ideas."}\n${describe(todos)}${summary ? `\nYour summary: ${summary}` : ""}`;
 		const content = typeof last.content === "string" ? [{ type: "text" as const, text: last.content }] : last.content;
-		last.content = [...content, { type: "text", text: `<todos>\nYour todo list, as you last wrote it. Send the updated list with the todo tool as soon as an item is done, and before your final answer. If the user has moved on to something else, send an empty list or a new one.\n${describe(todos)}\n</todos>` }];
+		last.content = [...content, { type: "text", text: `<todos>\n${text}\n</todos>` }];
 		return { messages: event.messages };
 	});
 }
