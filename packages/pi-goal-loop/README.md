@@ -27,7 +27,7 @@ Set limits with flags before the goal, for example to run overnight:
 /goal --cost 10 --time 8h the model's validation accuracy is above 92% in eval.py's output
 ```
 
-`--cost` is in dollars, at the price Pi has for the model (the provider's bill when it reports one), including the goal's checks. Local models have no price, so for those use `--time`. Only Pi's own model calls count, so put limits on anything else, such as a paid API your scripts call, in the condition. Once a limit is reached, Pi isn't sent back to work, though background jobs that are still running finish. Without limits, a goal stops after 20 checks that find it isn't met.
+`--cost` is in dollars, at the price Pi has for the model (the provider's bill when it reports one), including the goal's checks. Local models have no price, so for those use `--time`. Only Pi's own model calls count, so put limits on anything else, such as a paid API your scripts call, in the condition. At 90% of a limit, Pi is told once to wrap up: commit its work and write down the results. Once a limit is reached, Pi isn't sent back to work, though background jobs that are still running finish. Without limits, a goal stops after 20 checks that find it isn't met.
 
 ## Writing a goal
 

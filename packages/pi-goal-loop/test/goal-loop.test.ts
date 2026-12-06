@@ -37,16 +37,23 @@ test("the goal stops after its checks", async () => {
 });
 
 // Pi may keep a pi-background job running all the time, so the time and cost limits don't wait for jobs
-test("the goal stops at its time limit, also while a background job runs", async () => {
+test("near its time limit the goal tells Pi once to wrap up, and stops at the limit, also while a background job runs", async () => {
 	(globalThis as any)[Symbol.for("pi-background.running")] = () => 1;
 	const now = Date.now;
 	let later = 0;
-	const pi = await startPi({ extensions, replies: [() => ((later = 2 * 60_000), fauxAssistantMessage("Started the benchmark in the background."))] });
+	const pi = await startPi({
+		extensions,
+		replies: [() => ((later = 9 * 60_000), fauxAssistantMessage("Started the benchmark in the background.")), () => ((later = 11 * 60_000), fauxAssistantMessage("Committed and wrote up the results."))],
+	});
 	Date.now = () => now() + later;
 	try {
-		await pi.command("/goal --time 1m the benchmark ran");
+		await pi.command("/goal --time 10m the benchmark ran");
 		await until(() => goalMessages(pi).some((m) => m.startsWith("Goal stopped")));
-		assert.equal(goalMessages(pi).at(-1), "Goal stopped at its time limit (2m/1m) without being met: the benchmark ran");
+		assert.deepEqual(goalMessages(pi), [
+			"Goal: the benchmark ran",
+			"Goal near its time limit (9m/10m): wrap up. Commit the work and write down the results and what's left, since the goal stops at the limit.",
+			"Goal stopped at its time limit (11m/10m) without being met: the benchmark ran",
+		]);
 		assert.equal(pi.ui.widget("goal"), undefined);
 	} finally {
 		Date.now = now;

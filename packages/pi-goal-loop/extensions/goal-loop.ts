@@ -4,12 +4,14 @@ import { convertToLlm, type ExtensionAPI, type ExtensionContext } from "@earendi
 import { truncateToWidth, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 
 // Cost is what Pi's model calls toward the goal cost in dollars, turns counts the checks that sent Pi back to work, and
-// since is when the goal was set
-type Goal = { condition: string; turns: number; maxTurns: number; cost: number; maxCost?: number; since: number; maxTime?: number };
+// since is when the goal was set, and warned whether Pi was told to wrap up
+type Goal = { condition: string; turns: number; maxTurns: number; cost: number; maxCost?: number; since: number; maxTime?: number; warned?: boolean };
 
 // Checks that may send Pi back before the goal stops, unless /goal --turns or settings.json's "goal": { "maxTurns": ... }
 // says otherwise. A backstop for a goal that has no cost or time limit and keeps being judged unmet
 const MAX_TURNS = 20;
+// Share of a cost or time limit at which Pi is told once to wrap up, so a goal that stops at its limit leaves the work saved
+const WRAP_UP = 0.9;
 
 // 8h, 90m or 1.5h, in ms
 const time = (text: string) => {
@@ -49,6 +51,8 @@ export default function (pi: ExtensionAPI) {
 	// The limit the goal has reached, if any
 	const limit = (g: Goal) =>
 		g.maxCost && g.cost >= g.maxCost ? "its cost limit" : g.maxTime && elapsed(g) >= g.maxTime ? "its time limit" : g.turns >= g.maxTurns ? `${g.turns} ${g.turns === 1 ? "check" : "checks"}` : undefined;
+	// The limit the goal is close to, if any
+	const near = (g: Goal) => (g.maxCost && g.cost >= WRAP_UP * g.maxCost ? "cost" : g.maxTime && elapsed(g) >= WRAP_UP * g.maxTime ? "time" : undefined);
 	// One line above the input while a goal is set: the goal, then its usage, or what it's waiting on. A click unfolds the
 	// whole goal under it, and another folds it again
 	let unfolded = false;
@@ -249,6 +253,12 @@ export default function (pi: ExtensionAPI) {
 		if (hit) {
 			save(ctx, undefined);
 			return say(`Goal stopped at ${hit} (${usage(current)}) without being met: ${current.condition}`, { kind: "stopped" });
+		}
+		// Once, so Pi can save and write up its work before the goal stops
+		const close = !current.warned && near(current);
+		if (close) {
+			save(ctx, { ...current, warned: true });
+			return say(`Goal near its ${close} limit (${usage(current)}): wrap up. Commit the work and write down the results and what's left, since the goal stops at the limit.`, { kind: "continue" }, true);
 		}
 		// pi-background wakes Pi when a job ends, so the check waits for that
 		const running = (globalThis as any)[Symbol.for("pi-background.running")] as (() => number) | undefined;
