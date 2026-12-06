@@ -15,6 +15,10 @@ const progress = (todos: Todo[]) => `${todos.filter((todo) => todo.status === "c
 const current = (todos: Todo[]) => todos.find((todo) => todo.status === "in_progress")?.content;
 
 const BAR = 16;
+// Results without a summary leave the card half empty, so Pi is asked for one
+const NO_SUMMARY = "No summary yet: add one in your next update, with where the work stands and what's next.";
+// A long goal, such as one with a list of ideas, is cut short on the card; the goal line above the input unfolds all of it
+const GOAL_CHARS = 240;
 // A list Pi hasn't touched for this many prompts is left over from earlier work, so it goes
 const STALE_PROMPTS = 2;
 
@@ -130,7 +134,7 @@ export default function (pi: ExtensionAPI) {
 					},
 					render(width: number) {
 						const goalNow = goal();
-						const sections = [...(goalNow ? [{ title: "Goal", text: `${goalNow.condition}\n${goalNow.usage}` }] : []), ...(summary ? [{ title: "Summary", text: summary }] : [])];
+						const sections = [...(goalNow ? [{ title: "Goal", text: `${goalNow.condition.length > GOAL_CHARS ? `${goalNow.condition.replace(/\s+/g, " ").slice(0, GOAL_CHARS)}…` : goalNow.condition}\n${goalNow.usage}` }] : []), ...(summary ? [{ title: "Summary", text: summary }] : [])];
 						const inner = width - 4;
 						const body = card(theme, todos, sections, inner, since);
 						top = Math.min(top, Math.max(0, body.length - page()));
@@ -192,7 +196,10 @@ export default function (pi: ExtensionAPI) {
 	const restore = async (_event: unknown, ctx: ExtensionContext) => {
 		set([]);
 		untouched = 0;
+		// Whether pi-goal-loop's goal was still set, read from its entries since it may restore after this
+		let underGoal = false;
 		for (const entry of ctx.sessionManager.getBranch()) {
+			if (entry.type === "custom" && entry.customType === "goal") underGoal = Boolean(entry.data);
 			if (entry.type !== "message") continue;
 			if (entry.message.role === "user") untouched++;
 			if (entry.message.role === "toolResult" && entry.message.toolName === "todo" && !entry.message.isError) {
@@ -201,7 +208,7 @@ export default function (pi: ExtensionAPI) {
 			}
 		}
 		// A finished list went away when its run ended, and one left alone for more than STALE_PROMPTS prompts at the next prompt
-		if (!goalSet() && (!open(todos) || untouched > STALE_PROMPTS)) set([]);
+		if (!underGoal && (!open(todos) || untouched > STALE_PROMPTS)) set([]);
 		show(ctx);
 	};
 	pi.on("session_start", restore);
@@ -211,7 +218,8 @@ export default function (pi: ExtensionAPI) {
 	// messages count, not runs that pi-goal-loop or a background job start, during which Pi is still on the same work
 	pi.on("message_start", async (event, ctx) => {
 		if (event.message.role !== "user" || goalSet()) return;
-		if (todos.length && untouched >= STALE_PROMPTS) {
+		// A finished list kept for a goal that has since been met or cleared goes too
+		if (todos.length && (untouched >= STALE_PROMPTS || !open(todos))) {
 			set([]);
 			show(ctx);
 		}
@@ -235,7 +243,7 @@ export default function (pi: ExtensionAPI) {
 			"Keep exactly one item in_progress while you work. Send the updated list as soon as an item is done, not several at once at the end.",
 			"Only mark an item completed when it's really done: not while tests fail or the work is partial.",
 			"When the user moves on to something else, send a new list for that, or an empty list if it doesn't need one, instead of leaving old items open.",
-			"For long work such as experiments, keep finished items in the list with a result: what it showed, in a few words with the numbers (\"+0.7 nDCG on BEIR, kept\", \"OOM at 22 GB, dropped\"). Whenever you add a result, also update the summary: the best so far, what worked and what didn't, and what's next, in two to four short lines. The user reads both to see where the work stands.",
+			"Give a finished item a result when it showed something worth keeping, such as a measurement or a test outcome, in a few words. Whenever you add a result, also update the summary: where the work stands and what's next, in two to four short lines.",
 		],
 		parameters: Type.Object({
 			todos: Type.Array(
@@ -249,11 +257,13 @@ export default function (pi: ExtensionAPI) {
 		}),
 		async execute(_id, params, _signal, _onUpdate, ctx) {
 			const given = params.summary?.trim();
-			set(params.todos as Todo[], given);
+			// Under a goal, finished items a new list leaves out are kept, so the card still shows everything tried
+			const next = params.todos as Todo[];
+			const kept = goalSet() && next.length ? todos.filter((todo) => todo.status === "completed" && !next.some((item) => item.content === todo.content)) : [];
+			set([...kept, ...next], given);
 			untouched = 0;
 			show(ctx);
-			// Results without a summary leave the card half empty, so Pi is asked for one
-			const ask = !summary && todos.some((todo) => todo.result) ? "\nNo summary yet: add one in your next update, with the best so far and what's next." : "";
+			const ask = !summary && todos.some((todo) => todo.result) ? `\n${NO_SUMMARY}` : "";
 			return { content: [{ type: "text", text: todos.length ? describe(todos) + ask : "The todo list is empty." }], details: { todos, summary: given } };
 		},
 		// The list above the input shows where Pi is, so the chat only shows updates expanded (ctrl+o): the list as it was then
@@ -279,7 +289,7 @@ export default function (pi: ExtensionAPI) {
 		// Under a goal Pi keeps a list even before it has one, and adds the next items once everything on it is done
 		const text = !todos.length
 			? "A goal is set and you have no todo list. Write one with the todo tool: the steps or ideas you'll work through toward the goal, so the user can follow along."
-			: `Your todo list, as you last wrote it. Send the updated list with the todo tool as soon as an item is done, and before your final answer.${open(todos) ? (goalSet() ? "" : " If the user has moved on to something else, send an empty list or a new one.") : " Everything on it is done but the goal isn't met yet: keep the finished items and add the next steps or ideas."}\n${describe(todos)}${summary ? `\nYour summary: ${summary}` : ""}`;
+			: `Your todo list, as you last wrote it. Send the updated list with the todo tool as soon as an item is done, and before your final answer.${open(todos) ? (goalSet() ? "" : " If the user has moved on to something else, send an empty list or a new one.") : " Everything on it is done but the goal isn't met yet: keep the finished items and add the next steps or ideas."}\n${describe(todos)}${summary ? `\nYour summary: ${summary}` : todos.some((todo) => todo.result) ? `\n${NO_SUMMARY}` : ""}`;
 		const content = typeof last.content === "string" ? [{ type: "text" as const, text: last.content }] : last.content;
 		last.content = [...content, { type: "text", text: `<todos>\n${text}\n</todos>` }];
 		return { messages: event.messages };
