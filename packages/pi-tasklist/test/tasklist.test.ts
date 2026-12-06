@@ -53,7 +53,7 @@ test("going back in the tree brings back the list as it was at that point, and c
 	await pi.dispose();
 });
 
-test("a list Pi leaves alone for two prompts goes away", async () => {
+test("a list Pi leaves alone for two prompts goes away, and doesn't come back when the session is reloaded", async () => {
 	const pi = await startPi({
 		extensions,
 		replies: [write(["Add the parser", "in_progress"]), fauxAssistantMessage("Started."), fauxAssistantMessage("4."), fauxAssistantMessage("Python 3.12."), fauxAssistantMessage("Hi.")],
@@ -63,6 +63,8 @@ test("a list Pi leaves alone for two prompts goes away", async () => {
 	await pi.session.prompt("which python is this?");
 	assert.ok(pi.ui.widget("tasklist"));
 	await pi.session.prompt("hi");
+	assert.equal(pi.ui.widget("tasklist"), undefined);
+	await pi.session.reload();
 	assert.equal(pi.ui.widget("tasklist"), undefined);
 	await pi.dispose();
 });

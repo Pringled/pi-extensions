@@ -95,8 +95,8 @@ export default function (pi: ExtensionAPI) {
 				untouched = 0;
 			}
 		}
-		// A finished list went away when its run ended
-		if (!open(todos)) todos = [];
+		// A finished list went away when its run ended, and one left alone for more than STALE_RUNS prompts at the next prompt
+		if (!open(todos) || untouched > STALE_RUNS) todos = [];
 		show(ctx);
 	};
 	pi.on("session_start", restore);
