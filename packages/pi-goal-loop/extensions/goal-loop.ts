@@ -3,19 +3,14 @@ import { normalizeContext } from "@earendil-works/pi-ai";
 import { convertToLlm, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { truncateToWidth, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 
-// Tokens counts what Pi's model calls used toward the goal, cache reads left out since they cost little, and cost what they
-// cost in dollars, cache reads included. Turns counts the checks that sent Pi back to work, and since is when the goal was set
-type Goal = { condition: string; turns: number; tokens: number; maxTurns: number; maxTokens?: number; cost?: number; maxCost?: number; since?: number; maxTime?: number };
+// Cost is what Pi's model calls toward the goal cost in dollars, turns counts the checks that sent Pi back to work, and
+// since is when the goal was set
+type Goal = { condition: string; turns: number; maxTurns: number; cost: number; maxCost?: number; since: number; maxTime?: number };
 
 // Checks that may send Pi back before the goal stops, unless /goal --turns or settings.json's "goal": { "maxTurns": ... }
-// says otherwise. A backstop for a goal that has no token or time limit and keeps being judged unmet
+// says otherwise. A backstop for a goal that has no cost or time limit and keeps being judged unmet
 const MAX_TURNS = 20;
 
-// 5M, 500k or 2000000
-const count = (text: string) => {
-	const match = /^(\d+(?:\.\d+)?)([km]?)$/i.exec(text);
-	return match ? Math.round(Number(match[1]) * ({ k: 1e3, m: 1e6 }[match[2].toLowerCase()] ?? 1)) : undefined;
-};
 // 8h, 90m or 1.5h, in ms
 const time = (text: string) => {
 	const match = /^(\d+(?:\.\d+)?)([hm])$/i.exec(text);
@@ -25,7 +20,6 @@ const clock = (ms: number) => {
 	const m = Math.floor(ms / 60_000);
 	return m >= 60 ? `${Math.floor(m / 60)}h${m % 60 ? `${m % 60}m` : ""}` : `${m}m`;
 };
-const short = (n: number) => (n >= 1e6 ? `${+(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${Math.round(n / 1e3)}k` : String(n));
 
 const judgePrompt = (condition: string) =>
 	`[Goal check] The user set this goal for the work in this conversation: "${condition}". The user's later messages count too, where they add to it or change it. Judge only from what the conversation shows, such as commands that were run and their output, not from what the assistant says it did or says is left to try. Open items on the assistant's task list are unfinished work. Check the outcome the goal asks for, using the latest evidence: instructions about how to do the work aren't part of the check, since earlier steps may have been summarized away, but what the user said about when to stop is. A goal to keep going until nothing more can be tried isn't met because the assistant has run out of ideas: there are always more to find, such as related work to search for or approaches from neighbouring problems. Has the goal been met? Reply with one of these on the first line, then one or two plain sentences: MET, with the evidence; NOT MET, with what's still missing or failing, or for such an open-ended goal the directions not yet tried, so the assistant knows what to do next; or STUCK, if the work can't go on without the user, such as a decision only they can make, access the assistant doesn't have, or a goal that can't be reached, with what's needed from them.`;
@@ -47,14 +41,14 @@ export default function (pi: ExtensionAPI) {
 		const n = (pi.getSettings() as { goal?: { maxTurns?: unknown } }).goal?.maxTurns;
 		return typeof n === "number" && n > 0 ? n : MAX_TURNS;
 	};
-	const elapsed = (g: Goal) => Date.now() - (g.since ?? Date.now());
+	const elapsed = (g: Goal) => Date.now() - g.since;
 	const dollars = (n: number) => `$${n < 10 ? n.toFixed(2) : Math.round(n)}`;
-	// The cost only shows when the model has a price
+	// Cost and time, each out of its limit when one is set. The cost only shows when the model has a price
 	const usage = (g: Goal) =>
-		`${short(g.tokens)}${g.maxTokens ? `/${short(g.maxTokens)}` : ""} tokens${g.cost || g.maxCost ? ` · ${dollars(g.cost ?? 0)}${g.maxCost ? `/${dollars(g.maxCost)}` : ""}` : ""} · ${clock(elapsed(g))}${g.maxTime ? `/${clock(g.maxTime)}` : ""}`;
+		`${g.cost || g.maxCost ? `${dollars(g.cost)}${g.maxCost ? `/${dollars(g.maxCost)}` : ""} · ` : ""}${clock(elapsed(g))}${g.maxTime ? `/${clock(g.maxTime)}` : ""}`;
 	// The limit the goal has reached, if any
 	const limit = (g: Goal) =>
-		g.maxTokens && g.tokens >= g.maxTokens ? "its token limit" : g.maxCost && (g.cost ?? 0) >= g.maxCost ? "its cost limit" : g.maxTime && elapsed(g) >= g.maxTime ? "its time limit" : g.turns >= g.maxTurns ? `${g.turns} ${g.turns === 1 ? "check" : "checks"}` : undefined;
+		g.maxCost && g.cost >= g.maxCost ? "its cost limit" : g.maxTime && elapsed(g) >= g.maxTime ? "its time limit" : g.turns >= g.maxTurns ? `${g.turns} ${g.turns === 1 ? "check" : "checks"}` : undefined;
 	// One line above the input while a goal is set: the goal, then its usage, or what it's waiting on. A click unfolds the
 	// whole goal under it, and another folds it again
 	let unfolded = false;
@@ -85,7 +79,7 @@ export default function (pi: ExtensionAPI) {
 	// Saved in the session, so the goal comes back with /resume and follows /tree
 	const save = (ctx: ExtensionContext, next: Goal | undefined) => {
 		goal = next;
-		// A copy, since the tokens on the live goal keep counting
+		// A copy, since the cost on the live goal keeps counting
 		pi.appendEntry("goal", next ? { ...next } : null);
 		status(ctx);
 	};
@@ -110,23 +104,27 @@ export default function (pi: ExtensionAPI) {
 		goal = undefined;
 		quiet = 0;
 		for (const entry of ctx.sessionManager.getBranch()) if (entry.type === "custom" && entry.customType === "goal") goal = (entry.data as Goal | null) ?? undefined;
-		// A goal saved before the time was kept counts from now
-		if (goal) goal.since ??= Date.now();
+		// A goal saved by an earlier version, which counted tokens instead, counts cost and time from now
+		if (goal) {
+			goal.cost ??= 0;
+			goal.since ??= Date.now();
+		}
 		status(ctx);
 	};
 	pi.on("session_start", restore);
 	pi.on("session_tree", restore);
 
 	pi.registerCommand("goal", {
-		description: "Keep Pi working until a condition is met: /goal [--cost 10] [--tokens 5M] [--time 8h] <condition>, /goal to see it, /goal clear to stop",
+		description: "Keep Pi working until a condition is met: /goal [--cost 10] [--time 8h] <condition>, /goal to see it, /goal clear to stop",
 		handler: async (args, ctx) => {
 			let condition = args.trim();
-			const limits: { turns?: number; tokens?: number; time?: number; cost?: number } = {};
+			const limits: { turns?: number; time?: number; cost?: number } = {};
 			for (let flag; (flag = /^--(turns|tokens|time|cost)\s+(\S+)\s*/.exec(condition)); condition = condition.slice(flag[0].length)) {
-				const name = flag[1] as "turns" | "tokens" | "time" | "cost";
-				const n = name === "time" ? time(flag[2]) : name === "cost" ? Number(flag[2].replace(/^\$/, "")) || undefined : count(flag[2]);
-				if (!n || n < 0) {
-					const example = { time: "hours or minutes, such as 8h or 90m", cost: "dollars, such as 10", turns: "a number, such as 50", tokens: "a number, such as 5M" }[name];
+				if (flag[1] === "tokens") return ctx.ui.notify("--tokens was replaced by --cost and --time, such as --cost 10 --time 8h.", "error");
+				const name = flag[1] as "turns" | "time" | "cost";
+				const n = name === "time" ? time(flag[2]) : Number(flag[2].replace(/^\$/, "")) || undefined;
+				if (!n || n < 0 || (name === "turns" && !Number.isInteger(n))) {
+					const example = { time: "hours or minutes, such as 8h or 90m", cost: "dollars, such as 10", turns: "a whole number, such as 50" }[name];
 					return ctx.ui.notify(`--${name} takes ${example}.`, "error");
 				}
 				limits[name] = n;
@@ -141,16 +139,14 @@ export default function (pi: ExtensionAPI) {
 			unfolded = false;
 			// Local models and some subscriptions have no price, so their cost stays at 0
 			const price = ctx.model?.cost;
-			if (limits.cost && price && !price.input && !price.output) ctx.ui.notify(`${ctx.model!.id} has no price, so --cost won't stop the goal; use --tokens or --time.`, "warning");
-			save(ctx, { condition, turns: 0, tokens: 0, maxTurns: limits.turns ?? maxTurns(), maxTokens: limits.tokens, cost: 0, maxCost: limits.cost, since: Date.now(), maxTime: limits.time });
+			if (limits.cost && price && !price.input && !price.output) ctx.ui.notify(`${ctx.model!.id} has no price, so --cost won't stop the goal; use --time.`, "warning");
+			save(ctx, { condition, turns: 0, maxTurns: limits.turns ?? maxTurns(), cost: 0, maxCost: limits.cost, since: Date.now(), maxTime: limits.time });
 			say(`Goal: ${condition}`, { kind: "set" }, true);
 		},
 	});
 
-	const spend = (u: { input: number; output: number; cacheWrite: number; cost?: { total: number } } | undefined) => {
-		if (!goal || !u) return;
-		goal.tokens += u.input + u.output + u.cacheWrite;
-		goal.cost = (goal.cost ?? 0) + (u.cost?.total ?? 0);
+	const spend = (u: { cost?: { total: number } } | undefined) => {
+		if (goal && u?.cost) goal.cost += u.cost.total;
 	};
 	pi.on("message_end", async (event, ctx) => {
 		if (!goal || event.message.role !== "assistant") return;
@@ -196,7 +192,7 @@ export default function (pi: ExtensionAPI) {
 	});
 	pi.on("agent_end", async (event, ctx) => {
 		if (!goal) return;
-		// Saved after every run, so the tokens used so far survive a crash or a restart
+		// Saved after every run, so the cost so far survives a crash or a restart
 		save(ctx, goal);
 		if (!started) return;
 		const worked = event.messages.some((m) => m.role === "assistant" && m.content.some((part) => part.type === "toolCall"));
@@ -205,7 +201,7 @@ export default function (pi: ExtensionAPI) {
 	// Paused, the goal stays set and is checked again after the user's next message
 	const pause = (ctx: ExtensionContext, why: string) => {
 		quiet = 0;
-		// Saved with the tokens used so far, so a limit still holds after /resume
+		// Saved with the cost so far, so a limit still holds after /resume
 		if (goal) save(ctx, goal);
 		status(ctx, "paused");
 		say(`Goal paused: ${why} Reply to carry on, or /goal clear to drop it.`, { kind: "stopped" });
