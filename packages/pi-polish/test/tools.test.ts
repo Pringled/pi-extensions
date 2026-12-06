@@ -3,7 +3,7 @@ import { writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { join } from "node:path";
 import { test } from "node:test";
-import { fauxAssistantMessage, fauxToolCall, plain, startPi, theme } from "../../../test/harness.mts";
+import { fauxAssistantMessage, fauxToolCall, plain, shortenTimers, startPi, theme, until } from "../../../test/harness.mts";
 
 const extensions = ["packages/pi-polish/extensions/tools.ts"];
 type Pi = Awaited<ReturnType<typeof startPi>>;
@@ -99,14 +99,16 @@ test("a diff with the same Go lines on both sides still renders", async () => {
 	await pi.dispose();
 });
 
-test("with pi-background, a command that can move to the background says so under its row", async () => {
+test("with pi-background, a command that can move to the background says so under its row", async (t) => {
+	// pi-background offers the move after 3 seconds
+	shortenTimers(t, 3000, 50);
 	const pi = await startPi({
 		extensions: [...extensions, "packages/pi-background/extensions/background.ts"],
 		settings: { background: { key: "alt+b" } },
 		replies: [fauxAssistantMessage(fauxToolCall("bash", { command: "sleep 30" }, { id: "s1" })), fauxAssistantMessage("ok")],
 	});
 	const prompt = pi.session.prompt("wait");
-	await new Promise((r) => setTimeout(r, 3300));
+	await until(() => plain(row(pi, "bash", "s1", { command: "sleep 30" }).render(80)).length === 3);
 	assert.deepEqual(plain(row(pi, "bash", "s1", { command: "sleep 30" }).render(80)).slice(1), ["  └ $ sleep 30", "    (alt+b to run in background)"]);
 	// Only pi-polish shows the hint, not pi-background's jobs line too
 	assert.deepEqual(pi.ui.widget("background-jobs"), []);

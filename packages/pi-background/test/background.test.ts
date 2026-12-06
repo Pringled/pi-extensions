@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { fauxAssistantMessage, fauxToolCall, plain, type PiOptions, startPi, until } from "../../../test/harness.mts";
+import { fauxAssistantMessage, fauxToolCall, plain, type PiOptions, shortenTimers, startPi, until } from "../../../test/harness.mts";
 
 const extensions = ["packages/pi-background/extensions/background.ts"];
 const text = (message: any) => (typeof message.content === "string" ? message.content : message.content.map((c: any) => c.text ?? "").join(""));
@@ -24,7 +24,7 @@ test("a bg_run job shows in the jobs line while it runs and wakes Pi with its re
 	await pi.session.prompt("run the job");
 	assert.match((await until(() => pi.ui.widget("background-jobs")?.find((line) => line.includes("step 1"))))!, /^⏵ bg1 job\.sh · \ds · step 1$/);
 
-	await until(() => text(last(pi, "assistant")) === "It finished.", 10_000);
+	await until(() => text(last(pi, "assistant")) === "It finished.");
 	const report = pi.session.messages.find((m: any) => m.customType === "background-job");
 	assert.match(text(report), /^Background job finished: bg1 \[exit 0, \ds\][^]*Last lines:\nstep 1\nfinished$/);
 	assert.deepEqual(pi.ui.widget("background-jobs"), []);
@@ -38,9 +38,9 @@ test("clicking a job in the jobs line opens its output, and clicking the title c
 
 	pi.ui.widgets.get("background-jobs").handleMouse({ type: "click", button: "left", x: 2, y: 0 });
 	const viewer = await until(() => pi.ui.open?.component);
-	const lines = plain(viewer.render(60));
-	assert.match(lines[1], /^ ● bg1 job\.sh +running · \ds$/);
-	assert.equal(lines[2], "   step 1");
+	// The viewer reads the log file, which can lag behind the jobs line by a write
+	await until(() => plain(viewer.render(60))[2] === "   step 1");
+	assert.match(plain(viewer.render(60))[1], /^ ● bg1 job\.sh +running · \ds$/);
 	// The jobs line leaves out the job while it's open
 	assert.deepEqual(pi.ui.widget("background-jobs"), []);
 
@@ -64,16 +64,17 @@ for (const [mode, wait, waits] of [["print", undefined, true], ["rpc", "1", true
 	});
 }
 
-// Each case waits for the hint, which shows after 3 seconds
 for (const [setting, key, data] of [[undefined, "ctrl+b", "\x02"], ["off", undefined, "\x02"]] as const) {
-	test(`a running bash command moves to the background with ${key ?? "no key"} when background.key is ${setting ?? "unset"}`, async () => {
+	test(`a running bash command moves to the background with ${key ?? "no key"} when background.key is ${setting ?? "unset"}`, async (t) => {
+		// The hint shows after 3 seconds
+		shortenTimers(t, 3000, 50);
 		const pi = await startPi({
 			extensions,
 			settings: setting ? { background: { key: setting } } : {},
 			replies: [fauxAssistantMessage(fauxToolCall("bash", { command: "sleep 30" })), fauxAssistantMessage("ok")],
 		});
 		const prompt = pi.session.prompt("wait");
-		await new Promise((r) => setTimeout(r, 3300));
+		await new Promise((r) => setTimeout(r, 300));
 		if (!key) {
 			assert.deepEqual(pi.ui.widget("background-jobs"), []);
 			assert.equal(pi.ui.input(data), false);
@@ -112,9 +113,9 @@ test("/bg scrolls output, kills a running job on double-tap x or /bg kill, and r
 	// Open bg1 (40 lines) and test scrolling + back-to-list -> pick bg2 -> double-tap x to kill
 	const bgCommand = pi.command("/bg bg1");
 	let viewer = await until(() => pi.ui.open?.component);
-	let rendered = plain(viewer.render(100));
-	assert.equal(rendered[2], "   line 21");
-	assert.match(rendered.at(-2)!, /↑↓ 21–40\/40 · ← list · esc close/);
+	// The log file and the job's status can lag behind the jobs line
+	await until(() => / 21–40\/40 · ← list · esc close/.test(plain(viewer.render(100)).at(-2)!));
+	assert.equal(plain(viewer.render(100))[2], "   line 21");
 
 	viewer.handleInput("\x1b[A"); // up
 	assert.equal(plain(viewer.render(100))[2], "   line 20");
