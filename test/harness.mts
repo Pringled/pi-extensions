@@ -1,5 +1,6 @@
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
+import type { TestContext } from "node:test";
 import { join, resolve } from "node:path";
 import { type FauxResponseStep, fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai";
 import {
@@ -176,8 +177,8 @@ export async function startPi({ extensions, replies = [], mode = "tui", settings
 	};
 }
 
-/** Resolves once check() returns something truthy, or fails after timeout ms. */
-export async function until<T>(check: () => T, timeout = 5000): Promise<NonNullable<T>> {
+/** Resolves once check() returns something truthy, or fails after timeout ms, which is generous for slow CI runners. */
+export async function until<T>(check: () => T, timeout = 15_000): Promise<NonNullable<T>> {
 	const end = Date.now() + timeout;
 	for (;;) {
 		const value = check();
@@ -185,4 +186,13 @@ export async function until<T>(check: () => T, timeout = 5000): Promise<NonNulla
 		if (Date.now() > end) throw new Error(`Timed out waiting for ${check}`);
 		await new Promise((r) => setTimeout(r, 20));
 	}
+}
+
+/** Makes timers set for exactly `from` ms fire after `to` ms for the rest of the test, so it needn't wait out a fixed delay. */
+export function shortenTimers(t: TestContext, from: number, to: number) {
+	const real = globalThis.setTimeout;
+	globalThis.setTimeout = ((fn: any, ms?: number, ...args: any[]) => real(fn, ms === from ? to : ms, ...args)) as typeof setTimeout;
+	t.after(() => {
+		globalThis.setTimeout = real;
+	});
 }

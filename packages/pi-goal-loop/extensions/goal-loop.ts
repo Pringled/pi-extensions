@@ -37,18 +37,30 @@ export default function (pi: ExtensionAPI) {
 		return typeof n === "number" && n > 0 ? n : MAX_TURNS;
 	};
 	const usage = (g: Goal) => `${g.turns}/${g.maxTurns} turns · ${short(g.tokens)}${g.maxTokens ? `/${short(g.maxTokens)}` : ""} tokens`;
-	// One line above the input while a goal is set: the goal, then its usage, or what it's waiting on
+	// One line above the input while a goal is set: the goal, then its usage, or what it's waiting on. A click unfolds the
+	// whole goal under it, and another folds it again
+	let unfolded = false;
 	const status = (ctx: ExtensionContext, phase?: "checking" | "paused") => {
 		if (ctx.mode !== "tui") return;
 		const shown = goal;
 		if (!shown) return ctx.ui.setWidget("goal", undefined);
-		ctx.ui.setWidget("goal", (_tui, theme) => ({
+		ctx.ui.setWidget("goal", (tui, theme) => ({
 			invalidate() {},
+			handleMouse(event: { type: string; button?: string }) {
+				if (event.type !== "click" || event.button !== "left") return undefined;
+				unfolded = !unfolded;
+				tui.requestRender();
+				return { handled: true };
+			},
 			render(width: number) {
 				const mark = theme.fg(phase === "paused" ? "warning" : "accent", "◎ ") + theme.fg("toolTitle", "Goal ");
 				const right = theme.fg("dim", ` · ${phase === "checking" ? "checking…" : phase === "paused" ? "paused, waiting for you" : usage(shown)}`);
 				const room = Math.max(10, width - visibleWidth(mark) - visibleWidth(right));
-				return [truncateToWidth(mark + theme.fg("muted", truncateToWidth(shown.condition, room)) + right, width)];
+				// A goal written over several lines still shows on one
+				const line = truncateToWidth(mark + theme.fg("muted", truncateToWidth(shown.condition.replace(/\s+/g, " "), room)) + right, width);
+				if (!unfolded) return [line];
+				const full = shown.condition.split("\n").flatMap((text) => wrapTextWithAnsi(text, Math.max(10, width - 2)));
+				return [line, ...full.map((text) => "  " + theme.fg("muted", text))];
 			},
 		}));
 	};
@@ -102,6 +114,7 @@ export default function (pi: ExtensionAPI) {
 				return ctx.ui.notify("Goal cleared.", "info");
 			}
 			quiet = 0;
+			unfolded = false;
 			save(ctx, { condition, turns: 0, tokens: 0, maxTurns: limits.turns ?? maxTurns(), maxTokens: limits.tokens });
 			say(`Goal: ${condition}`, { kind: "set" }, true);
 		},

@@ -79,10 +79,13 @@ test("the goal pauses when Pi needs the user or stops using tools, and carries o
 			fauxAssistantMessage("Hmm."),
 		],
 	});
-	await pi.command("/goal staging is deployed");
+	await pi.command("/goal staging is deployed\nwith the new config");
 	await until(() => goalMessages(pi).some((m) => m.startsWith("Goal paused")));
 	assert.equal(goalMessages(pi).at(-1), "Goal paused: Pi needs the staging API key. Reply to carry on, or /goal clear to drop it.");
-	assert.deepEqual(pi.ui.widget("goal"), ["◎ Goal staging is deployed · paused, waiting for you"]);
+	// A goal over several lines shows on one, and a click unfolds it
+	assert.deepEqual(pi.ui.widget("goal"), ["◎ Goal staging is deployed with the new config · paused, waiting for you"]);
+	pi.ui.widgets.get("goal").handleMouse({ type: "click", button: "left", x: 0, y: 0 });
+	assert.deepEqual(pi.ui.widget("goal"), ["◎ Goal staging is deployed with the new config · paused, waiting for you", "  staging is deployed", "  with the new config"]);
 	await pi.session.prompt("the key is in .env");
 	await until(() => goalMessages(pi).some((m) => m.startsWith("Goal met")));
 	assert.equal(pi.ui.widget("goal"), undefined);
