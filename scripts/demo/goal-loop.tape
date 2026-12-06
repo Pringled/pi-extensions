@@ -11,7 +11,7 @@ Sleep 4s
 Show
 
 Sleep 1s
-Type@20ms "/goal train.py reaches a test accuracy above 97%, without changing how the data is generated or split. Try one change at a time and report the result after each."
+Type@20ms "/goal --time 30m train.py reaches a test accuracy above 97%, without changing how the data is generated or split. Try one change at a time and report the result after each."
 Sleep 500ms
 Enter
 Wait+Screen@600s /Goal (met|paused|stopped)/
