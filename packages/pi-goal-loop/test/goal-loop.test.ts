@@ -24,19 +24,57 @@ test("Pi keeps working until a second look, on the model checkModel names, says 
 	await pi.dispose();
 });
 
-test("the goal stops at its turn or token limit", async () => {
+test("the goal stops after its checks", async () => {
 	const pi = await startPi({
 		extensions,
 		replies: [fauxAssistantMessage(fauxToolCall("bash", { command: "echo parser" })), fauxAssistantMessage("Started."), fauxAssistantMessage("NOT MET: the parser tests weren't run."), fauxAssistantMessage("Still on it.")],
 	});
-	await pi.command("/goal --turns 1 --tokens 5M the parser works");
+	await pi.command("/goal --turns 1 the parser works");
 	await until(() => goalMessages(pi).some((m) => m.startsWith("Goal stopped")));
-	assert.match(goalMessages(pi).at(-1)!, /^Goal stopped at its limit \(1\/1 turns · \d+k\/5M tokens\) without being met: the parser works$/);
+	assert.match(goalMessages(pi).at(-1)!, /^Goal stopped at 1 check \(0m\) without being met: the parser works$/);
 	assert.equal(pi.faux.getPendingResponseCount(), 0);
 	await pi.dispose();
 });
 
-test("while a pi-background job runs, the check waits for it, Pi's replies to the job's updates don't count as turns without tools, and each run saves the tokens used", async () => {
+// Pi may keep a pi-background job running all the time, so the time and cost limits don't wait for jobs
+test("the goal stops at its time limit, also while a background job runs", async () => {
+	(globalThis as any)[Symbol.for("pi-background.running")] = () => 1;
+	const now = Date.now;
+	let later = 0;
+	const pi = await startPi({ extensions, replies: [() => ((later = 2 * 60_000), fauxAssistantMessage("Started the benchmark in the background."))] });
+	Date.now = () => now() + later;
+	try {
+		await pi.command("/goal --time 1m the benchmark ran");
+		await until(() => goalMessages(pi).some((m) => m.startsWith("Goal stopped")));
+		assert.equal(goalMessages(pi).at(-1), "Goal stopped at its time limit (2m/1m) without being met: the benchmark ran");
+		assert.equal(pi.ui.widget("goal"), undefined);
+	} finally {
+		Date.now = now;
+		delete (globalThis as any)[Symbol.for("pi-background.running")];
+	}
+	await pi.dispose();
+});
+
+test("--tokens says what replaced it, --cost warns when the model has no price, and a goal that has cost its limit stops, also after a restart", async () => {
+	const pi = await startPi({ extensions, replies: [fauxAssistantMessage("Started."), fauxAssistantMessage("Still on it.")] });
+	await pi.command("/goal --tokens 5M the benchmark ran");
+	assert.deepEqual(pi.ui.notes.at(-1), { message: "--tokens was replaced by --cost and --time, such as --cost 10 --time 8h.", type: "error" });
+	await pi.command("/goal --cost 10 the benchmark ran");
+	assert.deepEqual(pi.ui.notes.at(-1), { message: "faux-1 has no price, so --cost won't stop the goal; use --time.", type: "warning" });
+	await pi.command("/goal clear");
+	await until(() => pi.faux.getPendingResponseCount() === 1 && !pi.session.isStreaming);
+
+	// As the goal was saved after an expensive run
+	pi.session.sessionManager.appendCustomEntry("goal", { condition: "the benchmark ran", turns: 0, maxTurns: 20, cost: 10.4, maxCost: 10, since: Date.now() });
+	await pi.session.reload();
+	assert.deepEqual(pi.ui.widget("goal"), ["◎ Goal the benchmark ran · $10/$10 · 0m"]);
+	await pi.session.prompt("carry on");
+	await until(() => goalMessages(pi).some((m) => m.startsWith("Goal stopped")));
+	assert.equal(goalMessages(pi).at(-1), "Goal stopped at its cost limit ($10/$10 · 0m) without being met: the benchmark ran");
+	await pi.dispose();
+});
+
+test("while a pi-background job runs, the check waits for it, Pi's replies to the job's updates don't count as turns without tools, and each run saves the goal with its cost so far", async () => {
 	let running = 1;
 	(globalThis as any)[Symbol.for("pi-background.running")] = () => running;
 	const pi = await startPi({
@@ -53,7 +91,8 @@ test("while a pi-background job runs, the check waits for it, Pi's replies to th
 	await wake("bg1: 50%");
 	assert.deepEqual(goalMessages(pi), ["Goal: the benchmark ran"]);
 	const saved: any[] = pi.session.sessionManager.getEntries().filter((e: any) => e.type === "custom" && e.customType === "goal");
-	assert.ok(saved.at(-1).data.tokens > 0);
+	// Once when it was set, then after each of the two runs
+	assert.equal(saved.length, 3);
 	running = 0;
 	await wake("bg1 exited 0");
 	await until(() => goalMessages(pi).length === 2);
