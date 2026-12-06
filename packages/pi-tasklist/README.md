@@ -15,12 +15,13 @@ pi install npm:pi-tasklist
 
 Give Pi a task with several parts, such as "add rate limiting, request logging and a health check endpoint", and it writes the list before it starts. Updates stay out of the chat (`ctrl+o` shows them).
 
-- Done items fold into a count; click it to see them. Click the heading to fold the whole list into one line.
-- The list goes away once everything is done and Pi has replied, or when you move on to something else.
+- Done items fold into a count; click it to see them. Click an open item to fold the whole list into one line.
+- The list goes away once everything is done and Pi has replied, or when you move on to something else. While a goal is set, it stays as the record of what was tried.
+- Click the heading, run `/tasks` or press `alt+t` for a card with what each finished item showed, such as a score, Pi's summary of where the work stands, and the goal if [pi-goal-loop](../pi-goal-loop) has one set. `esc` closes it.
 
 ## How it keeps track
 
-While items are open, Pi sees the current list on every request, with a reminder to update it as soon as an item is done and before its final answer, so it doesn't lose its place after compaction. Each update rewrites the whole list rather than changing single items, and a list left untouched for two prompts is cleared. This keeps the list up to date in long sessions that compact often, and it keeps Pi focused on what's left to do.
+While items are open, Pi sees the current list on every request, with the results and its summary, with a reminder to update it as soon as an item is done and before its final answer, so it doesn't lose its place after compaction. Each update rewrites the whole list rather than changing single items, and a list left untouched for two prompts is cleared. This keeps the list up to date in long sessions that compact often, and it keeps Pi focused on what's left to do.
 
 ## License
 
