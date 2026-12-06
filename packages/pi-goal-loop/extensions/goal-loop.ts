@@ -3,9 +3,9 @@ import { normalizeContext } from "@earendil-works/pi-ai";
 import { convertToLlm, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { truncateToWidth, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 
-// Tokens counts what Pi's model calls used toward the goal, cache reads left out since they cost little. Turns counts the
-// checks that sent Pi back to work, and since is when the goal was set
-type Goal = { condition: string; turns: number; tokens: number; maxTurns: number; maxTokens?: number; since?: number; maxTime?: number };
+// Tokens counts what Pi's model calls used toward the goal, cache reads left out since they cost little, and cost what they
+// cost in dollars, cache reads included. Turns counts the checks that sent Pi back to work, and since is when the goal was set
+type Goal = { condition: string; turns: number; tokens: number; maxTurns: number; maxTokens?: number; cost?: number; maxCost?: number; since?: number; maxTime?: number };
 
 // Checks that may send Pi back before the goal stops, unless /goal --turns or settings.json's "goal": { "maxTurns": ... }
 // says otherwise. A backstop for a goal that has no token or time limit and keeps being judged unmet
@@ -48,10 +48,13 @@ export default function (pi: ExtensionAPI) {
 		return typeof n === "number" && n > 0 ? n : MAX_TURNS;
 	};
 	const elapsed = (g: Goal) => Date.now() - (g.since ?? Date.now());
-	const usage = (g: Goal) => `${short(g.tokens)}${g.maxTokens ? `/${short(g.maxTokens)}` : ""} tokens · ${clock(elapsed(g))}${g.maxTime ? `/${clock(g.maxTime)}` : ""}`;
+	const dollars = (n: number) => `$${n < 10 ? n.toFixed(2) : Math.round(n)}`;
+	// The cost only shows when the model has a price
+	const usage = (g: Goal) =>
+		`${short(g.tokens)}${g.maxTokens ? `/${short(g.maxTokens)}` : ""} tokens${g.cost || g.maxCost ? ` · ${dollars(g.cost ?? 0)}${g.maxCost ? `/${dollars(g.maxCost)}` : ""}` : ""} · ${clock(elapsed(g))}${g.maxTime ? `/${clock(g.maxTime)}` : ""}`;
 	// The limit the goal has reached, if any
 	const limit = (g: Goal) =>
-		g.maxTokens && g.tokens >= g.maxTokens ? "its token limit" : g.maxTime && elapsed(g) >= g.maxTime ? "its time limit" : g.turns >= g.maxTurns ? `${g.turns} ${g.turns === 1 ? "check" : "checks"}` : undefined;
+		g.maxTokens && g.tokens >= g.maxTokens ? "its token limit" : g.maxCost && (g.cost ?? 0) >= g.maxCost ? "its cost limit" : g.maxTime && elapsed(g) >= g.maxTime ? "its time limit" : g.turns >= g.maxTurns ? `${g.turns} ${g.turns === 1 ? "check" : "checks"}` : undefined;
 	// One line above the input while a goal is set: the goal, then its usage, or what it's waiting on. A click unfolds the
 	// whole goal under it, and another folds it again
 	let unfolded = false;
@@ -115,14 +118,17 @@ export default function (pi: ExtensionAPI) {
 	pi.on("session_tree", restore);
 
 	pi.registerCommand("goal", {
-		description: "Keep Pi working until a condition is met: /goal [--tokens 5M] [--time 8h] <condition>, /goal to see it, /goal clear to stop",
+		description: "Keep Pi working until a condition is met: /goal [--cost 10] [--tokens 5M] [--time 8h] <condition>, /goal to see it, /goal clear to stop",
 		handler: async (args, ctx) => {
 			let condition = args.trim();
-			const limits: { turns?: number; tokens?: number; time?: number } = {};
-			for (let flag; (flag = /^--(turns|tokens|time)\s+(\S+)\s*/.exec(condition)); condition = condition.slice(flag[0].length)) {
-				const name = flag[1] as "turns" | "tokens" | "time";
-				const n = name === "time" ? time(flag[2]) : count(flag[2]);
-				if (!n) return ctx.ui.notify(name === "time" ? "--time takes hours or minutes, such as 8h or 90m." : `--${name} takes a number, such as 50 or 5M.`, "error");
+			const limits: { turns?: number; tokens?: number; time?: number; cost?: number } = {};
+			for (let flag; (flag = /^--(turns|tokens|time|cost)\s+(\S+)\s*/.exec(condition)); condition = condition.slice(flag[0].length)) {
+				const name = flag[1] as "turns" | "tokens" | "time" | "cost";
+				const n = name === "time" ? time(flag[2]) : name === "cost" ? Number(flag[2].replace(/^\$/, "")) || undefined : count(flag[2]);
+				if (!n || n < 0) {
+					const example = { time: "hours or minutes, such as 8h or 90m", cost: "dollars, such as 10", turns: "a number, such as 50", tokens: "a number, such as 5M" }[name];
+					return ctx.ui.notify(`--${name} takes ${example}.`, "error");
+				}
 				limits[name] = n;
 			}
 			if (!condition) return ctx.ui.notify(goal ? `Goal: ${goal.condition} (${usage(goal)})` : "No goal set. Use /goal <condition>.", "info");
@@ -133,13 +139,18 @@ export default function (pi: ExtensionAPI) {
 			}
 			quiet = 0;
 			unfolded = false;
-			save(ctx, { condition, turns: 0, tokens: 0, maxTurns: limits.turns ?? maxTurns(), maxTokens: limits.tokens, since: Date.now(), maxTime: limits.time });
+			// Local models and some subscriptions have no price, so their cost stays at 0
+			const price = ctx.model?.cost;
+			if (limits.cost && price && !price.input && !price.output) ctx.ui.notify(`${ctx.model!.id} has no price, so --cost won't stop the goal; use --tokens or --time.`, "warning");
+			save(ctx, { condition, turns: 0, tokens: 0, maxTurns: limits.turns ?? maxTurns(), maxTokens: limits.tokens, cost: 0, maxCost: limits.cost, since: Date.now(), maxTime: limits.time });
 			say(`Goal: ${condition}`, { kind: "set" }, true);
 		},
 	});
 
-	const spend = (u: { input: number; output: number; cacheWrite: number } | undefined) => {
-		if (goal && u) goal.tokens += u.input + u.output + u.cacheWrite;
+	const spend = (u: { input: number; output: number; cacheWrite: number; cost?: { total: number } } | undefined) => {
+		if (!goal || !u) return;
+		goal.tokens += u.input + u.output + u.cacheWrite;
+		goal.cost = (goal.cost ?? 0) + (u.cost?.total ?? 0);
 	};
 	pi.on("message_end", async (event, ctx) => {
 		if (!goal || event.message.role !== "assistant") return;

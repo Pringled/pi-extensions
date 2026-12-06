@@ -17,17 +17,17 @@ pi install npm:pi-goal-loop
 /goal all tests in tests/ pass with python3 -m unittest
 ```
 
-Pi starts on it right away. The goal, the tokens it has used and how long it has run show above the input, and when it's met, a line in the chat says why. `/goal` shows the current goal and `/goal clear` drops it.
+Pi starts on it right away. The goal, what it has used so far and how long it has run show above the input, and when it's met, a line in the chat says why. `/goal` shows the current goal and `/goal clear` drops it.
 
 The goal pauses when Pi can't go on without you (a decision only you can make, access it doesn't have, or a goal it can't reach), when Pi stops using tools for three turns in a row, or when you press Escape. It carries on after your next message.
 
 Set limits with flags before the goal, for example to run overnight:
 
 ```
-/goal --tokens 20M --time 8h the model's validation accuracy is above 92% in eval.py's output
+/goal --cost 10 --time 8h the model's validation accuracy is above 92% in eval.py's output
 ```
 
-Tokens count what Pi's model used toward the goal, including the checks, without cache reads. Only Pi's own model calls count, so put limits on anything else, such as a paid API your scripts call, in the condition. Once a limit is reached, Pi isn't sent back to work, though background jobs that are still running finish. Without limits, a goal stops after 20 checks that find it isn't met.
+`--cost` is in dollars, at the price Pi has for the model (the provider's bill when it reports one), cache reads included. Local models and some subscriptions have no price, so for those use `--tokens 20M`, which counts input, output and cache writes. Both include the goal's checks, and only Pi's own model calls count, so put limits on anything else, such as a paid API your scripts call, in the condition. Once a limit is reached, Pi isn't sent back to work, though background jobs that are still running finish. Without limits, a goal stops after 20 checks that find it isn't met.
 
 ## Writing a goal
 

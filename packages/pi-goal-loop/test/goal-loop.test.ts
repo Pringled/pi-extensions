@@ -57,6 +57,23 @@ for (const [flags, hit, usage] of [["--tokens 1", "its token limit", /\d+k?\/1 t
 	});
 }
 
+test("--cost warns when the model has no price, and a goal that has cost its limit stops, also after a restart", async () => {
+	const pi = await startPi({ extensions, replies: [fauxAssistantMessage("Started."), fauxAssistantMessage("Still on it.")] });
+	await pi.command("/goal --cost 10 the benchmark ran");
+	assert.deepEqual(pi.ui.notes.at(-1), { message: "faux-1 has no price, so --cost won't stop the goal; use --tokens or --time.", type: "warning" });
+	await pi.command("/goal clear");
+	await until(() => pi.faux.getPendingResponseCount() === 1 && !pi.session.isStreaming);
+
+	// As the goal was saved after an expensive run
+	pi.session.sessionManager.appendCustomEntry("goal", { condition: "the benchmark ran", turns: 0, tokens: 900_000, maxTurns: 20, cost: 10.4, maxCost: 10, since: Date.now() });
+	await pi.session.reload();
+	assert.deepEqual(pi.ui.widget("goal"), ["◎ Goal the benchmark ran · 900k tokens · $10/$10 · 0m"]);
+	await pi.session.prompt("carry on");
+	await until(() => goalMessages(pi).some((m) => m.startsWith("Goal stopped")));
+	assert.match(goalMessages(pi).at(-1)!, /^Goal stopped at its cost limit \(9\d\dk tokens · \$10\/\$10 · 0m\) without being met: the benchmark ran$/);
+	await pi.dispose();
+});
+
 test("while a pi-background job runs, the check waits for it, Pi's replies to the job's updates don't count as turns without tools, and each run saves the tokens used", async () => {
 	let running = 1;
 	(globalThis as any)[Symbol.for("pi-background.running")] = () => running;
