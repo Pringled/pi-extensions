@@ -19,7 +19,7 @@ Sleep 1s
 Type@60ms "/tasks"
 Sleep 300ms
 Enter
-Sleep 3s
+Sleep 5s
 Escape
 Wait+Screen@240s /Worked for/
 Sleep 6s
