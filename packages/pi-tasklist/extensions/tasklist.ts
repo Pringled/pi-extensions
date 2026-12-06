@@ -14,7 +14,7 @@ const current = (todos: Todo[]) => todos.find((todo) => todo.status === "in_prog
 
 const BAR = 16;
 // A list Pi hasn't touched for this many prompts is left over from earlier work, so it goes
-const STALE_RUNS = 2;
+const STALE_PROMPTS = 2;
 
 // One line per item. Unless showDone, done items fold into a count
 function items(theme: Theme, todos: Todo[], width: number, since?: number, showDone = false) {
@@ -95,16 +95,18 @@ export default function (pi: ExtensionAPI) {
 				untouched = 0;
 			}
 		}
-		// A finished list went away when its run ended, and one left alone for more than STALE_RUNS prompts at the next prompt
-		if (!open(todos) || untouched > STALE_RUNS) todos = [];
+		// A finished list went away when its run ended, and one left alone for more than STALE_PROMPTS prompts at the next prompt
+		if (!open(todos) || untouched > STALE_PROMPTS) todos = [];
 		show(ctx);
 	};
 	pi.on("session_start", restore);
 	pi.on("session_tree", restore);
 
-	// A list Pi has left alone for STALE_RUNS prompts is left over from earlier work
-	pi.on("agent_start", async (_event, ctx) => {
-		if (todos.length && untouched >= STALE_RUNS) {
+	// A list Pi has left alone for STALE_PROMPTS of the user's prompts is left over from earlier work. Only the user's
+	// messages count, not runs that pi-goal-loop or a background job start, during which Pi is still on the same work
+	pi.on("message_start", async (event, ctx) => {
+		if (event.message.role !== "user") return;
+		if (todos.length && untouched >= STALE_PROMPTS) {
 			todos = [];
 			show(ctx);
 		}
@@ -160,8 +162,9 @@ export default function (pi: ExtensionAPI) {
 	// Pi sees the open list on every call, so it keeps it up to date in long runs and after compaction has dropped the last todo call
 	pi.on("context", async (event) => {
 		const last = event.messages.at(-1);
-		// Right after a todo call, its result already shows the list
-		if (!open(todos) || (last?.role !== "user" && last?.role !== "toolResult") || (last.role === "toolResult" && last.toolName === "todo")) return;
+		// Right after a todo call, its result already shows the list. Custom messages, such as pi-goal-loop's or a background
+		// job's, start runs too
+		if (!open(todos) || (last?.role !== "user" && last?.role !== "toolResult" && last?.role !== "custom") || (last.role === "toolResult" && last.toolName === "todo")) return;
 		const content = typeof last.content === "string" ? [{ type: "text" as const, text: last.content }] : last.content;
 		last.content = [...content, { type: "text", text: `<todos>\nYour todo list, as you last wrote it. Send the updated list with the todo tool as soon as an item is done, and before your final answer. If the user has moved on to something else, send an empty list or a new one.\n${describe(todos)}\n</todos>` }];
 		return { messages: event.messages };

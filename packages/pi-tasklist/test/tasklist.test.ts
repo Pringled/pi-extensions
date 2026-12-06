@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { fauxAssistantMessage, fauxToolCall, startPi } from "../../../test/harness.mts";
+import { fauxAssistantMessage, fauxToolCall, startPi, until } from "../../../test/harness.mts";
 
 const extensions = ["packages/pi-tasklist/extensions/tasklist.ts"];
 const write = (...todos: [string, string][]) => fauxAssistantMessage(fauxToolCall("todo", { todos: todos.map(([content, status]) => ({ content, status })) }));
@@ -53,12 +53,19 @@ test("going back in the tree brings back the list as it was at that point, and c
 	await pi.dispose();
 });
 
-test("a list Pi leaves alone for two prompts goes away, and doesn't come back when the session is reloaded", async () => {
+test("a list Pi leaves alone for two of the user's prompts goes away, and doesn't come back when the session is reloaded", async () => {
+	const seen: string[] = [];
+	const reply = (text: string) => (context: any) => (seen.push(JSON.stringify(context.messages.at(-1).content)), fauxAssistantMessage(text));
 	const pi = await startPi({
 		extensions,
-		replies: [write(["Add the parser", "in_progress"]), fauxAssistantMessage("Started."), fauxAssistantMessage("4."), fauxAssistantMessage("Python 3.12."), fauxAssistantMessage("Hi.")],
+		replies: [write(["Add the parser", "in_progress"]), fauxAssistantMessage("Started."), ...["Still on it.", "Halfway.", "Nearly."].map(reply), fauxAssistantMessage("4."), fauxAssistantMessage("Python 3.12."), fauxAssistantMessage("Hi.")],
 	});
 	await pi.session.prompt("start");
+	// Runs that a background job or a goal starts aren't the user's prompts, and their messages carry the list too
+	for (let i = 0; i < 3; i++) await pi.session.sendCustomMessage({ customType: "background-job", content: "bg1: still running", display: true }, { triggerTurn: true });
+	await until(() => seen.length === 3 && !pi.session.isStreaming);
+	assert.ok(pi.ui.widget("tasklist"));
+	assert.match(seen[2], /bg1: still running.*Your todo list.*◐ Add the parser/);
 	await pi.session.prompt("what's 2 + 2?");
 	await pi.session.prompt("which python is this?");
 	assert.ok(pi.ui.widget("tasklist"));
