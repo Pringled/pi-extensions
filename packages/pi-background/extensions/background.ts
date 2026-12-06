@@ -21,7 +21,7 @@ const AUTO_BACKGROUND_SECS = 120;
 const WAKE_DEBOUNCE_MS = 1000;
 const MAX_WAKES = 10;
 const MAX_SHOWN_JOBS = 3;
-// A running job silent this long shows how long it has been quiet, since it may be stuck
+// A running job silent this long shows how long it has been quiet, since it may be stuck, and wakes Pi to check on it
 const SILENT_AFTER_MS = 10 * 60_000;
 // Finished jobs listed by /bg; older ones stay reachable as /bg <id>
 const MAX_LISTED_FINISHED = 10;
@@ -405,7 +405,18 @@ export default function (pi: ExtensionAPI) {
 		jobs.set(id, job);
 
 		const watch = pattern ? watcher(job, pattern) : undefined;
+		// A job that hangs without output would otherwise go unnoticed until the user looks, and pi-goal-loop waits for it.
+		// Pi is woken once per quiet spell; output starts the count again
+		const silence = setTimeout(() => {
+			const quiet = `${SILENT_AFTER_MS / 60_000} minutes`;
+			wake(`Background job ${id} is still running but has printed nothing for ${quiet}. Check whether it's stuck, with bg_status or its CPU use in ps: if it is, stop it with bg_kill and fix the cause; if it's working, carry on, and you'll be woken when it exits.`, {
+				headline: `${id} silent for ${quiet}`,
+				last: "",
+				error: false,
+			});
+		}, SILENT_AFTER_MS);
 		const onData = (d: Buffer) => {
+			silence.refresh();
 			out.write(d);
 			watch?.(d);
 			job.lastOutput = Date.now();
@@ -427,6 +438,7 @@ export default function (pi: ExtensionAPI) {
 				out.write(`\n[bg] ${err.message}\n`);
 			})
 			.finally(() => {
+				clearTimeout(silence);
 				job.ended = Date.now();
 				showJobs();
 				ending++;
@@ -576,6 +588,10 @@ export default function (pi: ExtensionAPI) {
 			),
 		}),
 		async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
+			// Models use a job that sleeps first as a timer, to wait for another job, although they're woken when it exits
+			if (/^\s*sleep\s+[\d.]+[smh]?\s*($|;|&&|\n)/.test(params.command)) {
+				throw new Error("Don't start a job with sleep to wait: you're woken automatically when a background job exits or its output matches wake_on. Run the command itself, or end your turn to wait.");
+			}
 			const pattern = params.wake_on ? wakePattern(params.wake_on) : undefined;
 			const controller = new AbortController();
 			// The same shell and command prefix as Pi's own bash, from settings.json; without shellPath, Windows can pick WSL's bash

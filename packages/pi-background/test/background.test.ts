@@ -50,6 +50,27 @@ test("clicking a job in the jobs line opens its output, and clicking the title c
 	await pi.dispose();
 });
 
+test("a job that prints nothing for 10 minutes wakes Pi to check on it, once per quiet spell", async (t) => {
+	shortenTimers(t, 10 * 60_000, 300);
+	const pi = await bgRun("echo started; sleep 0.7; echo again; sleep 30", ["Started it.", "Checking on it.", "Checking again."]);
+	await pi.session.prompt("run the job");
+	const silent = () => pi.session.messages.filter((m: any) => m.customType === "background-job" && /printed nothing/.test(text(m)));
+	await until(() => silent().length === 2 && !pi.session.isStreaming);
+	assert.match(text(silent()[0]), /^Background job bg1 is still running but has printed nothing for 10 minutes\. Check whether it's stuck/);
+	// No more without new output
+	await new Promise((r) => setTimeout(r, 600));
+	assert.equal(silent().length, 2);
+	await pi.dispose();
+});
+
+test("a bg_run command that starts with sleep is refused, since Pi is woken when jobs exit", async () => {
+	const pi = await bgRun("sleep 90; grep Error bg1.log", ["Ok."]);
+	await pi.session.prompt("wait for it");
+	assert.match(text(last(pi, "toolResult")), /^Don't start a job with sleep to wait/);
+	assert.equal(last(pi, "toolResult").isError, true);
+	await pi.dispose();
+});
+
 // --mode rpc waits only when the process that started pi sets PI_BACKGROUND_SETTLE_WAIT=1
 for (const [mode, wait, waits] of [["print", undefined, true], ["rpc", "1", true], ["rpc", undefined, false]] as const) {
 	test(`--mode ${mode}${wait ? " with PI_BACKGROUND_SETTLE_WAIT=1" : ""} ${waits ? "waits for a running job and lets Pi read its result" : "settles while the job runs"}`, async (t) => {
