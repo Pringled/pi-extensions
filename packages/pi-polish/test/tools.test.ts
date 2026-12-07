@@ -71,31 +71,27 @@ test("an edit shows what changed as a diff under the row", async () => {
 
 // Highlighted as one snippet, these two lines made one of Shiki's Go regexes run for minutes and froze Pi. A hang
 // blocks the test runner too, so this one fails through CI's time limit rather than its own.
-test("a diff whose removed and added lines don't make valid code together still renders", async () => {
+test("Go diffs that Shiki's regexes choke on still render", async () => {
 	// No terminal needed to draw the diff, and without one pi-polish skips its startup redraw
 	const pi = await startPi({ extensions, mode: "print" });
-	const diff = ["-1 type T struct {", '+1     r.AccessTokenClaims = &authn.Claims[authn.AccessTokenClaims]{Rest: authn.AccessTokenClaims{ServiceIdentity: "provisioning.grafana.app"}}'];
+	const diffs = [
+		// Removed and added lines that don't make valid code together
+		["-1 type T struct {", '+1     r.AccessTokenClaims = &authn.Claims[authn.AccessTokenClaims]{Rest: authn.AccessTokenClaims{ServiceIdentity: "provisioning.grafana.app"}}'],
+		// The same Go lines on both sides
+		["-1 type T struct {", "+1 type U struct {", ' 2     a.SomeLongField = &pkg.GenericTypeName[pkg.TypeParameterName]{Inner: pkg.TypeParameterName{Name: "a.long.example.value"}}'],
+	];
 	const args = { path: "main.go", edits: [] };
 	const context = { toolCallId: "e1", args, expanded: false, isError: false, isPartial: false, executionStarted: true, invalidate() {} };
 	const renderers = pi.runner.resolveToolRenderers("edit", () => undefined)!;
-	const lines = plain(renderers.renderResult!({ content: [], details: { diff: diff.join("\n") } } as any, { expanded: false, isPartial: false }, theme, context as any).render(200));
-	const [removed, added] = lines.slice(1).map((line) => line.trim().replace(/\s+/g, " "));
-	assert.equal(removed, "1 - type T struct {");
-	assert.match(added, /^1 \+ r\.AccessTokenClaims = &authn\.Claims/);
-	await pi.dispose();
-});
-
-test("a diff with the same Go lines on both sides still renders", async () => {
-	const pi = await startPi({ extensions, mode: "print" });
-	const diff = ["-1 type T struct {", "+1 type U struct {", ' 2     a.SomeLongField = &pkg.GenericTypeName[pkg.TypeParameterName]{Inner: pkg.TypeParameterName{Name: "a.long.example.value"}}'];
-	const args = { path: "main.go", edits: [] };
-	const context = { toolCallId: "e1", args, expanded: false, isError: false, isPartial: false, executionStarted: true, invalidate() {} };
-	const renderers = pi.runner.resolveToolRenderers("edit", () => undefined)!;
-	const lines = plain(renderers.renderResult!({ content: [], details: { diff: diff.join("\n") } } as any, { expanded: false, isPartial: false }, theme, context as any).render(200));
-	const [removed, added, unchanged] = lines.slice(1).map((line) => line.trim().replace(/\s+/g, " "));
-	assert.equal(removed, "1 - type T struct {");
-	assert.equal(added, "1 + type U struct {");
-	assert.match(unchanged, /^2 a\.SomeLongField = &pkg\.GenericTypeName/);
+	const [first, second] = diffs.map((diff) =>
+		plain(renderers.renderResult!({ content: [], details: { diff: diff.join("\n") } } as any, { expanded: false, isPartial: false }, theme, context as any).render(200))
+			.slice(1)
+			.map((line) => line.trim().replace(/\s+/g, " ")),
+	);
+	assert.equal(first[0], "1 - type T struct {");
+	assert.match(first[1], /^1 \+ r\.AccessTokenClaims = &authn\.Claims/);
+	assert.deepEqual(second.slice(0, 2), ["1 - type T struct {", "1 + type U struct {"]);
+	assert.match(second[2], /^2 a\.SomeLongField = &pkg\.GenericTypeName/);
 	await pi.dispose();
 });
 
