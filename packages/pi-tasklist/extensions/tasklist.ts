@@ -111,7 +111,7 @@ export default function (pi: ExtensionAPI) {
 				let top = 0;
 				// For the timer on the item in progress
 				const timer = setInterval(() => tui.requestRender(), 30_000);
-				const page = () => Math.max(5, Math.floor(tui.terminal.rows * 0.8) - 4);
+				const page = () => Math.max(5, Math.floor(tui.terminal.rows * 0.7) - 4);
 				const scroll = (delta: number) => {
 					top = Math.max(0, top + delta);
 					tui.requestRender();
@@ -152,7 +152,7 @@ export default function (pi: ExtensionAPI) {
 						].map((line) => truncateToWidth(line, width));
 					},
 				};
-			}, { overlay: true, overlayOptions: { width: "84%", minWidth: 60, maxHeight: "80%", anchor: "center" } });
+			});
 		} finally {
 			carded = false;
 			show(ctx);

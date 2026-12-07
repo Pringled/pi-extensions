@@ -43,9 +43,7 @@ interface Job {
 	status: "running" | "exited" | "killed" | "failed";
 	exitCode?: number | null;
 	ended?: number;
-	// The latest output line, shown while the job runs
 	lastLine?: string;
-	// When the job last printed anything
 	lastOutput?: number;
 	// The turn that started the job; jobs from the same turn are reported together
 	group: number;
@@ -263,9 +261,7 @@ export default function (pi: ExtensionAPI) {
 		};
 	};
 
-	// One line per running job above the input, with its elapsed time and latest output
 	const running = () => [...jobs.values()].filter((job) => job.status === "running");
-	// The job open in /bg, left out of the jobs line meanwhile so it isn't shown twice
 	let viewing: Job | undefined;
 	// "full" (the default), "compact" without the output, or "off", set with "background": { "jobs": ... } in pi's settings.json
 	const jobsLine = () => (pi.getSettings() as { background?: { jobs?: string } }).background?.jobs ?? "full";
@@ -289,7 +285,6 @@ export default function (pi: ExtensionAPI) {
 	let redrawJobs = () => {};
 	let ticker: NodeJS.Timeout | undefined;
 	const showJobs = () => {
-		// A running job's elapsed time and latest output change every second
 		if (running().length > 0) ticker ??= setInterval(() => redrawJobs(), 1000);
 		else {
 			clearInterval(ticker);
@@ -301,7 +296,6 @@ export default function (pi: ExtensionAPI) {
 	// HINT_AFTER_MS. Shared so pi-polish can show the hint under the command's row instead of in the jobs line.
 	const hinted = new Map<string, () => void>();
 	(globalThis as any)[Symbol.for("pi-background.movable")] = hinted;
-	// How many jobs are running, so pi-goal-loop waits for them before checking a goal
 	(globalThis as any)[Symbol.for("pi-background.running")] = () => running().length;
 	(globalThis as any)[Symbol.for("pi-background.moveKey")] = moveKey;
 	let stopMoveKey = () => {};
@@ -348,10 +342,16 @@ export default function (pi: ExtensionAPI) {
 		};
 	};
 
+	const noJob = (id: string, lead: string) => `No background job ${id}; ${lead} ${[...jobs.keys()].join(", ") || "none"}`;
 	const find = (id: string): Job => {
 		const job = jobs.get(id);
-		if (!job) throw new Error(`No background job ${id}; known: ${[...jobs.keys()].join(", ") || "none"}`);
+		if (!job) throw new Error(noJob(id, "known:"));
 		return job;
+	};
+	const stop = (job: Job) => {
+		if (job.status !== "running") return `${job.id} already ${job.status}`;
+		job.controller.abort();
+		return `Stopping ${job.id}`;
 	};
 
 	// Compact, Claude-Code-style rows instead of pi's default boxes: quiet grey once done, with a dot only while running
@@ -387,7 +387,6 @@ export default function (pi: ExtensionAPI) {
 		return branch(theme, expanded ? text : short);
 	};
 
-	// Starts tracking a job: its output goes to a log and the jobs line, and Pi is told when run's promise settles.
 	// A bash command that moves to the background brings its start time and the output it printed before.
 	const startJob = (
 		command: string,
@@ -639,17 +638,13 @@ export default function (pi: ExtensionAPI) {
 		parameters: Type.Object({ id: Type.String({ description: "Job id such as bg1" }) }),
 		async execute(_toolCallId, params) {
 			const job = find(params.id);
-			if (job.status !== "running") return { content: [{ type: "text", text: `${job.id} already ${job.status}` }], details: {} };
-			job.controller.abort();
-			return { content: [{ type: "text", text: `Stopping ${job.id}` }], details: {} };
+			return { content: [{ type: "text", text: stop(job) }], details: {} };
 		},
 	});
 
-	// "/bg 2" works as well as "/bg bg2"
 	const normalizeJobId = (raw: string) => raw.trim().toLowerCase().replace(/^(\d+)$/, "bg$1");
 
 	let viewerOpen = false;
-	// Shows a job's output in place of the input until esc, refreshed every second while it runs
 	const showJob = async (args: string, ctx: ExtensionContext) => {
 		if (!ctx.hasUI || viewerOpen) return;
 		const trimmed = args.trim();
@@ -658,15 +653,13 @@ export default function (pi: ExtensionAPI) {
 			const idArg = killMatch[1]?.trim();
 			if (!idArg) return ctx.ui.notify("Usage: /bg kill <id>", "info");
 			const target = jobs.get(normalizeJobId(idArg));
-			if (!target) return ctx.ui.notify(`No background job ${idArg}; there's ${[...jobs.keys()].join(", ") || "none"}`, "warning");
-			if (target.status !== "running") return ctx.ui.notify(`${target.id} already ${target.status}`, "info");
-			target.controller.abort();
-			return ctx.ui.notify(`Stopping ${target.id}`, "info");
+			if (!target) return ctx.ui.notify(noJob(idArg, "there's"), "warning");
+			return ctx.ui.notify(stop(target), "info");
 		}
 		if (jobs.size === 0) return ctx.ui.notify("No background jobs yet", "info");
 		const wanted = trimmed ? normalizeJobId(trimmed) : "";
 		let job: Job | undefined = wanted ? jobs.get(wanted) : jobs.size === 1 ? [...jobs.values()][0] : undefined;
-		if (wanted && !job) return ctx.ui.notify(`No background job ${trimmed}; there's ${[...jobs.keys()].join(", ")}`, "warning");
+		if (wanted && !job) return ctx.ui.notify(noJob(trimmed, "there's"), "warning");
 		viewerOpen = true;
 		try {
 			while (true) {

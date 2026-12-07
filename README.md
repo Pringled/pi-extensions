@@ -150,6 +150,23 @@ pi install npm:pi-away
 pi install npm:pi-heads-up
 ```
 
+## Where to start
+
+If you only install two, make it `pi-polish` and `pi-background`: the first makes every session easier to read, and the second means Pi never sits blocked on a long command.
+
+I'm a machine learning engineer, so most of my sessions are long-running tasks with a result I can check, such as training a model, running an eval or pushing a benchmark score. That's where the focus of this repo comes from: `pi-background`, `pi-tasklist` and `pi-goal-loop` work together so Pi can keep going for hours on that kind of task and keep track of what it tried.
+
+**Don't these exist already?** Mostly, yes, and some of them are very popular. They also do a lot more than mine (pi-web-access reads PDFs and YouTube videos, for example), so this isn't a like-for-like comparison. I prefer small extensions that I can read in one sitting and change when I want something different. Non-blank source lines, without tests, as published on npm in December 2026:
+
+| | This repo | Popular alternative |
+| --- | --- | --- |
+| Web search | `pi-web-lookup`: 126 | `pi-web-access`: 34,115 |
+| Subagents | `pi-custom-agents`: 273 | `pi-subagents`: 102,476 |
+| Task list | `pi-tasklist`: 279 | `@juicesharp/rpiv-todo`: 1,958 |
+| Goals | `pi-goal-loop`: 260 | `pi-goal-x`: 19,390 |
+| Background jobs | `pi-background`: 844 | `pi-background-tasks`: 37,599 |
+| Tool rows and diffs | `pi-polish`: 926 | `@heyhuynhgiabuu/pi-pretty`: 5,361 |
+
 ## Author
 
 Thomas van Dongen
