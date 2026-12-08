@@ -19,7 +19,7 @@ pi install npm:pi-goal-loop
 
 Pi starts on it right away. The goal, what it has used so far and how long it has run show above the input, and when it's met, a line in the chat says why. `/goal` shows the current goal and `/goal clear` drops it.
 
-The goal pauses when Pi can't go on without you (a decision only you can make, access it doesn't have, or a goal it can't reach), when Pi stops using tools for three turns in a row, or when you press Escape. It carries on after your next message.
+The goal pauses when Pi can't go on without you (a decision only you can make or access it doesn't have; a target Pi thinks is out of reach isn't enough), when Pi stops using tools for three turns in a row, or when you press Escape. It carries on after your next message.
 
 Set limits with flags before the goal, for example to run overnight:
 
