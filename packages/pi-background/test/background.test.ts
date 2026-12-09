@@ -242,7 +242,7 @@ test("a job still running when the session starts again is followed to its end, 
 			{ id: "bg3", command: "sleep 99", log: lost, started: Date.now(), status: "killed" },
 		]),
 	);
-	const pi = await restarted(sessionManager, ["bg3 was stopped.", "bg2 finished."]);
+	const pi = await restarted(sessionManager, ["bg2 finished."]);
 	await until(() => said(pi) === "bg2 finished.");
 	const messages = jobMessages(pi);
 	assert.match(messages[0], /^Background job bg3 was stopped when Pi shut down: sleep 99/);
@@ -258,8 +258,39 @@ test("a job Pi stopped on shutdown is reported by the next Pi in the session", p
 	assert.match(readFileSync(recordFile(sessionManager), "utf8"), /"id":"bg1".*"status":"running"/);
 	await first.dispose();
 
-	const pi = await restarted(sessionManager, ["It was stopped."]);
-	await until(() => said(pi) === "It was stopped.");
+	// Pi stopped it itself, as with bg_kill, so the note waits for the next turn instead of starting one
+	const pi = await restarted(sessionManager, ["Noted."]);
+	await until(() => jobMessages(pi).length === 1);
 	assert.match(jobMessages(pi)[0], /^Background job bg1 was stopped when Pi shut down: echo working; sleep 30\n {2}log: \S+\nLast lines:\nworking$/);
+	assert.equal(said(pi), "Started it.");
 	await pi.dispose();
+});
+
+test("a shellCommandPrefix that sets an alias still reaches a persisted job's command", posix, async () => {
+	const pi = await bgRun("hello", ["Started it.", "It finished."], { settings: { shellCommandPrefix: "shopt -s expand_aliases\nalias hello='echo alias-works'" } });
+	await pi.session.prompt("run the job");
+	await until(() => said(pi) === "It finished.");
+	assert.match(jobMessages(pi)[0], /^Background job finished: bg1 \[exit 0, \ds\][^]*Last lines:\nalias-works$/);
+	await pi.dispose();
+});
+
+test("a Pi that dies while a bg_run job runs leaves a job the next Pi follows to its exit code, wake_on included", posix, async () => {
+	const sessionManager = SessionManager.inMemory(tmpdir());
+	const first = await startPi({
+		extensions,
+		sessionManager,
+		replies: [fauxAssistantMessage(fauxToolCall("bg_run", { command: "echo ready; sleep 2; echo finished; sleep 2; exit 4", wake_on: "finished" })), fauxAssistantMessage("Started it.")],
+	});
+	await first.session.prompt("run the job");
+	await until(() => first.ui.widget("background-jobs")?.some((line) => line.endsWith("· ready")));
+	// The pid is in the record once the shell has written it
+	const record = await until(() => /"pid":\d+/.test(readFileSync(recordFile(sessionManager), "utf8")) && JSON.parse(readFileSync(recordFile(sessionManager), "utf8"))[0]);
+	assert.deepEqual(record.wakeOn, ["finished", ""]);
+	// The first Pi never shuts down, as when it dies: the job and its record are left as they are
+
+	const pi = await restarted(sessionManager, ["It matched.", "It ended.", "Done."]);
+	await until(() => /Background job finished: bg1 \[exit 4, /.test(jobMessages(pi).join("\n")), 30_000);
+	assert.match(jobMessages(pi).join("\n"), /output matched \/finished\/ \(still running\)/);
+	await pi.dispose();
+	await first.dispose();
 });

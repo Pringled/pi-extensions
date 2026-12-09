@@ -66,9 +66,11 @@ interface Job {
 	// The file its shell wrote its pid to, and the pid once read
 	pidFile?: string;
 	pid?: number;
-	// Total CPU seconds of its processes at the last check, and when they last used any
-	cpu?: { seconds: number; at: number };
+	// Total CPU seconds and the pids of its processes at the last check, and when they last did anything
+	cpu?: { seconds: number; at: number; pids: Set<number> };
 	lastBusy?: number;
+	// The wake_on pattern it was started with
+	wakeOn?: RegExp;
 	// Set to the minutes it was quiet when it was killed for being hung
 	stalled?: number;
 	// Pi has been told how it ended, so its record can go
@@ -84,18 +86,19 @@ interface Saved {
 	status: Job["status"];
 	pid?: number;
 	exitCode?: number | null;
+	wakeOn?: [source: string, flags: string];
 }
 
 const quote = (text: string) => `'${text.replace(/'/g, `'\\''`)}'`;
 
 /** The script a persisted job runs: its shell sends all output to the log, writes its pid, and leaves the exit code beside the log when the command ends. */
-function detached(log: string, command: string): string {
+function detached(log: string, prefix: string | undefined, command: string): string {
 	const beside = (extension: string) => quote(`${log}${extension}`);
 	return [
-		`exec >>${quote(log)} 2>&1`,
-		`echo $$ > ${beside(".pid")}`,
-		"(",
-		command,
+		`exec >>${quote(log)} 2>&1; echo $$ > ${beside(".pid")}`,
+		// Outside the subshell below, since bash reads all of that before running any of it, so an alias set here wouldn't reach it
+		...(prefix ? [prefix] : []),
+		`(${command}`,
 		")",
 		"code=$?",
 		`echo $code > ${beside(".exit.tmp")} && mv ${beside(".exit.tmp")} ${beside(".exit")}`,
@@ -161,39 +164,54 @@ function cpuSeconds(time: string): number {
 	return rest.split(":").reduce((sum, part) => sum * 60 + Number.parseFloat(part), 0) + Number(days) * 86400;
 }
 
-/** The CPU seconds used so far by a job's process group and everything started from its shell, or undefined without ps. */
-async function treeCpu(root: number): Promise<number | undefined> {
-	let table: string;
+interface Proc {
+	pid: number;
+	ppid: number;
+	pgid: number;
+	cpu: number;
+}
+
+/** Every process with the CPU seconds it has used, or undefined without ps. */
+async function processes(): Promise<Proc[] | undefined> {
 	try {
-		table = await ps(["-A", "-o", "pid=,ppid=,pgid=,time="]);
+		const table = await ps(["-A", "-o", "pid=,ppid=,pgid=,time="]);
+		return table.split("\n").flatMap((line) => {
+			const [pid, ppid, pgid, time] = line.trim().split(/\s+/);
+			return time ? [{ pid: Number(pid), ppid: Number(ppid), pgid: Number(pgid), cpu: cpuSeconds(time) }] : [];
+		});
 	} catch {
 		return undefined;
 	}
-	const all = table.split("\n").flatMap((line) => {
-		const [pid, ppid, pgid, time] = line.trim().split(/\s+/);
-		return time ? [{ pid: Number(pid), ppid: Number(ppid), pgid: Number(pgid), cpu: cpuSeconds(time) }] : [];
-	});
+}
+
+/** The CPU seconds used so far and the pids of a job's process group and everything started from its shell. */
+function tree(all: Proc[], root: number): { seconds: number; pids: Set<number> } {
 	// A process whose parent has exited belongs to init now, but stays in the job's group
-	const tree = new Set(all.filter((p) => p.pid === root || p.pgid === root).map((p) => p.pid));
+	const pids = new Set(all.filter((p) => p.pid === root || p.pgid === root).map((p) => p.pid));
 	for (let grew = true; grew; ) {
 		grew = false;
 		for (const p of all) {
-			if (!tree.has(p.pid) && tree.has(p.ppid)) {
-				tree.add(p.pid);
+			if (!pids.has(p.pid) && pids.has(p.ppid)) {
+				pids.add(p.pid);
 				grew = true;
 			}
 		}
 	}
-	return all.filter((p) => tree.has(p.pid)).reduce((sum, p) => sum + p.cpu, 0);
+	return { seconds: all.filter((p) => pids.has(p.pid)).reduce((sum, p) => sum + p.cpu, 0), pids };
 }
 
 /** Whether a pid is still the shell of the job with this log, not another process that took the pid after a restart. */
 async function runs(pid: number, log: string): Promise<boolean> {
 	if (!alive(pid)) return false;
 	try {
+		return readFileSync(`/proc/${pid}/cmdline`, "utf8").includes(log);
+	} catch {
+		// Not Linux
+	}
+	try {
 		return (await ps(["-ww", "-o", "args=", "-p", String(pid)])).includes(log);
 	} catch {
-		return alive(pid);
+		return false;
 	}
 }
 
@@ -327,13 +345,14 @@ export default function (pi: ExtensionAPI) {
 	let next = 1;
 	// Where this session's jobs are recorded, so a restarted Pi can find them again; they are left alone once Pi is shutting down
 	let sessionFile: string | undefined;
+	let sessionId = String(process.pid);
 	let closing = false;
 	// Rewrites the session's file with the jobs Pi hasn't reported yet, or removes it when there are none. A losing it only costs the restart report
 	const persist = (stopping = false) => {
 		if (!sessionFile || closing) return;
 		const saved: Saved[] = [...jobs.values()]
 			.filter((job) => job.persisted && !job.reported)
-			.map(({ id, command, log, started, status, pid, exitCode }) => ({ id, command, log, started, pid, exitCode, status: stopping && status === "running" ? "killed" : status }));
+			.map(({ id, command, log, started, status, pid, exitCode, wakeOn }) => ({ id, command, log, started, pid, exitCode, wakeOn: wakeOn && [wakeOn.source, wakeOn.flags] as [string, string], status: stopping && status === "running" ? "killed" : status }));
 		try {
 			if (saved.length === 0) return rmSync(sessionFile, { force: true });
 			mkdirSync(dirname(sessionFile), { recursive: true });
@@ -464,20 +483,21 @@ export default function (pi: ExtensionAPI) {
 		if (checking || live.length === 0 || limit === Infinity) return;
 		checking = true;
 		try {
+			const all = await processes();
 			for (const job of live) {
 				job.pid ??= readNumber(job.pidFile!);
-				const seconds = job.pid ? await treeCpu(job.pid) : undefined;
-				if (seconds === undefined || job.status !== "running") continue;
+				if (!all || !job.pid || job.status !== "running") continue;
+				const { seconds, pids } = tree(all, job.pid);
 				const now = Date.now();
 				const before = job.cpu;
-				// Output or work since the last check, or a process that has ended since, starts the count again
-				if (!before || seconds < before.seconds || seconds - before.seconds > IDLE_CPU * ((now - before.at) / 1000)) job.lastBusy = now;
-				job.cpu = { seconds, at: now };
+				// CPU used, or a process started or ended since the last check, is work, which starts the count again
+				const worked = !before || seconds - before.seconds > IDLE_CPU * ((now - before.at) / 1000) || pids.size !== before.pids.size || [...pids].some((pid) => !before.pids.has(pid));
+				if (worked) job.lastBusy = now;
+				job.cpu = { seconds, at: now, pids };
 				if (now - Math.max(job.lastOutput ?? job.started, job.lastBusy ?? job.started) < limit) continue;
 				job.stalled = limit / 60_000;
 				job.controller.abort();
 			}
-			persist();
 		} finally {
 			checking = false;
 		}
@@ -602,8 +622,9 @@ export default function (pi: ExtensionAPI) {
 		const id = kept?.saved?.id ?? `bg${next++}`;
 		const dir = join(tmpdir(), "pi-bg");
 		mkdirSync(dir, { recursive: true });
-		const log = kept?.saved?.log ?? join(dir, `${process.pid}-${id}.log`);
 		const persisted = Boolean(kept?.persisted || kept?.saved);
+		// A persisted job's files are named by session, so a later Pi with the same pid can't share them
+		const log = kept?.saved?.log ?? join(dir, `${persisted ? sessionId : process.pid}-${id}.log`);
 		// A persisted job's own shell writes its log; Pi only reads it
 		if (persisted && !kept?.saved) {
 			// Nothing of an earlier job with this name, such as another Pi's with the same pid, is taken for this one's
@@ -620,6 +641,7 @@ export default function (pi: ExtensionAPI) {
 			status: "running",
 			group: turn,
 			watched: Boolean(pattern),
+			wakeOn: pattern,
 			persisted,
 			pidFile: persisted ? `${log}.pid` : kept?.pidFile,
 			pid: kept?.saved?.pid,
@@ -724,7 +746,7 @@ export default function (pi: ExtensionAPI) {
 			// The shell writes its pid first, so a command that hangs once it is a job can be seen to be idle
 			const pidFile = join(tmpdir(), "pi-bg", `${randomUUID()}.pid`);
 			mkdirSync(dirname(pidFile), { recursive: true });
-			const running = local.exec(DETACHABLE ? `echo $$ > ${quote(pidFile)}\n${command}` : command, cwd, { onData: (d) => sink(d), signal: controller.signal, env });
+			const running = local.exec(DETACHABLE ? `echo $$ > ${quote(pidFile)}; ${command}` : command, cwd, { onData: (d) => sink(d), signal: controller.signal, env });
 			let moved = false;
 			return new Promise((resolve, reject) => {
 				let timer: NodeJS.Timeout | undefined;
@@ -846,8 +868,7 @@ export default function (pi: ExtensionAPI) {
 			const command = `export PYTHONUNBUFFERED=1; ${params.command}`;
 			const { id, log } = startJob(params.command, pattern, controller, (onData, job) => {
 				if (foreignBash) return throughBash(ctx, params.cwd ? `cd ${quote(params.cwd)} && ${command}` : command, controller.signal, onData);
-				const script = shellCommandPrefix ? `${shellCommandPrefix}\n${command}` : command;
-				if (!job.persisted) return ops.exec(script, params.cwd ?? ctx.cwd, { onData, signal: controller.signal });
+				if (!job.persisted) return ops.exec(shellCommandPrefix ? `${shellCommandPrefix}\n${command}` : command, params.cwd ?? ctx.cwd, { onData, signal: controller.signal });
 				// The job's shell writes the log and its exit code, so it carries on if Pi dies; Pi follows the log
 				const drain = follow(job.log, 0, onData);
 				const timer = setInterval(() => {
@@ -856,7 +877,7 @@ export default function (pi: ExtensionAPI) {
 					if (!job.pid && (job.pid = readNumber(`${job.log}.pid`))) persist();
 				}, FOLLOW_MS);
 				return ops
-					.exec(detached(job.log, script), params.cwd ?? ctx.cwd, { onData: (d) => appendFileSync(job.log, d), signal: controller.signal })
+					.exec(detached(job.log, shellCommandPrefix, command), params.cwd ?? ctx.cwd, { onData: (d) => appendFileSync(job.log, d), signal: controller.signal })
 					.finally(() => {
 						clearInterval(timer);
 						drain();
@@ -1089,7 +1110,8 @@ export default function (pi: ExtensionAPI) {
 			if (n >= next) next = n + 1;
 		}
 		closing = false;
-		sessionFile = join(getAgentDir(), "background", `${ctx.sessionManager.getSessionId()}.json`);
+		sessionId = ctx.sessionManager.getSessionId();
+		sessionFile = join(getAgentDir(), "background", `${sessionId}.json`);
 		await resume(sessionFile);
 	});
 
@@ -1102,7 +1124,7 @@ export default function (pi: ExtensionAPI) {
 		} catch {
 			return;
 		}
-		const ended: { text: string; last: string; error: boolean }[] = [];
+		const ended: { text: string; last: string; error: boolean; stopped: boolean }[] = [];
 		for (const record of saved) {
 			const n = Number(/^bg(\d+)$/.exec(record.id)?.[1]);
 			if (n >= next) next = n + 1;
@@ -1111,13 +1133,17 @@ export default function (pi: ExtensionAPI) {
 			const code = readNumber(`${record.log}.exit`) ?? (record.status === "exited" ? record.exitCode : undefined);
 			if (code === undefined && record.status === "running" && pid && (await runs(pid, record.log))) {
 				const controller = new AbortController();
-				startJob(record.command, undefined, controller, (onData, job) => outlive(job, onData), undefined, { saved: { ...record, pid } });
+				startJob(record.command, record.wakeOn && new RegExp(...record.wakeOn), controller, (onData, job) => outlive(job, onData), undefined, { saved: { ...record, pid } });
 				continue;
 			}
 			const how = code !== undefined && code !== null ? `ended while Pi was down, exit ${code}` : record.status === "killed" ? "was stopped when Pi shut down" : "died while Pi was down, with no exit code recorded";
 			// Known to bg_status and /bg like the rest
 			jobs.set(record.id, {
-				...record,
+				id: record.id,
+				command: record.command,
+				log: record.log,
+				started: record.started,
+				pid,
 				controller: new AbortController(),
 				status: code === undefined || code === null ? (record.status === "killed" ? "killed" : "failed") : "exited",
 				exitCode: code,
@@ -1127,15 +1153,19 @@ export default function (pi: ExtensionAPI) {
 				persisted: true,
 				reported: true,
 			});
-			ended.push({ text: `${record.id} ${how}: ${record.command}\n  log: ${record.log}\nLast lines:\n${tail(record.log, TAIL_LINES)}`, last: tail(record.log, 1), error: code !== 0 });
+			ended.push({ text: `${record.id} ${how}: ${record.command}\n  log: ${record.log}\nLast lines:\n${tail(record.log, TAIL_LINES)}`, last: tail(record.log, 1), error: code !== 0, stopped: record.status === "killed" && code === undefined });
 		}
 		persist();
-		if (ended.length === 0) return;
-		wake(`Background job ${ended.map((job) => job.text).join("\n\nBackground job ")}`, {
-			headline: ended.length === 1 ? ended[0].text.split(":")[0] : `${ended.length} jobs ended while Pi was down`,
-			last: ended.at(-1)!.last,
-			error: ended.some((job) => job.error),
-		});
+		// Jobs Pi stopped itself on shutdown, like those it stops with bg_kill, are added without waking it; the rest are news it has to act on
+		for (const stopped of [false, true]) {
+			const jobs = ended.filter((job) => job.stopped === stopped);
+			if (jobs.length === 0) continue;
+			wake(`Background job ${jobs.map((job) => job.text).join("\n\nBackground job ")}`, {
+				headline: jobs.length === 1 ? jobs[0].text.split(":")[0] : `${jobs.length} jobs ${stopped ? "stopped when Pi shut down" : "ended while Pi was down"}`,
+				last: jobs.at(-1)!.last,
+				error: jobs.some((job) => job.error),
+			}, !stopped);
+		}
 	};
 
 	// Follows a job Pi didn't start until it ends, by the exit code its shell left beside the log, or its pid going away
