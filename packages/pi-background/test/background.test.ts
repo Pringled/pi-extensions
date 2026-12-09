@@ -185,7 +185,7 @@ test("a job with no output and no CPU use is killed after the stall time, and Pi
 	await pi.session.prompt("run the job");
 	await until(() => said(pi) === "It hung.");
 	const [report] = jobMessages(pi);
-	assert.match(report, /^bg1 hung \(no output and no CPU for 0\.05 min\), killed; log: \S+bg1\.log\nLast lines:\n\n\[bg\] killed: hung$/);
+	assert.match(report, /^bg1 hung \(no output and no CPU for 0\.05 min\), killed; log: \S+-bg1-\w+\.log\nLast lines:\n\n\[bg\] killed: hung$/);
 	// Its whole process group is gone, not just the shell
 	const pid = Number(readFileSync(`${report.match(/log: (\S+)/)![1]}.pid`, "utf8"));
 	assert.throws(() => process.kill(pid, 0), /ESRCH/);

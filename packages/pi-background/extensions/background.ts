@@ -623,8 +623,8 @@ export default function (pi: ExtensionAPI) {
 		const dir = join(tmpdir(), "pi-bg");
 		mkdirSync(dir, { recursive: true });
 		const persisted = Boolean(kept?.persisted || kept?.saved);
-		// A persisted job's files are named by session, so a later Pi with the same pid can't share them
-		const log = kept?.saved?.log ?? join(dir, `${persisted ? sessionId : process.pid}-${id}.log`);
+		// A persisted job's files are named by session and by chance, so neither a later Pi with the same pid nor a second Pi in the session shares them
+		const log = kept?.saved?.log ?? join(dir, persisted ? `${sessionId}-${id}-${randomUUID().slice(0, 8)}.log` : `${process.pid}-${id}.log`);
 		// A persisted job's own shell writes its log; Pi only reads it
 		if (persisted && !kept?.saved) {
 			// Nothing of an earlier job with this name, such as another Pi's with the same pid, is taken for this one's
