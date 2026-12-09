@@ -850,7 +850,11 @@ export default function (pi: ExtensionAPI) {
 				if (!job.persisted) return ops.exec(script, params.cwd ?? ctx.cwd, { onData, signal: controller.signal });
 				// The job's shell writes the log and its exit code, so it carries on if Pi dies; Pi follows the log
 				const drain = follow(job.log, 0, onData);
-				const timer = setInterval(drain, FOLLOW_MS);
+				const timer = setInterval(() => {
+					drain();
+					// Recorded as soon as the shell has written it, for a Pi that dies before the first stall check
+					if (!job.pid && (job.pid = readNumber(`${job.log}.pid`))) persist();
+				}, FOLLOW_MS);
 				return ops
 					.exec(detached(job.log, script), params.cwd ?? ctx.cwd, { onData: (d) => appendFileSync(job.log, d), signal: controller.signal })
 					.finally(() => {
