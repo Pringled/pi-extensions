@@ -1,6 +1,8 @@
-import { closeSync, createWriteStream, fstatSync, mkdirSync, openSync, readSync } from "node:fs";
+import { execFile } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { appendFileSync, closeSync, createWriteStream, fstatSync, mkdirSync, openSync, readFileSync, readSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import {
 	type BashOperations,
 	createBashToolDefinition,
@@ -8,6 +10,7 @@ import {
 	type ExtensionAPI,
 	type ExtensionContext,
 	type ExtensionToolContext,
+	getAgentDir,
 } from "@earendil-works/pi-coding-agent";
 import { Key, type KeyId, matchesKey, stripTerminalSequences, truncateToWidth, type TuiMouseEvent, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
@@ -33,6 +36,15 @@ const GROUP_HOLD_MS = 2 * 60_000;
 const EXIT_WAIT_MINUTES = 30;
 // How often that wait looks again, short enough to notice a finishing job straight away
 const SETTLE_POLL_MS = 250;
+// A job with no output and no CPU use for this long is hung and gets killed, unless settings.json sets "stall" (minutes; 0 for never)
+const STALL_MINUTES = 15;
+// How often running jobs are checked for that, and the share of one CPU below which a job counts as idle
+const STALL_CHECK_MS = 10_000;
+const IDLE_CPU = 0.01;
+// How often the log of a job that runs on its own is read
+const FOLLOW_MS = 250;
+// Jobs outlive Pi where their shell can record its own pid and exit code, and ps can show their CPU use
+const DETACHABLE = process.platform !== "win32";
 
 interface Job {
 	id: string;
@@ -49,6 +61,158 @@ interface Job {
 	group: number;
 	// Started with wake_on, so it may run indefinitely and doesn't hold back the others
 	watched: boolean;
+	// Its shell writes the log and its exit code itself, so it outlives Pi and a restart can pick it up again
+	persisted: boolean;
+	// The file its shell wrote its pid to, and the pid once read
+	pidFile?: string;
+	pid?: number;
+	// Total CPU seconds and the pids of its processes at the last check, and when they last did anything
+	cpu?: { seconds: number; at: number; pids: Set<number> };
+	lastBusy?: number;
+	// The wake_on pattern it was started with
+	wakeOn?: RegExp;
+	// Set to the minutes it was quiet when it was killed for being hung
+	stalled?: number;
+	// Pi has been told how it ended, so its record can go
+	reported?: boolean;
+}
+
+/** What is kept of a job in the session's file, to find it again after Pi restarts. */
+interface Saved {
+	id: string;
+	command: string;
+	log: string;
+	started: number;
+	status: Job["status"];
+	pid?: number;
+	exitCode?: number | null;
+	wakeOn?: [source: string, flags: string];
+}
+
+const quote = (text: string) => `'${text.replace(/'/g, `'\\''`)}'`;
+
+/** The script a persisted job runs: its shell sends all output to the log, writes its pid, and leaves the exit code beside the log when the command ends. */
+function detached(log: string, prefix: string | undefined, command: string): string {
+	const beside = (extension: string) => quote(`${log}${extension}`);
+	return [
+		`exec >>${quote(log)} 2>&1; echo $$ > ${beside(".pid")}`,
+		// Outside the subshell below, since bash reads all of that before running any of it, so an alias set here wouldn't reach it
+		...(prefix ? [prefix] : []),
+		`(${command}`,
+		")",
+		"code=$?",
+		`echo $code > ${beside(".exit.tmp")} && mv ${beside(".exit.tmp")} ${beside(".exit")}`,
+		"exit $code",
+	].join("\n");
+}
+
+function readNumber(path: string): number | undefined {
+	try {
+		const n = Number.parseInt(readFileSync(path, "utf8"), 10);
+		return Number.isNaN(n) ? undefined : n;
+	} catch {
+		return undefined;
+	}
+}
+
+/** Returns a function that passes whatever the file has gained since offset to onData; the file may not exist yet. */
+function follow(path: string, offset: number, onData: (d: Buffer) => void): () => void {
+	return () => {
+		let fd: number;
+		try {
+			fd = openSync(path, "r");
+		} catch {
+			return;
+		}
+		try {
+			for (const size = fstatSync(fd).size; offset < size; ) {
+				const buf = Buffer.alloc(Math.min(size - offset, 1 << 20));
+				const read = readSync(fd, buf, 0, buf.length, offset);
+				if (read === 0) break;
+				offset += read;
+				onData(buf.subarray(0, read));
+			}
+		} finally {
+			closeSync(fd);
+		}
+	};
+}
+
+function alive(pid: number): boolean {
+	try {
+		process.kill(pid, 0);
+		return true;
+	} catch (err) {
+		return (err as NodeJS.ErrnoException).code === "EPERM";
+	}
+}
+
+function killGroup(pid: number) {
+	try {
+		process.kill(-pid, "SIGKILL");
+	} catch {
+		// Already gone
+	}
+}
+
+const ps = (args: string[]) =>
+	new Promise<string>((resolve, reject) => execFile("ps", args, { maxBuffer: 16 * 1024 * 1024 }, (err, stdout) => (err ? reject(err) : resolve(stdout))));
+
+/** CPU seconds from ps's TIME column: [[dd-]hh:]mm:ss on Linux, [hh:]mm:ss.cc on macOS. */
+function cpuSeconds(time: string): number {
+	const [days, rest] = time.includes("-") ? time.split("-") : ["0", time];
+	return rest.split(":").reduce((sum, part) => sum * 60 + Number.parseFloat(part), 0) + Number(days) * 86400;
+}
+
+interface Proc {
+	pid: number;
+	ppid: number;
+	pgid: number;
+	cpu: number;
+}
+
+/** Every process with the CPU seconds it has used, or undefined without ps. */
+async function processes(): Promise<Proc[] | undefined> {
+	try {
+		const table = await ps(["-A", "-o", "pid=,ppid=,pgid=,time="]);
+		return table.split("\n").flatMap((line) => {
+			const [pid, ppid, pgid, time] = line.trim().split(/\s+/);
+			return time ? [{ pid: Number(pid), ppid: Number(ppid), pgid: Number(pgid), cpu: cpuSeconds(time) }] : [];
+		});
+	} catch {
+		return undefined;
+	}
+}
+
+/** The CPU seconds used so far and the pids of a job's process group and everything started from its shell. */
+function tree(all: Proc[], root: number): { seconds: number; pids: Set<number> } {
+	// A process whose parent has exited belongs to init now, but stays in the job's group
+	const pids = new Set(all.filter((p) => p.pid === root || p.pgid === root).map((p) => p.pid));
+	for (let grew = true; grew; ) {
+		grew = false;
+		for (const p of all) {
+			if (!pids.has(p.pid) && pids.has(p.ppid)) {
+				pids.add(p.pid);
+				grew = true;
+			}
+		}
+	}
+	return { seconds: all.filter((p) => pids.has(p.pid)).reduce((sum, p) => sum + p.cpu, 0), pids };
+}
+
+/** Whether a pid is still the shell of the job with this log, not another process that took the pid after a restart. */
+async function runs(pid: number, log: string): Promise<boolean> {
+	if (!alive(pid)) return false;
+	try {
+		return readFileSync(`/proc/${pid}/cmdline`, "utf8").includes(log);
+	} catch {
+		// Not Linux
+	}
+	try {
+		return (await ps(["-ww", "-o", "args=", "-p", String(pid)])).includes(log);
+	} catch {
+		return false;
+	}
 }
 
 /** Reads up to the last lines from the final TAIL_BYTES of a log file without loading the whole file. */
@@ -179,6 +343,25 @@ class MovedToBackground extends Error {
 export default function (pi: ExtensionAPI) {
 	const jobs = new Map<string, Job>();
 	let next = 1;
+	// Where this session's jobs are recorded, so a restarted Pi can find them again; they are left alone once Pi is shutting down
+	let sessionFile: string | undefined;
+	let sessionId = String(process.pid);
+	let closing = false;
+	// Rewrites the session's file with the jobs Pi hasn't reported yet, or removes it when there are none. A losing it only costs the restart report
+	const persist = (stopping = false) => {
+		if (!sessionFile || closing) return;
+		const saved: Saved[] = [...jobs.values()]
+			.filter((job) => job.persisted && !job.reported)
+			.map(({ id, command, log, started, status, pid, exitCode, wakeOn }) => ({ id, command, log, started, pid, exitCode, wakeOn: wakeOn && [wakeOn.source, wakeOn.flags] as [string, string], status: stopping && status === "running" ? "killed" : status }));
+		try {
+			if (saved.length === 0) return rmSync(sessionFile, { force: true });
+			mkdirSync(dirname(sessionFile), { recursive: true });
+			writeFileSync(`${sessionFile}.tmp`, JSON.stringify(saved));
+			renameSync(`${sessionFile}.tmp`, sessionFile);
+		} catch {
+			// The jobs themselves are unaffected
+		}
+	};
 
 	// While Pi is working, the message is steered in before its next step instead of following up after the whole run,
 	// which for a long run left results hours late and woke Pi once per stale message when the run ended.
@@ -203,8 +386,8 @@ export default function (pi: ExtensionAPI) {
 		[...jobs.values()].filter((other) => other !== job && other.group === job.group && other.status === "running" && !other.watched);
 	const report = (job: Job, content: string, details: { headline: string; last: string; error: boolean }) => {
 		const others = job.watched ? [] : runningInGroup(job);
-		// Only Pi stops jobs, with bg_kill, so it already knows; the message is added without waking it again
-		if (job.status === "killed") {
+		// Pi stops jobs with bg_kill, so it already knows; the message is added without waking it again
+		if (job.status === "killed" && !job.stalled) {
 			if (others.length === 0) {
 				clearTimeout(holds.get(job.group));
 				holds.delete(job.group);
@@ -284,11 +467,50 @@ export default function (pi: ExtensionAPI) {
 	// extensions added since, while running jobs belong at the top, next to what Pi is doing now
 	let redrawJobs = () => {};
 	let ticker: NodeJS.Timeout | undefined;
+	// Set with "background": { "stall": <minutes> }; 0 never kills a quiet job
+	const stallMs = () => {
+		const minutes = (pi.getSettings() as { background?: { stall?: unknown } }).background?.stall;
+		if (typeof minutes !== "number" || minutes < 0) return STALL_MINUTES * 60_000;
+		return minutes === 0 ? Infinity : minutes * 60_000;
+	};
+	// Kills a job whose processes have used no CPU and which has printed nothing for stallMs(), since a hung job
+	// would otherwise leave Pi waiting for it for good; Pi is woken with the reason when the job has stopped
+	let checking = false;
+	const checkStalls = async () => {
+		const limit = stallMs();
+		// A job started with wake_on, such as a dev server, is expected to sit idle
+		const live = running().filter((job) => job.pidFile && !job.watched);
+		if (checking || live.length === 0 || limit === Infinity) return;
+		checking = true;
+		try {
+			const all = await processes();
+			for (const job of live) {
+				job.pid ??= readNumber(job.pidFile!);
+				if (!all || !job.pid || job.status !== "running") continue;
+				const { seconds, pids } = tree(all, job.pid);
+				const now = Date.now();
+				const before = job.cpu;
+				// CPU used, or a process started or ended since the last check, is work, which starts the count again
+				const worked = !before || seconds - before.seconds > IDLE_CPU * ((now - before.at) / 1000) || pids.size !== before.pids.size || [...pids].some((pid) => !before.pids.has(pid));
+				if (worked) job.lastBusy = now;
+				job.cpu = { seconds, at: now, pids };
+				if (now - Math.max(job.lastOutput ?? job.started, job.lastBusy ?? job.started) < limit) continue;
+				job.stalled = limit / 60_000;
+				job.controller.abort();
+			}
+		} finally {
+			checking = false;
+		}
+	};
+	let stallTicker: NodeJS.Timeout | undefined;
 	const showJobs = () => {
-		if (running().length > 0) ticker ??= setInterval(() => redrawJobs(), 1000);
-		else {
+		if (running().length > 0) {
+			ticker ??= setInterval(() => redrawJobs(), 1000);
+			stallTicker ??= setInterval(checkStalls, Math.min(STALL_CHECK_MS, stallMs() / 4));
+		} else {
 			clearInterval(ticker);
-			ticker = undefined;
+			clearInterval(stallTicker);
+			ticker = stallTicker = undefined;
 		}
 		redrawJobs();
 	};
@@ -392,16 +614,43 @@ export default function (pi: ExtensionAPI) {
 		command: string,
 		pattern: RegExp | undefined,
 		controller: AbortController,
-		run: (onData: (d: Buffer) => void) => Promise<{ exitCode: number | null }>,
+		run: (onData: (d: Buffer) => void, job: Job) => Promise<{ exitCode: number | null }>,
 		earlier?: { started: number; output: Buffer; lastOutput?: number },
+		// A persisted job, or one found again after a restart, or the file a moved bash command's shell wrote its pid to
+		kept?: { persisted?: boolean; saved?: Saved; pidFile?: string },
 	) => {
-		const id = `bg${next++}`;
+		const id = kept?.saved?.id ?? `bg${next++}`;
 		const dir = join(tmpdir(), "pi-bg");
 		mkdirSync(dir, { recursive: true });
-		const log = join(dir, `${process.pid}-${id}.log`);
-		const out = createWriteStream(log);
-		const job: Job = { id, command, log, started: earlier?.started ?? Date.now(), controller, status: "running", group: turn, watched: Boolean(pattern) };
+		const persisted = Boolean(kept?.persisted || kept?.saved);
+		// A persisted job's files are named by session and by chance, so neither a later Pi with the same pid nor a second Pi in the session shares them
+		const log = kept?.saved?.log ?? join(dir, persisted ? `${sessionId}-${id}-${randomUUID().slice(0, 8)}.log` : `${process.pid}-${id}.log`);
+		// A persisted job's own shell writes its log; Pi only reads it
+		if (persisted && !kept?.saved) {
+			// Nothing of an earlier job with this name, such as another Pi's with the same pid, is taken for this one's
+			for (const stale of [".pid", ".exit"]) rmSync(`${log}${stale}`, { force: true });
+			writeFileSync(log, "");
+		}
+		const out = persisted ? undefined : createWriteStream(log);
+		const job: Job = {
+			id,
+			command,
+			log,
+			started: kept?.saved?.started ?? earlier?.started ?? Date.now(),
+			controller,
+			status: "running",
+			group: turn,
+			watched: Boolean(pattern),
+			wakeOn: pattern,
+			persisted,
+			pidFile: persisted ? `${log}.pid` : kept?.pidFile,
+			pid: kept?.saved?.pid,
+		};
+		if (kept?.saved) job.lastOutput = statSync(log, { throwIfNoEntry: false })?.mtimeMs;
 		jobs.set(id, job);
+		persist();
+		// A job found again after a restart was not spawned here, so only its group can be stopped
+		controller.signal.addEventListener("abort", () => job.pid && killGroup(job.pid), { once: true });
 
 		const watch = pattern ? watcher(job, pattern) : undefined;
 		// A job that hangs without output would otherwise go unnoticed until the user looks, and pi-goal-loop waits for it.
@@ -416,7 +665,7 @@ export default function (pi: ExtensionAPI) {
 		}, SILENT_AFTER_MS);
 		const onData = (d: Buffer) => {
 			silence.refresh();
-			out.write(d);
+			out?.write(d);
 			watch?.(d);
 			job.lastOutput = Date.now();
 			const last = d.toString("utf8").split("\n").map(cleanLine).filter((line) => line.trim()).at(-1)?.trim();
@@ -427,30 +676,41 @@ export default function (pi: ExtensionAPI) {
 			job.lastOutput = earlier.lastOutput;
 		}
 
-		run(onData)
+		run(onData, job)
 			.then(({ exitCode }) => {
 				job.status = "exited";
 				job.exitCode = exitCode;
 			})
 			.catch((err: Error) => {
 				job.status = controller.signal.aborted ? "killed" : "failed";
-				out.write(`\n[bg] ${err.message}\n`);
+				const message = `\n[bg] ${job.stalled ? "killed: hung" : err.message}\n`;
+				if (out) out.write(message);
+				else appendFileSync(log, message);
 			})
 			.finally(() => {
 				clearTimeout(silence);
 				job.ended = Date.now();
+				if (!job.persisted && job.pidFile) rmSync(job.pidFile, { force: true });
+				persist();
 				showJobs();
 				ending++;
-				out.end(() => {
+				const done = () => {
 					ending--;
 					// A kill from session shutdown has no session left to notify
 					if (job.status === "killed" && !jobs.has(id)) return;
-					report(job, `Background job finished: ${summary(job)}\nLast lines:\n${tail(log, TAIL_LINES)}`, {
-						headline: `${id} ${job.status === "exited" ? `exited ${job.exitCode}` : job.status} · ${elapsed(job)}`,
+					const result = job.stalled
+						? `${id} hung (no output and no CPU for ${job.stalled} min), killed; log: ${log}`
+						: `Background job finished: ${summary(job)}`;
+					report(job, `${result}\nLast lines:\n${tail(log, TAIL_LINES)}`, {
+						headline: job.stalled ? `${id} hung, killed · ${elapsed(job)}` : `${id} ${job.status === "exited" ? `exited ${job.exitCode}` : job.status} · ${elapsed(job)}`,
 						last: tail(log, 1),
-						error: job.status !== "exited" || job.exitCode !== 0,
+						error: Boolean(job.stalled) || job.status !== "exited" || job.exitCode !== 0,
 					});
-				});
+					job.reported = true;
+					persist();
+				};
+				if (out) out.end(done);
+				else done();
 			});
 
 		showJobs();
@@ -483,7 +743,11 @@ export default function (pi: ExtensionAPI) {
 			const env = { ...(options.env ?? process.env), PYTHONUNBUFFERED: "1" };
 			// A timeout moves the command to the background sooner rather than stopping it, so its work isn't lost
 			const after = Math.min(options.timeout ?? AUTO_BACKGROUND_SECS, AUTO_BACKGROUND_SECS);
-			const running = local.exec(command, cwd, { onData: (d) => sink(d), signal: controller.signal, env });
+			// The shell writes its pid first, so a command that hangs once it is a job can be seen to be idle
+			const pidFile = join(tmpdir(), "pi-bg", `${randomUUID()}.pid`);
+			mkdirSync(dirname(pidFile), { recursive: true });
+			const running = local.exec(DETACHABLE ? `echo $$ > ${quote(pidFile)}; ${command}` : command, cwd, { onData: (d) => sink(d), signal: controller.signal, env });
+			let moved = false;
 			return new Promise((resolve, reject) => {
 				let timer: NodeJS.Timeout | undefined;
 				let hint: NodeJS.Timeout | undefined;
@@ -495,11 +759,12 @@ export default function (pi: ExtensionAPI) {
 				};
 				const move = () => {
 					settle();
+					moved = true;
 					const output = earlier;
 					const job = startJob(command, undefined, controller, (onData) => {
 						sink = onData;
 						return running;
-					}, { started, output, lastOutput });
+					}, { started, output, lastOutput }, DETACHABLE ? { pidFile } : undefined);
 					reject(new MovedToBackground(job, output.toString("utf8")));
 				};
 				timer = setTimeout(move, after * 1000);
@@ -508,7 +773,10 @@ export default function (pi: ExtensionAPI) {
 					hinted.set(toolCallId, move);
 					redrawJobs();
 				}, HINT_AFTER_MS);
-				running.then(resolve, reject).finally(settle);
+				running.then(resolve, reject).finally(() => {
+					settle();
+					if (!moved) rmSync(pidFile, { force: true });
+				});
 			});
 		},
 	});
@@ -598,11 +866,23 @@ export default function (pi: ExtensionAPI) {
 			const ops = createLocalBashOperations({ shellPath });
 			// Output goes to a pipe, where Python would buffer prints until it exits; unbuffered, the latest line and wake_on stay live
 			const command = `export PYTHONUNBUFFERED=1; ${params.command}`;
-			const { id, log } = startJob(params.command, pattern, controller, (onData) =>
-				foreignBash
-					? throughBash(ctx, params.cwd ? `cd '${params.cwd.replace(/'/g, `'\\''`)}' && ${command}` : command, controller.signal, onData)
-					: ops.exec(shellCommandPrefix ? `${shellCommandPrefix}\n${command}` : command, params.cwd ?? ctx.cwd, { onData, signal: controller.signal }),
-			);
+			const { id, log } = startJob(params.command, pattern, controller, (onData, job) => {
+				if (foreignBash) return throughBash(ctx, params.cwd ? `cd ${quote(params.cwd)} && ${command}` : command, controller.signal, onData);
+				if (!job.persisted) return ops.exec(shellCommandPrefix ? `${shellCommandPrefix}\n${command}` : command, params.cwd ?? ctx.cwd, { onData, signal: controller.signal });
+				// The job's shell writes the log and its exit code, so it carries on if Pi dies; Pi follows the log
+				const drain = follow(job.log, 0, onData);
+				const timer = setInterval(() => {
+					drain();
+					// Recorded as soon as the shell has written it, for a Pi that dies before the first stall check
+					if (!job.pid && (job.pid = readNumber(`${job.log}.pid`))) persist();
+				}, FOLLOW_MS);
+				return ops
+					.exec(detached(job.log, shellCommandPrefix, command), params.cwd ?? ctx.cwd, { onData: (d) => appendFileSync(job.log, d), signal: controller.signal })
+					.finally(() => {
+						clearInterval(timer);
+						drain();
+					});
+			}, undefined, { persisted: !foreignBash && DETACHABLE });
 			return { content: [{ type: "text", text: `Started ${id}; log: ${log}. You will be notified when it exits.` }], details: { id, log } };
 		},
 	});
@@ -829,7 +1109,78 @@ export default function (pi: ExtensionAPI) {
 			const n = Number(/^bg(\d+)$/.exec(msg?.role === "toolResult" && msg.toolName === "bg_run" ? String(msg.details?.id) : "")?.[1]);
 			if (n >= next) next = n + 1;
 		}
+		closing = false;
+		sessionId = ctx.sessionManager.getSessionId();
+		sessionFile = join(getAgentDir(), "background", `${sessionId}.json`);
+		await resume(sessionFile);
 	});
+
+	// Jobs of this session recorded by a Pi that is gone. Pi would otherwise wait for them for good: those that ended
+	// meanwhile are reported with their exit code, and those still running are followed again like the ones Pi started
+	const resume = async (file: string) => {
+		let saved: Saved[];
+		try {
+			saved = JSON.parse(readFileSync(file, "utf8"));
+		} catch {
+			return;
+		}
+		const ended: { text: string; last: string; error: boolean; stopped: boolean }[] = [];
+		for (const record of saved) {
+			const n = Number(/^bg(\d+)$/.exec(record.id)?.[1]);
+			if (n >= next) next = n + 1;
+			if (jobs.has(record.id)) continue;
+			const pid = record.pid ?? readNumber(`${record.log}.pid`);
+			const code = readNumber(`${record.log}.exit`) ?? (record.status === "exited" ? record.exitCode : undefined);
+			if (code === undefined && record.status === "running" && pid && (await runs(pid, record.log))) {
+				const controller = new AbortController();
+				startJob(record.command, record.wakeOn && new RegExp(...record.wakeOn), controller, (onData, job) => outlive(job, onData), undefined, { saved: { ...record, pid } });
+				continue;
+			}
+			const how = code !== undefined && code !== null ? `ended while Pi was down, exit ${code}` : record.status === "killed" ? "was stopped when Pi shut down" : "died while Pi was down, with no exit code recorded";
+			// Known to bg_status and /bg like the rest
+			jobs.set(record.id, {
+				id: record.id,
+				command: record.command,
+				log: record.log,
+				started: record.started,
+				pid,
+				controller: new AbortController(),
+				status: code === undefined || code === null ? (record.status === "killed" ? "killed" : "failed") : "exited",
+				exitCode: code,
+				ended: statSync(`${record.log}.exit`, { throwIfNoEntry: false })?.mtimeMs ?? Date.now(),
+				group: turn,
+				watched: false,
+				persisted: true,
+				reported: true,
+			});
+			ended.push({ text: `${record.id} ${how}: ${record.command}\n  log: ${record.log}\nLast lines:\n${tail(record.log, TAIL_LINES)}`, last: tail(record.log, 1), error: code !== 0, stopped: record.status === "killed" && code === undefined });
+		}
+		persist();
+		// Jobs Pi stopped itself on shutdown, like those it stops with bg_kill, are added without waking it; the rest are news it has to act on
+		for (const stopped of [false, true]) {
+			const jobs = ended.filter((job) => job.stopped === stopped);
+			if (jobs.length === 0) continue;
+			wake(`Background job ${jobs.map((job) => job.text).join("\n\nBackground job ")}`, {
+				headline: jobs.length === 1 ? jobs[0].text.split(":")[0] : `${jobs.length} jobs ${stopped ? "stopped when Pi shut down" : "ended while Pi was down"}`,
+				last: jobs.at(-1)!.last,
+				error: jobs.some((job) => job.error),
+			}, !stopped);
+		}
+	};
+
+	// Follows a job Pi didn't start until it ends, by the exit code its shell left beside the log, or its pid going away
+	const outlive = async (job: Job, onData: (d: Buffer) => void): Promise<{ exitCode: number | null }> => {
+		const drain = follow(job.log, statSync(job.log, { throwIfNoEntry: false })?.size ?? 0, onData);
+		for (;;) {
+			const gone = !alive(job.pid!);
+			drain();
+			const code = readNumber(`${job.log}.exit`);
+			if (code !== undefined) return { exitCode: code };
+			if (job.controller.signal.aborted) throw new Error("killed");
+			if (gone) throw new Error("the process is gone and left no exit code");
+			await new Promise((resolve) => setTimeout(resolve, FOLLOW_MS));
+		}
+	};
 
 	// pi -p and --mode json exit as soon as the agent settles, and session_shutdown stops the jobs with it, so wait for
 	// them here instead: a queued wake makes Pi continue and read the result. RPC waits too when its caller asked for it
@@ -846,6 +1197,10 @@ export default function (pi: ExtensionAPI) {
 
 	pi.on("session_shutdown", async () => {
 		clearInterval(ticker);
+		clearInterval(stallTicker);
+		// The jobs are stopped below, which a restart should report rather than mistake for a job that is still running
+		persist(true);
+		closing = true;
 		for (const timer of holds.values()) clearTimeout(timer);
 		holds.clear();
 		for (const job of jobs.values()) {

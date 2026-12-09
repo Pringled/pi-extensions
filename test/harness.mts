@@ -124,10 +124,12 @@ export interface PiOptions {
 	models?: string[];
 	/** The editor Pi would show, for extensions that wrap it */
 	editor?: (tui: any, theme: any, keybindings: any) => any;
+	/** The session to start in, for one that goes on after an earlier Pi ended */
+	sessionManager?: SessionManager;
 }
 
 /** A Pi session with the given extensions loaded as Pi loads them, a scripted model and a fake terminal UI. */
-export async function startPi({ extensions, replies = [], mode = "tui", settings = {}, models, editor }: PiOptions) {
+export async function startPi({ extensions, replies = [], mode = "tui", settings = {}, models, editor, sessionManager }: PiOptions) {
 	const dir = mkdtempSync(join(home, "project-"));
 	const faux = fauxProvider(models ? { models: models.map((id) => ({ id })) } : undefined);
 	const [model] = faux.models;
@@ -146,7 +148,7 @@ export async function startPi({ extensions, replies = [], mode = "tui", settings
 		modelRuntime,
 		model: modelRuntime.getModel(model.provider, model.id),
 		resourceLoader,
-		sessionManager: SessionManager.inMemory(dir),
+		sessionManager: sessionManager ?? SessionManager.inMemory(dir),
 		settingsManager: SettingsManager.inMemory(settings as any),
 	});
 	faux.setResponses(replies);
