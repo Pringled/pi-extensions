@@ -230,7 +230,7 @@ test("a job still running when the session starts again is followed to its end, 
 	const log = join(tmpdir(), `pi-bg-test-${process.pid}-running.log`);
 	writeFileSync(log, "");
 	// What a job of an earlier Pi leaves: a shell in its own group that writes the log and then its exit code
-	const shell = spawn("sh", ["-c", `sleep 1; echo done >> '${log}'; echo 0 > '${log}.exit'`], { detached: true, stdio: "ignore" });
+	const shell = spawn("sh", ["-c", `sleep 3; echo done >> '${log}'; echo 0 > '${log}.exit'`], { detached: true, stdio: "ignore" });
 	shell.unref();
 	mkdirSync(join(process.env.PI_CODING_AGENT_DIR!, "background"), { recursive: true });
 	const lost = join(tmpdir(), `pi-bg-test-${process.pid}-lost.log`);
@@ -238,7 +238,7 @@ test("a job still running when the session starts again is followed to its end, 
 	writeFileSync(
 		recordFile(sessionManager),
 		JSON.stringify([
-			{ id: "bg2", command: "sleep 1; echo done", log, started: Date.now(), status: "running", pid: shell.pid },
+			{ id: "bg2", command: "sleep 3; echo done", log, started: Date.now(), status: "running", pid: shell.pid },
 			{ id: "bg3", command: "sleep 99", log: lost, started: Date.now(), status: "killed" },
 		]),
 	);
@@ -246,7 +246,7 @@ test("a job still running when the session starts again is followed to its end, 
 	await until(() => said(pi) === "bg2 finished.");
 	const messages = jobMessages(pi);
 	assert.match(messages[0], /^Background job bg3 was stopped when Pi shut down: sleep 99/);
-	assert.match(messages[1], /^Background job finished: bg2 \[exit 0, \ds\] sleep 1; echo done\n {2}log: \S+running\.log\nLast lines:\ndone$/);
+	assert.match(messages[1], /^Background job finished: bg2 \[exit 0, \ds\] sleep 3; echo done\n {2}log: \S+running\.log\nLast lines:\ndone$/);
 	await pi.dispose();
 });
 
