@@ -25,27 +25,34 @@ const STALE_PROMPTS = 2;
 // The time since the item in progress started, once it's a minute
 const minutes = (since?: number) => (since && Date.now() - since >= 60_000 ? ` · ${Math.floor((Date.now() - since) / 60_000)}m` : "");
 
-// One line per item. Unless showDone, done items fold into a count
-function items(theme: Theme, todos: Todo[], width: number, since?: number, showDone = false) {
+// Pending items shown above the input after the ones in progress; the rest fold into "N more", which a click shows on the card
+const PENDING_SHOWN = 3;
+const hiddenPending = (todos: Todo[]) => Math.max(0, todos.filter((todo) => todo.status === "pending").length - PENDING_SHOWN);
+
+// One line per item. Unless all, done items fold into a count and pending ones past the first few into another
+function items(theme: Theme, todos: Todo[], width: number, since?: number, all = false) {
 	const done = todos.filter((todo) => todo.status === "completed");
 	const struck = (todo: Todo) => `${theme.fg("success", MARKS.completed)} ${theme.fg("dim", theme.strikethrough(todo.content))}`;
-	const left = todos.filter((todo) => todo.status !== "completed");
+	const pending = todos.filter((todo) => todo.status === "pending");
+	const more = all ? 0 : hiddenPending(todos);
 	const rows = [
-		...(showDone ? done.map(struck) : done.length ? [theme.fg("dim", `${MARKS.completed} ${done.length} done`)] : []),
-		...left.map((todo) =>
-			todo.status === "in_progress"
-				? `${theme.fg("warning", MARKS.in_progress)} ${theme.bold(todo.content)}${theme.fg("dim", minutes(since))}`
-				: `${theme.fg("dim", MARKS.pending)} ${todo.content}`,
-		),
+		...(all ? done.map(struck) : done.length ? [theme.fg("dim", `${MARKS.completed} ${done.length} done`)] : []),
+		...todos.filter((todo) => todo.status === "in_progress").map((todo) => `${theme.fg("warning", MARKS.in_progress)} ${theme.bold(todo.content)}${theme.fg("dim", minutes(since))}`),
+		...pending.slice(0, pending.length - more).map((todo) => `${theme.fg("dim", MARKS.pending)} ${todo.content}`),
+		...(more ? [theme.fg("dim", `${MARKS.pending} ${more} more`)] : []),
 	];
 	return rows.map((row, i) => truncateToWidth(theme.fg("dim", i === rows.length - 1 ? "  └─ " : "  ├─ ") + row, width));
 }
 
+// With pi-background, the longest time a running job has left at its measured pace, such as "~4m left"
+const jobsLeft = () => (globalThis as any)[Symbol.for("pi-background.left")]?.() as string | undefined;
+
 function heading(theme: Theme, todos: Todo[]) {
 	const done = todos.filter((todo) => todo.status === "completed").length;
+	const left = done < todos.length ? jobsLeft() : undefined;
 	const filled = Math.round((done / Math.max(1, todos.length)) * BAR);
 	const bar = theme.fg("success", "━".repeat(filled)) + theme.fg("dim", "─".repeat(BAR - filled));
-	return `${theme.fg(done === todos.length ? "success" : "accent", "● ")}${theme.fg("toolTitle", "Tasks")} ${bar} ${theme.fg("dim", `${done}/${todos.length}`)}`;
+	return `${theme.fg(done === todos.length ? "success" : "accent", "● ")}${theme.fg("toolTitle", "Tasks")} ${bar} ${theme.fg("dim", `${done}/${todos.length}${left ? ` · ${left}` : ""}`)}`;
 }
 
 // Pi may write the summary over several lines
@@ -81,7 +88,6 @@ export default function (pi: ExtensionAPI) {
 	// When the item in progress started, for its timer
 	let since: number | undefined;
 	let collapsed = false;
-	let showDone = false;
 	// Prompts since Pi last wrote the list
 	let untouched = 0;
 
@@ -169,15 +175,16 @@ export default function (pi: ExtensionAPI) {
 		ctx.ui.setWidget("tasklist", (tui, theme) => {
 			return {
 				invalidate() {},
-				// Clicking the heading opens the card, and "✓ N done" (the line under it) unfolds the done items, which a click
-				// on any of them folds back. A click on an open item folds the list, and on the folded list unfolds it
+				// Clicking the heading folds the list into one line and back. "✓ N done" and "○ N more", which stand for what's hidden,
+				// open the card with all of it, as does the heading of a finished list, which has nothing left to fold
 				handleMouse(event: { type: string; button?: string; y: number }) {
 					if (event.type !== "click" || event.button !== "left") return undefined;
-					const done = todos.filter((todo) => todo.status === "completed").length;
-					if ((!collapsed || !open(todos)) && event.y === 0) void showCard(ctx);
-					else if (!open(todos)) return undefined;
-					else if (!collapsed && done && event.y >= 1 && event.y <= (showDone ? done : 1)) showDone = !showDone;
-					else collapsed = !collapsed;
+					const rows = 1 + items(theme, todos, 80).length;
+					const doneRow = todos.some((todo) => todo.status === "completed") && event.y === 1;
+					const moreRow = hiddenPending(todos) > 0 && event.y === rows - 1;
+					if (!open(todos) ? event.y === 0 : !collapsed && (doneRow || moreRow)) void showCard(ctx);
+					else if (open(todos) && event.y === 0) collapsed = !collapsed;
+					else return undefined;
 					tui.requestRender();
 					return { handled: true };
 				},
@@ -186,7 +193,7 @@ export default function (pi: ExtensionAPI) {
 					if (!open(todos)) return [truncateToWidth(head, width)];
 					const now = current(todos);
 					if (collapsed) return [truncateToWidth(`${head}${now ? theme.fg("dim", " · ") + theme.fg("warning", MARKS.in_progress) + " " + theme.bold(now) : ""}`, width)];
-					return [truncateToWidth(head, width), ...items(theme, todos, width, since, showDone)];
+					return [truncateToWidth(head, width), ...items(theme, todos, width, since)];
 				},
 			};
 		});
