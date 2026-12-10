@@ -4,7 +4,7 @@ import { fauxAssistantMessage, fauxToolCall, plain, startPi, until } from "../..
 
 const extensions = ["packages/pi-tasklist/extensions/tasklist.ts"];
 // The list without the size switch at the end of its heading
-const tasks = (pi: any) => (pi.ui.widget("tasklist") as string[] | undefined)?.map((line) => line.replace(/ +(?:− {3}≡ {3})?⤢$/, ""));
+const tasks = (pi: any) => (pi.ui.widget("tasklist") as string[] | undefined)?.map((line) => line.replace(/ +(?:− {3}≡ {3})?□$/, ""));
 const write = (...todos: [string, string][]) => fauxAssistantMessage(fauxToolCall("todo", { todos: todos.map(([content, status]) => ({ content, status })) }));
 
 test("Pi sees its open todos on every request until they're done, and the list shows above the input", async () => {
@@ -42,7 +42,7 @@ test("going back in the tree brings back the list as it was at that point, a lon
 	await pi.session.prompt("start");
 	await pi.session.prompt("go on");
 	// Pending items past the first three fold into a count, and the heading ends in the size switch at the terminal's edge
-	assert.match(pi.ui.widget("tasklist")![0], /^● Tasks ━━━─+ 1\/6 {50,}− {3}≡ {3}⤢$/);
+	assert.match(pi.ui.widget("tasklist")![0], /^● Tasks ━━━─+ 1\/6 {50,}− {3}≡ {3}□$/);
 	assert.equal(pi.ui.widget("tasklist")![0].length, 99);
 	assert.deepEqual(tasks(pi), ["● Tasks ━━━───────────── 1/6", "  ├─ ✓ 1 done", "  ├─ ◐ Write tests", "  ├─ ○ Add docs", "  ├─ ○ Benchmark", "  ├─ ○ Profile", "  └─ ○ 1 more"]);
 	// "✓ 1 done" unfolds the done items in place, and a click on one folds them back
@@ -64,7 +64,7 @@ test("going back in the tree brings back the list as it was at that point, a lon
 	assert.deepEqual(tasks(pi), ["● Tasks ──────────────── 0/6 · ◐ Add the parser"]);
 	click(94, 0);
 	assert.equal(tasks(pi)!.length, 6);
-	// and ⤢ opens the card, whose own − closes it into the folded list
+	// and □ opens the card, whose own − closes it into the folded list
 	click(98, 0);
 	const card = await until(() => pi.ui.open?.component);
 	card.render(100);
@@ -96,7 +96,7 @@ test("a list Pi leaves alone for two of the user's prompts goes away, and doesn'
 	await pi.dispose();
 });
 
-test("finished items keep their result and Pi keeps a summary, which Pi sees on every request and the switch's ⤢ shows on a card", async () => {
+test("finished items keep their result and Pi keeps a summary, which Pi sees on every request and the switch's □ shows on a card", async () => {
 	const seen: string[] = [];
 	const todos: Record<string, string>[] = [
 		{ content: "Corpus IDF", status: "completed", result: "+1.1 NanoBEIR, nothing above 1M docs" },
@@ -123,7 +123,7 @@ test("finished items keep their result and Pi keeps a summary, which Pi sees on 
 	assert.equal(pi.ui.widget("tasklist"), undefined);
 	const wide = plain(view.render(100)).map((line: string) => line.trimEnd());
 	assert.deepEqual(wide, [
-		"╭─ ● Tasks ━━━━━─────────── 1/3 ────────────────────────────────────────────────────── −   ≡   ⤢  ─╮",
+		"╭─ ● Tasks ━━━━━─────────── 1/3 ────────────────────────────────────────────────────── −   ≡   □  ─╮",
 		"│                                                                                                  │",
 		"│  ✓ Corpus IDF                                    │ Summary                                       │",
 		"│      +1.1 NanoBEIR, nothing above 1M docs        │ Best: corpus IDF, +1.1 NanoBEIR. Next:        │",

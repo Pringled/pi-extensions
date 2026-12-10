@@ -54,12 +54,12 @@ function heading(theme: Theme, todos: Todo[]) {
 	return `${theme.fg(done === todos.length ? "success" : "accent", "● ")}${theme.fg("toolTitle", "Tasks")} ${bar} ${theme.fg("dim", `${done}/${todos.length}${left ? ` · ${left}` : ""}`)}`;
 }
 
-// The size switch at the end of the heading: − folds the list into one line, ≡ shows it, and ⤢ opens the card, with the
+// The size switch at the end of the heading: − folds the list into one line, ≡ shows it, and □ opens the card, with the
 // current size highlighted. A finished list has only the card. Each button knows how far from the right edge it ends, for clicks
 const SIZES = [
 	{ name: "folded", label: " − " },
 	{ name: "list", label: " ≡ " },
-	{ name: "card", label: " ⤢ " },
+	{ name: "card", label: " □ " },
 ] as const;
 function buttons(theme: Theme, sizes: readonly (typeof SIZES)[number][], current: string) {
 	let end = 0;

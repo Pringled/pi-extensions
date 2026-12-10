@@ -27,7 +27,7 @@ Type "≡"
 Ctrl+G
 Sleep 2000ms
 Ctrl+G
-Type "⤢"
+Type "□"
 Ctrl+G
 Sleep 5s
 Escape
