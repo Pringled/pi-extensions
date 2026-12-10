@@ -3,6 +3,19 @@ import { normalizeContext } from "@earendil-works/pi-ai";
 import { convertToLlm, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 
+// Pi puts a line at the bottom of the stack above the input each time it's set, so setting one sets the lines that
+// belong below it again. The same order in every pi-extensions extension that shows a line, so each still works alone
+const WIDGET_ORDER = ["pi-polish-turn", "heads-up", "recap", "feedback", "subagents", "background-jobs", "goal", "tasklist"];
+type Widget = (tui: any, theme: any) => any;
+function setWidgetInOrder(ui: { setWidget(key: string, content: any): void }, key: string, widget: Widget | undefined) {
+	// Kept on Pi's ui object, which /reload and session switches replace, so lines from before them aren't set again
+	const shown: Map<string, Widget> = ((ui as any)[Symbol.for("pi-extensions.widgets")] ??= new Map());
+	if (widget) shown.set(key, widget);
+	else shown.delete(key);
+	ui.setWidget(key, widget);
+	for (const below of WIDGET_ORDER.slice(WIDGET_ORDER.indexOf(key) + 1)) if (shown.has(below)) ui.setWidget(below, shown.get(below));
+}
+
 const PROMPT = `[Recap mode] The user stepped away from this session and is coming back to it. In one or two plain sentences, at most 40 words, recap where things stand: what was being worked on, what got done and what is next or waiting on them. Plain text without markdown, no preamble, in the user's language.`;
 // Within the prompt cache's 5 minutes, so the recap reuses it
 const DELAY_MS = 3 * 60_000;
@@ -14,7 +27,8 @@ export default function (pi: ExtensionAPI) {
 
 	// Dimmed, with the recap wrapped to line up after its label. A blank line above keeps it apart from other widgets, such as pi-polish's turn summary
 	const show = (ctx: ExtensionContext, recap: string | undefined) =>
-		ctx.ui.setWidget(
+		setWidgetInOrder(
+			ctx.ui,
 			"recap",
 			recap
 				? (_tui, theme) => ({

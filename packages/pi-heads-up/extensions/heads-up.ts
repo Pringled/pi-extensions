@@ -3,6 +3,19 @@ import { normalizeContext } from "@earendil-works/pi-ai";
 import { convertToLlm, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 
+// Pi puts a line at the bottom of the stack above the input each time it's set, so setting one sets the lines that
+// belong below it again. The same order in every pi-extensions extension that shows a line, so each still works alone
+const WIDGET_ORDER = ["pi-polish-turn", "heads-up", "recap", "feedback", "subagents", "background-jobs", "goal", "tasklist"];
+type Widget = (tui: any, theme: any) => any;
+function setWidgetInOrder(ui: { setWidget(key: string, content: any): void }, key: string, widget: Widget | undefined) {
+	// Kept on Pi's ui object, which /reload and session switches replace, so lines from before them aren't set again
+	const shown: Map<string, Widget> = ((ui as any)[Symbol.for("pi-extensions.widgets")] ??= new Map());
+	if (widget) shown.set(key, widget);
+	else shown.delete(key);
+	ui.setWidget(key, widget);
+	for (const below of WIDGET_ORDER.slice(WIDGET_ORDER.indexOf(key) + 1)) if (shown.has(below)) ui.setWidget(below, shown.get(below));
+}
+
 const PROMPT = `[Heads-up mode] Look back at the last task in this conversation. Is there one thing the user should know because it changes what they should do next, and that they could easily have missed? For example a claim in the last reply that wasn't actually checked, a result that looks wrong, a tradeoff made without saying so, or a change beyond what they asked for. Don't flag general caveats or uncertainty that comes with the work, such as small samples, single runs or untested edge cases, unless it makes a stated conclusion unreliable. Leave out anything the last reply already says clearly, and anything minor. Most tasks need no heads-up. If there is such a thing, describe it in one or two plain sentences, at most 40 words, without markdown, in the user's language. Otherwise reply with exactly: NONE`;
 // A quick question doesn't need a second look, only real work does
 const MIN_TOOL_CALLS = 3;
@@ -14,7 +27,8 @@ export default function (pi: ExtensionAPI) {
 	// The label in the warning color, and the note in a softer color than pi's reply, wrapped to line up after the label.
 	// A blank line above keeps it apart from other widgets, such as pi-polish's turn summary
 	const show = (ctx: ExtensionContext, note: string | undefined) =>
-		ctx.ui.setWidget(
+		setWidgetInOrder(
+			ctx.ui,
 			"heads-up",
 			note
 				? (_tui, theme) => ({

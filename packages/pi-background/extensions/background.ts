@@ -9,9 +9,22 @@ import {
 	type ExtensionContext,
 	type ExtensionToolContext,
 } from "@earendil-works/pi-coding-agent";
-import { Key, type KeyId, matchesKey, stripTerminalSequences, truncateToWidth, type TuiMouseEvent, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
+import { type Component, Key, type KeyId, matchesKey, stripTerminalSequences, truncateToWidth, type TuiMouseEvent, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
 import { shortCommand } from "./command.ts";
+
+// Pi puts a line at the bottom of the stack above the input each time it's set, so setting one sets the lines that
+// belong below it again. The same order in every pi-extensions extension that shows a line, so each still works alone
+const WIDGET_ORDER = ["pi-polish-turn", "heads-up", "recap", "feedback", "subagents", "background-jobs", "goal", "tasklist"];
+type Widget = (tui: any, theme: any) => any;
+function setWidgetInOrder(ui: { setWidget(key: string, content: any): void }, key: string, widget: Widget | undefined) {
+	// Kept on Pi's ui object, which /reload and session switches replace, so lines from before them aren't set again
+	const shown: Map<string, Widget> = ((ui as any)[Symbol.for("pi-extensions.widgets")] ??= new Map());
+	if (widget) shown.set(key, widget);
+	else shown.delete(key);
+	ui.setWidget(key, widget);
+	for (const below of WIDGET_ORDER.slice(WIDGET_ORDER.indexOf(key) + 1)) if (shown.has(below)) ui.setWidget(below, shown.get(below));
+}
 
 const TAIL_LINES = 20;
 const SCROLL_LINES = 1000;
@@ -20,7 +33,6 @@ const TAIL_BYTES = 64 * 1024;
 const AUTO_BACKGROUND_SECS = 120;
 const WAKE_DEBOUNCE_MS = 1000;
 const MAX_WAKES = 10;
-const MAX_SHOWN_JOBS = 3;
 // A running job silent this long shows how long it has been quiet, since it may be stuck, and wakes Pi to check on it
 const SILENT_AFTER_MS = 10 * 60_000;
 // Finished jobs listed by /bg; older ones stay reachable as /bg <id>
@@ -34,9 +46,20 @@ const EXIT_WAIT_MINUTES = 30;
 // How often that wait looks again, short enough to notice a finishing job straight away
 const SETTLE_POLL_MS = 250;
 
+/** What a background-job message carries for the chat: earlier holds exits from the same turn that it shows too. */
+interface Report {
+	headline: string;
+	last: string;
+	error: boolean;
+	name?: string;
+	earlier?: Report[];
+}
+
 interface Job {
 	id: string;
 	command: string;
+	// A few words the model gave the job, such as "train seed 2", shown in place of the command
+	name?: string;
 	log: string;
 	started: number;
 	controller: AbortController;
@@ -161,6 +184,16 @@ function cleanLine(line: string): string {
 	return shown.replace(/\t/g, "  ").replace(/[\x00-\x08\x0b-\x1f\x7f]/g, "").trimEnd();
 }
 
+// A text progress bar in any language, by its shape rather than its library: a run of block or line characters, such as
+// tqdm's "|████▌     |" or rich's "━━━━╸━━━", or one drawn in brackets with = > # - _, such as "[=====>....]", "<===-->" or
+// "[###>---]", or an empty one at 0%. It shows as a row of blocks in the one-line jobs line, and the numbers around it say the same
+const PROGRESS_BAR = /[|[⸨<][█▉▊▋▌▍▎▏▓▒░■━╸╺#=>.\-_ ]*[█▉▊▋▌▍▎▏▓▒■━#=>][█▉▊▋▌▍▎▏▓▒░■━╸╺#=>.\-_ ]*[|\]⸩>]|\| {5,}\||[█▉▊▋▌▍▎▏▓▒░■━╸╺─]{3,}|#{10,}/g;
+
+/** A line for the jobs line, without its progress bar. */
+function withoutBar(line: string): string {
+	return line.replace(PROGRESS_BAR, " ").replace(/ {2,}/g, " ").trim();
+}
+
 /** The part of a command worth showing: its first line, without a leading cd, with a script path shortened to its name and at most 50 characters. */
 function shownCommand(command: string): string {
 	const shown = command
@@ -170,6 +203,11 @@ function shownCommand(command: string): string {
 		.replace(/^(\w+=("[^"]*"|'[^']*'|\S*)\s+)+/, "")
 		.replace(/^\S*\/(?=[^\s/]+(\s|$))/, "");
 	return shown.length > 50 ? `${shown.slice(0, 49)}…` : shown;
+}
+
+/** How a job is shown: the name the model gave it, or else its command. */
+function jobName(job: Job): string {
+	return job.name ? (job.name.length > 50 ? `${job.name.slice(0, 49)}…` : job.name) : shownCommand(job.command);
 }
 
 /** Compiles wake_on, accepting Python's (?i) prefix that models often write but JavaScript only takes as a flag. */
@@ -245,9 +283,9 @@ export default function (pi: ExtensionAPI) {
 	let triggerWakes = 0;
 	// Jobs that have ended but not reported yet: the report waits for the log to close, so the exit wait must too
 	let ending = 0;
-	const wake = (content: string, details: { headline: string; last: string; error: boolean }, triggerTurn = true) => {
+	const wake = (content: string, details: Report, triggerTurn = true, display = true) => {
 		if (triggerTurn) triggerWakes++;
-		return pi.sendMessage({ customType: "background-job", content, display: true, details }, { triggerTurn, deliverAs: "steer" });
+		return pi.sendMessage({ customType: "background-job", content, display, details }, { triggerTurn, deliverAs: "steer" });
 	};
 
 	// Jobs started in the same turn usually belong together, like several benchmarks to compare. While some of them
@@ -258,10 +296,19 @@ export default function (pi: ExtensionAPI) {
 		turn++;
 	});
 	const holds = new Map<number, NodeJS.Timeout>();
+	// Jobs that exited 0 while others from their turn still ran: Pi gets each result, but the chat shows them all
+	// on one row, with the next report from that turn that it shows
+	const unshown = new Map<number, Report[]>();
+	const withUnshown = (job: Job, details: Report): Report => {
+		const earlier = unshown.get(job.group);
+		unshown.delete(job.group);
+		return earlier ? { ...details, earlier } : details;
+	};
 	const runningInGroup = (job: Job) =>
 		[...jobs.values()].filter((other) => other !== job && other.group === job.group && other.status === "running" && !other.watched);
-	const report = (job: Job, content: string, details: { headline: string; last: string; error: boolean }) => {
+	const report = (job: Job, content: string, details: Report) => {
 		const others = job.watched ? [] : runningInGroup(job);
+		if (others.length === 0 || details.error || job.status === "killed") details = withUnshown(job, details);
 		// Only Pi stops jobs, with bg_kill, so it already knows; the message is added without waking it again
 		if (job.status === "killed") {
 			if (others.length === 0) {
@@ -276,17 +323,18 @@ export default function (pi: ExtensionAPI) {
 			holds.delete(job.group);
 			return wake(content, details);
 		}
-		wake(`${content}\n(Still running from the same turn: ${others.map((other) => other.id).join(", ")}; you'll be woken when they finish.)`, details, false);
+		unshown.set(job.group, [...(unshown.get(job.group) ?? []), details]);
+		wake(`${content}\n(Still running from the same turn: ${others.map((other) => other.id).join(", ")}; you'll be woken when they finish.)`, details, false, false);
 		if (holds.has(job.group)) return;
 		holds.set(job.group, setTimeout(() => {
 			holds.delete(job.group);
 			const still = runningInGroup(job);
 			if (still.length === 0) return;
-			wake(`Background jobs from the same turn are still running after ${GROUP_HOLD_MS / 60_000} minutes: ${still.map((other) => other.id).join(", ")}. The results of the ones that finished are above; you'll get a message when each of these finishes.`, {
+			wake(`Background jobs from the same turn are still running after ${GROUP_HOLD_MS / 60_000} minutes: ${still.map((other) => other.id).join(", ")}. The results of the ones that finished are above; you'll get a message when each of these finishes.`, withUnshown(job, {
 				headline: `${still.map((other) => other.id).join(", ")} still running`,
 				last: "",
 				error: false,
-			});
+			}));
 		}, GROUP_HOLD_MS));
 	};
 
@@ -356,12 +404,12 @@ export default function (pi: ExtensionAPI) {
 	const hinted = new Map<string, () => void>();
 	(globalThis as any)[Symbol.for("pi-background.movable")] = hinted;
 	(globalThis as any)[Symbol.for("pi-background.running")] = () => running().length;
-	// The longest time any running job has left at its measured pace, such as "~4m left", for pi-tasklist's heading
-	(globalThis as any)[Symbol.for("pi-background.left")] = () => timeLeft(running());
 	(globalThis as any)[Symbol.for("pi-background.moveKey")] = moveKey;
 	let stopMoveKey = () => {};
+	// Whether several jobs show a row each, kept outside the line so it stays when the line is set again
+	let jobsOpen = false;
 	const jobsWidget = (theme: any, ctx: ExtensionContext) => {
-		// Maps each rendered job row index to a job id (or "" for the collapsed summary line) so clicks open /bg
+		// Maps each rendered row index to a job id, or "" for the "N jobs" line, which folds and unfolds the list
 		let rowTargets: string[] = [];
 		return {
 			invalidate() {},
@@ -369,7 +417,8 @@ export default function (pi: ExtensionAPI) {
 				if (event.type !== "click" || event.button !== "left" || viewerOpen) return undefined;
 				const target = rowTargets[event.y];
 				if (target === undefined) return undefined;
-				void showJob(target, ctx);
+				if (target) void showJob(target, ctx);
+				else jobsOpen = !jobsOpen;
 				return { handled: true };
 			},
 			render(width: number) {
@@ -379,23 +428,29 @@ export default function (pi: ExtensionAPI) {
 				}
 				const live = running().filter((job) => job !== viewing);
 				const silentFor = (job: Job) => Date.now() - (job.lastOutput ?? job.started);
+				const row = (job: Job, lead: string) => {
+					const silent = silentFor(job);
+					const detail = silent >= SILENT_AFTER_MS ? ` · no output for ${duration(silent)}` : jobsLine() === "full" && job.lastLine ? ` · ${job.lastLine}` : "";
+					const eta = timeLeft([job]);
+					return truncateToWidth(lead + theme.fg("toolTitle", `${job.id} ${jobName(job)}`) + theme.fg("dim", ` · ${elapsed(job)}${eta ? ` · ${eta}` : ""}${detail}`), width);
+				};
 				let lines: string[];
-				if (live.length <= MAX_SHOWN_JOBS) {
-					rowTargets = live.map((job) => job.id);
-					lines = live.map((job) => {
-						const silent = silentFor(job);
-						const detail = silent >= SILENT_AFTER_MS ? ` · no output for ${duration(silent)}` : jobsLine() === "full" && job.lastLine ? ` · ${job.lastLine}` : "";
-						const eta = timeLeft([job]);
-						const text = theme.fg("accent", "⏵ ") + theme.fg("toolTitle", `${job.id} ${shownCommand(job.command)}`) + theme.fg("dim", ` · ${elapsed(job)}${eta ? ` · ${eta}` : ""}${detail}`);
-						return truncateToWidth(text, width);
-					});
+				if (live.length === 1) {
+					rowTargets = [live[0].id];
+					lines = [row(live[0], theme.fg("accent", "⏵ "))];
+				} else if (live.length > 1) {
+					// Several jobs share one line with the count, the time left and the job that takes longest, or a warning when
+					// some have gone quiet, since they may be stuck. A click on it unfolds a row per job, and another folds them
+					const silent = live.filter((job) => silentFor(job) >= SILENT_AFTER_MS);
+					const left = timeLeft(live);
+					const longest = left ? live.reduce((a, b) => ((remaining(b) ?? 0) > (remaining(a) ?? 0) ? b : a)) : undefined;
+					const detail = silent.length > 1 ? theme.fg("warning", ` · ${silent.length} silent for ${SILENT_AFTER_MS / 60_000}m+`) : silent.length ? theme.fg("warning", ` · ${silent[0].id} no output for ${duration(silentFor(silent[0]))}`) : !jobsOpen && longest ? theme.fg("dim", ` · ${longest.id} ${jobName(longest)}`) : "";
+					const head = theme.fg("accent", jobsOpen ? "▾ " : "▸ ") + theme.fg("toolTitle", `${live.length} jobs`) + theme.fg("dim", left ? ` · ${left}` : "") + detail;
+					rowTargets = ["", ...(jobsOpen ? live.map((job) => job.id) : [])];
+					lines = [truncateToWidth(head, width), ...(jobsOpen ? live.map((job) => row(job, "  ")) : [])];
 				} else {
-					// Past a few jobs, a line each crowds the input, so they share one with just the count, and a warning when
-					// some have gone quiet, since they may be stuck; /bg has the rest
-					rowTargets = [""];
-					const silent = live.filter((job) => silentFor(job) >= SILENT_AFTER_MS).length;
-					const warning = silent ? theme.fg("warning", ` · ${silent} silent for ${SILENT_AFTER_MS / 60_000}m+`) : "";
-					lines = [truncateToWidth(theme.fg("accent", "⏵ ") + theme.fg("toolTitle", `${live.length} jobs`) + warning, width)];
+					rowTargets = [];
+					lines = [];
 				}
 				const key = moveKey();
 				if (key && hinted.size > 0 && !(globalThis as any)[Symbol.for("pi-polish.showsMoveHint")]) lines.push(theme.fg("dim", `  ${key} to run in background`));
@@ -426,10 +481,19 @@ export default function (pi: ExtensionAPI) {
 		],
 	});
 	pi.registerMessageRenderer("background-job", (message, { expanded }, theme) => {
-		const d = (message.details ?? {}) as { headline?: string; last?: string; error?: boolean };
-		const title = `Background ${d.headline ?? ""}`;
-		const head = d.error ? theme.fg("error", "● ") + theme.fg("toolTitle", title) : `  ${theme.fg("dim", title)}`;
-		return branch(theme, expanded ? String(message.content) : (d.last ?? ""), head);
+		const d = (message.details ?? {}) as Partial<Report>;
+		const one = (r: Partial<Report>, text = r.last ?? "") => {
+			const title = `Background ${r.headline ?? ""}`;
+			return branch(theme, text, r.error ? theme.fg("error", "● ") + theme.fg("toolTitle", title) : `  ${theme.fg("dim", title)}`);
+		};
+		const own = one(d, expanded ? String(message.content) : undefined);
+		const exitedOk = d.name !== undefined && !d.error;
+		const exited = [...(d.earlier ?? []), ...(exitedOk ? [d] : [])];
+		// Collapsed, two or more jobs that exited 0 share a row ("3 background jobs exited 0 · train, eval, test")
+		const rows: Component[] = expanded || exited.length < 2
+			? [...(d.earlier ?? []).map((r) => one(r)), own]
+			: [{ invalidate() {}, render: (w) => [truncateToWidth(`  ${theme.fg("dim", `${exited.length} background jobs exited 0 · ${exited.map((r) => r.name ?? r.headline).join(", ")}`)}`, w)] }, ...(exitedOk ? [] : [own])];
+		return { invalidate() {}, render: (width: number) => rows.flatMap((r) => r.render(width)) };
 	});
 	// One line, like pi-polish's shell rows; expanded (ctrl+o) shows the whole text, wrapped under the row
 	const row = (theme: any, text: string, context: any, full = text) => ({
@@ -448,6 +512,40 @@ export default function (pi: ExtensionAPI) {
 		const short = text.split("\n")[0].split(";")[0];
 		return branch(theme, expanded ? text : short);
 	};
+
+	// bg_run calls in a row in one reply share a row ("Started 3 jobs · bg1 train · bg2 eval"); ctrl+o shows each
+	const startRuns = new Map<string, { id: string; args: any }[]>();
+	const startedAs = new Map<string, string>();
+	const failedStarts = new Set<string>();
+	const redraw = new Map<string, () => void>();
+	const groupStarts = (content: any[]) => {
+		let run: { id: string; args: any }[] = [];
+		for (const part of content ?? []) {
+			if (part.type === "text" && part.text.trim()) run = [];
+			if (part.type !== "toolCall") continue;
+			if (part.name !== "bg_run") run = [];
+			else startRuns.set(part.id, run).get(part.id)!.push({ id: part.id, args: part.arguments });
+		}
+	};
+	const startRun = (id: string) => {
+		const run = startRuns.get(id);
+		return run && run.length > 1 && !run.some((m) => failedStarts.has(m.id)) ? run : undefined;
+	};
+	const redrawRun = (id: string) => {
+		for (const m of startRuns.get(id) ?? []) redraw.get(m.id)?.();
+	};
+	pi.on("message_end", async (event) => {
+		const msg = event.message as any;
+		if (msg.role !== "assistant") return;
+		groupStarts(msg.content);
+		for (const part of msg.content ?? []) if (part.type === "toolCall" && part.name === "bg_run") redraw.get(part.id)?.();
+	});
+	pi.on("tool_execution_end", async (event) => {
+		if (event.toolName !== "bg_run") return;
+		if (event.isError) failedStarts.add(event.toolCallId);
+		redrawRun(event.toolCallId);
+	});
+	const none: Component = { invalidate() {}, render: () => [] };
 
 	// A bash command that moves to the background brings its start time and the output it printed before.
 	const startJob = (
@@ -482,7 +580,7 @@ export default function (pi: ExtensionAPI) {
 			watch?.(d);
 			job.lastOutput = Date.now();
 			const shown = d.toString("utf8").split("\n").map(cleanLine).filter((line) => line.trim());
-			const last = shown.at(-1)?.trim();
+			const last = shown.length ? withoutBar(shown.at(-1)!) : "";
 			if (last) job.lastLine = last;
 			for (const counter of shown.map(counterOf)) {
 				if (!counter) continue;
@@ -524,6 +622,7 @@ export default function (pi: ExtensionAPI) {
 						headline: `${id} ${job.status === "exited" ? `exited ${job.exitCode}` : job.status} · ${elapsed(job)}`,
 						last: tail(log, 1),
 						error: job.status !== "exited" || job.exitCode !== 0,
+						name: jobName(job),
 					});
 				});
 			});
@@ -646,14 +745,22 @@ export default function (pi: ExtensionAPI) {
 		executionMode: "sequential",
 		renderShell: "self",
 		renderCall: (args: any, theme, context) => {
+			redraw.set(context.toolCallId, context.invalidate);
 			const command = String(args?.command ?? "");
 			// Collapsed, without leading settings such as PYTHONPATH=/some/src, like the jobs line; ctrl+o shows them
-			const short = shortCommand(command, args?.cwd ?? process.cwd()).replace(/^(\w+=("[^"]*"|'[^']*'|\S*)\s+)+/, "");
-			return row(theme, `Background $ ${short}`, context, `Background $ ${command.trim()}`);
+			const short = (a: any) => shortCommand(String(a?.command ?? ""), a?.cwd ?? process.cwd()).replace(/^(\w+=("[^"]*"|'[^']*'|\S*)\s+)+/, "");
+			const run = context.expanded ? undefined : startRun(context.toolCallId);
+			if (!run) return row(theme, `Background $ ${short(args)}`, context, `Background $ ${command.trim()}`);
+			if (run[0].id !== context.toolCallId) return none;
+			const started = run.every((m) => startedAs.has(m.id));
+			const names = run.map((m) => `${startedAs.get(m.id) ?? ""} ${String(m.args?.name ?? "").trim() || short(m.args)}`.trim());
+			const text = `${started ? "Started" : "Starting"} ${run.length} jobs · ${names.join(" · ")}`;
+			return { invalidate() {}, render: (width: number) => [`  ${theme.fg("dim", truncateToWidth(text, Math.max(10, width - 2)))}`] };
 		},
-		renderResult: (result, { expanded }, theme) => note(theme, result, expanded),
+		renderResult: (result, { expanded }, theme, context) => (!expanded && startRun(context.toolCallId) ? none : note(theme, result, expanded)),
 		parameters: Type.Object({
 			command: Type.String({ description: "Shell command to run" }),
+			name: Type.Optional(Type.String({ description: "A few words naming the job for the user, shown in place of the command, e.g. 'train seed 2' or 'unit tests'" })),
 			cwd: Type.Optional(Type.String({ description: "Working directory (defaults to the session cwd)" })),
 			wake_on: Type.Optional(
 				Type.String({
@@ -661,7 +768,7 @@ export default function (pi: ExtensionAPI) {
 				}),
 			),
 		}),
-		async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
+		async execute(toolCallId, params, _signal, _onUpdate, ctx) {
 			// Models use a job that sleeps first as a timer, to wait for another job, although they're woken when it exits
 			if (/^\s*sleep\s+[\d.]+[smh]?\s*($|;|&&|\n)/.test(params.command)) {
 				throw new Error("Don't start a job with sleep to wait: you're woken automatically when a background job exits or its output matches wake_on. Run the command itself, or end your turn to wait.");
@@ -678,6 +785,9 @@ export default function (pi: ExtensionAPI) {
 					? throughBash(ctx, params.cwd ? `cd '${params.cwd.replace(/'/g, `'\\''`)}' && ${command}` : command, controller.signal, onData)
 					: ops.exec(shellCommandPrefix ? `${shellCommandPrefix}\n${command}` : command, params.cwd ?? ctx.cwd, { onData, signal: controller.signal }),
 			);
+			if (params.name?.trim()) jobs.get(id)!.name = params.name.trim();
+			startedAs.set(toolCallId, id);
+			redrawRun(toolCallId);
 			return { content: [{ type: "text", text: `Started ${id}; log: ${log}. You will be notified when it exits.` }], details: { id, log } };
 		},
 	});
@@ -745,8 +855,8 @@ export default function (pi: ExtensionAPI) {
 					// Matched by position, since the elapsed time in a label changes while the list is open
 					// Ids and commands padded to one width, so the states and times line up
 					const idWidth = Math.max(...listed.map((other) => other.id.length));
-					const commandWidth = Math.max(...listed.map((other) => shownCommand(other.command).length));
-					const options = listed.map((other) => `${other.id.padEnd(idWidth)} ${shownCommand(other.command).padEnd(commandWidth)} · ${state(other)} · ${elapsed(other)}`);
+					const commandWidth = Math.max(...listed.map((other) => jobName(other).length));
+					const options = listed.map((other) => `${other.id.padEnd(idWidth)} ${jobName(other).padEnd(commandWidth)} · ${state(other)} · ${elapsed(other)}`);
 					job = listed[options.indexOf((await ctx.ui.select("Background jobs", options)) ?? "")];
 					if (!job) return;
 				}
@@ -814,7 +924,7 @@ export default function (pi: ExtensionAPI) {
 						render(width: number) {
 							if (confirmKill && shown.status !== "running") confirmKill = false;
 							const color = shown.status === "running" ? "accent" : shown.status === "exited" && shown.exitCode === 0 ? "success" : "error";
-							const title = theme.fg(color, " ● ") + theme.fg("toolTitle", `${shown.id} ${shownCommand(shown.command)}`);
+							const title = theme.fg(color, " ● ") + theme.fg("toolTitle", `${shown.id} ${jobName(shown)}`);
 							const status = theme.fg("muted", `${state(shown)} · ${elapsed(shown)} `);
 							const gap = Math.max(1, width - visibleWidth(title) - visibleWidth(status));
 							const lines = readLines();
@@ -865,10 +975,10 @@ export default function (pi: ExtensionAPI) {
 			if (lower.startsWith("kill ")) {
 				const rest = lower.slice(5).trim();
 				const matching = running().filter((job) => job.id.startsWith(rest));
-				return matching.length ? matching.map((job) => ({ value: `kill ${job.id}`, label: `kill ${job.id}`, description: shownCommand(job.command) })) : null;
+				return matching.length ? matching.map((job) => ({ value: `kill ${job.id}`, label: `kill ${job.id}`, description: jobName(job) })) : null;
 			}
 			const matching = [...jobs.values()].filter((job) => job.id.startsWith(lower.trim()));
-			const items = matching.map((job) => ({ value: job.id, label: job.id, description: `${shownCommand(job.command)} · ${state(job)}` }));
+			const items = matching.map((job) => ({ value: job.id, label: job.id, description: `${jobName(job)} · ${state(job)}` }));
 			if ("kill".startsWith(lower.trim()) && running().length > 0) {
 				items.push({ value: "kill ", label: "kill <id>", description: "Stop a running background job" });
 			}
@@ -886,7 +996,7 @@ export default function (pi: ExtensionAPI) {
 
 	pi.on("session_start", async (_event, ctx) => {
 		if (ctx.mode === "tui") {
-			ctx.ui.setWidget("background-jobs", (tui, theme) => {
+			setWidgetInOrder(ctx.ui, "background-jobs", (tui, theme) => {
 				redrawJobs = () => tui.requestRender();
 				return jobsWidget(theme, ctx);
 			});
@@ -899,8 +1009,16 @@ export default function (pi: ExtensionAPI) {
 			});
 		}
 		// After /reload or a resume, carry on after the ids already in the conversation so "bg3" keeps meaning one job
+		startRuns.clear();
+		startedAs.clear();
+		failedStarts.clear();
 		for (const entry of ctx.sessionManager.getBranch()) {
 			const msg = entry.type === "message" ? (entry.message as any) : undefined;
+			if (msg?.role === "assistant") groupStarts(msg.content);
+			if (msg?.role === "toolResult" && msg.toolName === "bg_run") {
+				if (msg.isError) failedStarts.add(msg.toolCallId);
+				else if (msg.details?.id) startedAs.set(msg.toolCallId, msg.details.id);
+			}
 			const n = Number(/^bg(\d+)$/.exec(msg?.role === "toolResult" && msg.toolName === "bg_run" ? String(msg.details?.id) : "")?.[1]);
 			if (n >= next) next = n + 1;
 		}

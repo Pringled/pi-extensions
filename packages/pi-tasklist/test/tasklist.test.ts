@@ -202,11 +202,19 @@ test("with pi-goal-loop, a goal gets a list, Pi is sent back with its finished i
 	await pi.dispose();
 });
 
-test("while pi-background has a job with a measured pace, the heading shows its time left until the list is done", async (t) => {
-	(globalThis as any)[Symbol.for("pi-background.left")] = () => "~4m left";
-	t.after(() => delete (globalThis as any)[Symbol.for("pi-background.left")]);
-	const pi = await startPi({ extensions, replies: [write(["Train the model", "in_progress"], ["Score it", "pending"]), fauxAssistantMessage("Training."), write(["Train the model", "completed"], ["Score it", "completed"]), fauxAssistantMessage("Done.")] });
-	await pi.session.prompt("train and score");
-	assert.equal(tasks(pi)![0], "● Tasks ──────────────── 0/2 · ~4m left");
+test("the lines above the input keep one order however they update, with the task list nearest the input", async () => {
+	const pi = await startPi({
+		extensions: [...extensions, "packages/pi-goal-loop/extensions/goal-loop.ts", "packages/pi-background/extensions/background.ts"],
+		replies: [write(["Add the parser", "in_progress"]), fauxAssistantMessage("Started."), fauxAssistantMessage("STUCK: it needs your test data.")],
+	});
+	// The goal line is set again after the list, on every reply and when it pauses, and the list moves back under it
+	await pi.command("/goal the parser works");
+	await until(() => pi.ui.widget("goal")?.[0]?.includes("paused"));
+	const shown = () => [...pi.ui.widgets.keys()].filter((key) => pi.ui.widget(key)?.length);
+	assert.deepEqual(shown(), ["goal", "tasklist"]);
+	// and folding the list survives the lines being set again
+	pi.ui.widgets.get("tasklist").handleMouse({ type: "click", button: "left", x: 90, y: 0 });
+	await pi.command("/goal");
+	assert.equal(tasks(pi)!.length, 1);
 	await pi.dispose();
 });

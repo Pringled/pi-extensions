@@ -38,7 +38,7 @@ context: fork
 Try the other approach we discussed and tell me how it compares. $ARGUMENTS
 ```
 
-Each running agent gets a line above the input; click it to see what the agent is doing, and click its title or press esc to close that again. When it's done, its report appears in the chat. Every agent's session is saved, so you can open it with `pi --session <id>` (the report says which) and carry on where it stopped.
+Each running agent gets a line above the input; click it to see what the agent is doing, and click its title or press esc to close that again. When it's done, its report appears in the chat. Every agent's session is saved, so you can open it with `pi --session <id>` (ctrl+o on the report shows it) and carry on where it stopped.
 
 Prompt templates can use agents too: in a run started by a command or template, Pi gets an `agent` tool, for example "use the agent tool with github-copilot/claude-sonnet-5.5 to look for bugs, then sum up its report". Pi waits for the report, so a template can stop and ask you something in between.
 

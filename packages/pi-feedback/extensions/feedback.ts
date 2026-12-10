@@ -5,6 +5,19 @@ import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
+// Pi puts a line at the bottom of the stack above the input each time it's set, so setting one sets the lines that
+// belong below it again. The same order in every pi-extensions extension that shows a line, so each still works alone
+const WIDGET_ORDER = ["pi-polish-turn", "heads-up", "recap", "feedback", "subagents", "background-jobs", "goal", "tasklist"];
+type Widget = (tui: any, theme: any) => any;
+function setWidgetInOrder(ui: { setWidget(key: string, content: any): void }, key: string, widget: Widget | undefined) {
+	// Kept on Pi's ui object, which /reload and session switches replace, so lines from before them aren't set again
+	const shown: Map<string, Widget> = ((ui as any)[Symbol.for("pi-extensions.widgets")] ??= new Map());
+	if (widget) shown.set(key, widget);
+	else shown.delete(key);
+	ui.setWidget(key, widget);
+	for (const below of WIDGET_ORDER.slice(WIDGET_ORDER.indexOf(key) + 1)) if (shown.has(below)) ui.setWidget(below, shown.get(below));
+}
+
 const RULE = "=".repeat(50);
 const SEND_PATH = "/__pi-feedback/send";
 // A self-contained floating button, so it doesn't depend on how difit builds its page
@@ -125,7 +138,7 @@ export default function (pi: ExtensionAPI) {
 
 			const done = () => {
 				review = undefined;
-				ctx.ui.setWidget("feedback", undefined);
+				setWidgetInOrder(ctx.ui, "feedback", undefined);
 				proxy?.closeAllConnections();
 				proxy?.close();
 				// One at a time, so a file deleted meanwhile doesn't stop the others
@@ -154,7 +167,7 @@ export default function (pi: ExtensionAPI) {
 						const page = `http://127.0.0.1:${typeof address === "object" && address ? address.port : ""}`;
 						// Opening the browser can fail, for example in a sandbox; the address is shown either way
 						void pi.exec(process.platform === "darwin" ? "open" : "xdg-open", [page]).catch(() => {});
-						ctx.ui.setWidget("feedback", (_tui, theme) => ({
+						setWidgetInOrder(ctx.ui, "feedback", (_tui, theme) => ({
 							invalidate() {},
 							render: () => [theme.fg("dim", ` ◆ Reviewing in the browser at ${page}; press Send to Pi there or run /feedback again`)],
 						}));
