@@ -46,7 +46,7 @@ const EXIT_WAIT_MINUTES = 30;
 // How often that wait looks again, short enough to notice a finishing job straight away
 const SETTLE_POLL_MS = 250;
 
-/** What a background-job message carries for the chat: earlier holds exits from the same turn that it shows too. */
+/** What a background-job message carries for the chat: earlier holds exits from the same request that it shows too. */
 interface Report {
 	headline: string;
 	last: string;
@@ -71,7 +71,7 @@ interface Job {
 	// Each counter in its output, such as "fetched 200/2000" or "45%", by its label: the share done at the first and latest
 	// reading since it last went back, and how often it went back
 	paces: Map<string, Pace>;
-	// The turn that started the job; jobs from the same turn are reported together
+	// The request (user prompt or wake-up) that started the job; jobs from the same one are reported together
 	group: number;
 	// Started with wake_on, so it may run indefinitely and doesn't hold back the others
 	watched: boolean;
@@ -288,16 +288,17 @@ export default function (pi: ExtensionAPI) {
 		return pi.sendMessage({ customType: "background-job", content, display, details }, { triggerTurn, deliverAs: "steer" });
 	};
 
-	// Jobs started in the same turn usually belong together, like several benchmarks to compare. While some of them
+	// Jobs started for the same request usually belong together, like several benchmarks to compare, whether Pi starts them
+	// in one reply or one per reply. While some of them
 	// still run, a successful one's result is added to the conversation without waking Pi, so it answers once at the
 	// end instead of after each job. A job that runs on too long doesn't hold the others back for more than GROUP_HOLD_MS.
-	let turn = 0;
-	pi.on("turn_start", async () => {
-		turn++;
+	let request = 0;
+	pi.on("agent_start", async () => {
+		request++;
 	});
 	const holds = new Map<number, NodeJS.Timeout>();
-	// Jobs that exited 0 while others from their turn still ran: Pi gets each result, but the chat shows them all
-	// on one row, with the next report from that turn that it shows
+	// Jobs that exited 0 while others from their request still ran: Pi gets each result, but the chat shows them all
+	// on one row, with the next report from that request that it shows
 	const unshown = new Map<number, Report[]>();
 	const withUnshown = (job: Job, details: Report): Report => {
 		const earlier = unshown.get(job.group);
@@ -324,13 +325,13 @@ export default function (pi: ExtensionAPI) {
 			return wake(content, details);
 		}
 		unshown.set(job.group, [...(unshown.get(job.group) ?? []), details]);
-		wake(`${content}\n(Still running from the same turn: ${others.map((other) => other.id).join(", ")}; you'll be woken when they finish.)`, details, false, false);
+		wake(`${content}\n(Still running from the same request: ${others.map((other) => other.id).join(", ")}; you'll be woken when they finish.)`, details, false, false);
 		if (holds.has(job.group)) return;
 		holds.set(job.group, setTimeout(() => {
 			holds.delete(job.group);
 			const still = runningInGroup(job);
 			if (still.length === 0) return;
-			wake(`Background jobs from the same turn are still running after ${GROUP_HOLD_MS / 60_000} minutes: ${still.map((other) => other.id).join(", ")}. The results of the ones that finished are above; you'll get a message when each of these finishes.`, withUnshown(job, {
+			wake(`Background jobs from the same request are still running after ${GROUP_HOLD_MS / 60_000} minutes: ${still.map((other) => other.id).join(", ")}. The results of the ones that finished are above; you'll get a message when each of these finishes.`, withUnshown(job, {
 				headline: `${still.map((other) => other.id).join(", ")} still running`,
 				last: "",
 				error: false,
@@ -513,13 +514,14 @@ export default function (pi: ExtensionAPI) {
 		return branch(theme, expanded ? text : short);
 	};
 
-	// bg_run calls in a row in one reply share a row ("Started 3 jobs · bg1 train · bg2 eval"); ctrl+o shows each
+	// bg_run calls in a row share a row ("Started 3 jobs · bg1 train · bg2 eval"), also when Pi makes one per reply;
+	// text, another tool call or a new request ends the row. ctrl+o shows each
 	const startRuns = new Map<string, { id: string; args: any }[]>();
 	const startedAs = new Map<string, string>();
 	const failedStarts = new Set<string>();
 	const redraw = new Map<string, () => void>();
+	let run: { id: string; args: any }[] = [];
 	const groupStarts = (content: any[]) => {
-		let run: { id: string; args: any }[] = [];
 		for (const part of content ?? []) {
 			if (part.type === "text" && part.text.trim()) run = [];
 			if (part.type !== "toolCall") continue;
@@ -536,9 +538,14 @@ export default function (pi: ExtensionAPI) {
 	};
 	pi.on("message_end", async (event) => {
 		const msg = event.message as any;
-		if (msg.role !== "assistant") return;
+		if (msg.role === "toolResult") return;
+		if (msg.role !== "assistant") {
+			run = [];
+			return;
+		}
 		groupStarts(msg.content);
-		for (const part of msg.content ?? []) if (part.type === "toolCall" && part.name === "bg_run") redraw.get(part.id)?.();
+		// The whole row redraws, since its first call may have come in an earlier reply
+		for (const part of msg.content ?? []) if (part.type === "toolCall" && part.name === "bg_run") redrawRun(part.id);
 	});
 	pi.on("tool_execution_end", async (event) => {
 		if (event.toolName !== "bg_run") return;
@@ -560,7 +567,7 @@ export default function (pi: ExtensionAPI) {
 		mkdirSync(dir, { recursive: true });
 		const log = join(dir, `${process.pid}-${id}.log`);
 		const out = createWriteStream(log);
-		const job: Job = { id, command, log, started: earlier?.started ?? Date.now(), controller, status: "running", group: turn, watched: Boolean(pattern), paces: new Map() };
+		const job: Job = { id, command, log, started: earlier?.started ?? Date.now(), controller, status: "running", group: request, watched: Boolean(pattern), paces: new Map() };
 		jobs.set(id, job);
 
 		const watch = pattern ? watcher(job, pattern) : undefined;
@@ -1010,11 +1017,14 @@ export default function (pi: ExtensionAPI) {
 		}
 		// After /reload or a resume, carry on after the ids already in the conversation so "bg3" keeps meaning one job
 		startRuns.clear();
+		run = [];
 		startedAs.clear();
 		failedStarts.clear();
 		for (const entry of ctx.sessionManager.getBranch()) {
 			const msg = entry.type === "message" ? (entry.message as any) : undefined;
 			if (msg?.role === "assistant") groupStarts(msg.content);
+			// A message of any other kind ends the row, as it does live; entries that aren't messages don't
+			else if (msg ? msg.role !== "toolResult" : entry.type === "custom_message") run = [];
 			if (msg?.role === "toolResult" && msg.toolName === "bg_run") {
 				if (msg.isError) failedStarts.add(msg.toolCallId);
 				else if (msg.details?.id) startedAs.set(msg.toolCallId, msg.details.id);

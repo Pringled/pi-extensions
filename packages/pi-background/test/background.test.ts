@@ -31,28 +31,35 @@ test("a bg_run job shows in the jobs line while it runs and wakes Pi with its re
 	await pi.dispose();
 });
 
-test("jobs started in one reply share a row in the chat, and so do the ones from that turn that exit 0", async () => {
-	const pi = await startPi({ extensions, replies: [] });
-	const call = (name: string, wait: string) => fauxToolCall("bg_run", { command: `echo ${name}; sleep ${wait}`, name });
-	pi.faux.setResponses([fauxAssistantMessage([call("train", "0.2"), call("eval", "0.6"), call("test", "1")]), fauxAssistantMessage("Started."), fauxAssistantMessage("All done.")]);
-	await pi.session.prompt("run them");
-	await until(() => text(last(pi, "assistant")) === "All done.");
+// Pi may start the jobs in one reply or in one reply each; either way they share a row, also after /reload
+for (const perReply of [false, true]) {
+	test(`jobs started ${perReply ? "one per reply" : "in one reply"} share a row in the chat, and so do the ones that exit 0`, async () => {
+		const pi = await startPi({ extensions, replies: [] });
+		const calls = [["train", "0.2"], ["eval", "0.6"], ["test", "1"]].map(([name, wait]) => fauxToolCall("bg_run", { command: `echo ${name}; sleep ${wait}`, name }));
+		const starts = perReply ? calls.map((c) => fauxAssistantMessage(c)) : [fauxAssistantMessage(calls)];
+		pi.faux.setResponses([...starts, fauxAssistantMessage("Started."), fauxAssistantMessage("All done.")]);
+		await pi.session.prompt("run them");
+		await until(() => text(last(pi, "assistant")) === "All done.");
 
-	const calls = (pi.session.messages.find((m: any) => m.role === "assistant") as any).content;
-	const renderers = pi.runner.getToolDefinition("bg_run")!;
-	const row = (c: any, expanded = false) => plain(renderers.renderCall!(c.arguments, theme, { toolCallId: c.id, expanded, invalidate() {} } as any).render(100));
-	assert.deepEqual(calls.map((c: any) => row(c)), [["  Started 3 jobs · bg1 train · bg2 eval · bg3 test"], [], []]);
-	// ctrl+o shows each command again
-	assert.deepEqual(row(calls[1], true), ["  Background $ echo eval; sleep 0.6"]);
+		const sent = pi.session.messages.flatMap((m: any) => (m.role === "assistant" ? m.content.filter((c: any) => c.type === "toolCall") : []));
+		const row = (c: any, expanded = false) => plain(pi.runner.getToolDefinition("bg_run")!.renderCall!(c.arguments, theme, { toolCallId: c.id, expanded, invalidate() {} } as any).render(100));
+		const grouped = [["  Started 3 jobs · bg1 train · bg2 eval · bg3 test"], [], []];
+		assert.deepEqual(sent.map((c: any) => row(c)), grouped);
+		// ctrl+o shows each command again
+		assert.deepEqual(row(sent[1], true), ["  Background $ echo eval; sleep 0.6"]);
 
-	// Pi gets every result; the chat shows the ones that came while others still ran with the last one, on one row
-	const reports: any[] = pi.session.messages.filter((m: any) => m.customType === "background-job");
-	assert.deepEqual(reports.map((m: any) => m.display), [false, false, true]);
-	const shown = (expanded: boolean) => plain(pi.runner.getMessageRenderer("background-job")!(reports[2], { expanded } as any, theme)!.render(100));
-	assert.deepEqual(shown(false), ["  3 background jobs exited 0 · train, eval, test"]);
-	assert.equal(shown(true).filter((line) => line.startsWith("  Background bg")).length, 3);
-	await pi.dispose();
-});
+		// Pi gets every result; the chat shows the ones that came while others still ran with the last one, on one row
+		const reports: any[] = pi.session.messages.filter((m: any) => m.customType === "background-job");
+		assert.deepEqual(reports.map((m: any) => m.display), [false, false, true]);
+		const shown = (expanded: boolean) => plain(pi.runner.getMessageRenderer("background-job")!(reports[2], { expanded } as any, theme)!.render(100));
+		assert.deepEqual(shown(false), ["  3 background jobs exited 0 · train, eval, test"]);
+		assert.equal(shown(true).filter((line) => line.startsWith("  Background bg")).length, 3);
+
+		await pi.session.reload();
+		assert.deepEqual(sent.map((c: any) => row(c)), grouped);
+		await pi.dispose();
+	});
+}
 
 test("a job that prints a counter shows the time it has left at its pace so far, once that pace has been measured", async (t) => {
 	const realNow = Date.now;
