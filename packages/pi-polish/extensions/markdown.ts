@@ -1,0 +1,117 @@
+import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { Markdown, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
+
+const patched = Symbol.for("pi-polish.markdown");
+// The UI theme, kept globally: after /reload the prototype is already patched by the first load, which reads it from here
+const uiTheme = Symbol.for("pi-polish.markdownTheme");
+// A cell that is only a number, such as 42, -3.5, 1,234, $12, 98%, 1.2k or 30ms, which a table aligns right
+const NUMBER = /^[-+]?[$€£]?\d[\d,.]*\s?(%|[kKMBx]|ms|s)?$/;
+const plain = (s: string) => s.replace(/\x1b\[[0-9;]*m/g, "").trim();
+// Text breaks after spaces and hyphens, so blink-8M wraps as blink- / 8M
+const pieces = (s: string) => s.split(/(?<=[ -])/);
+const longestWord = (s: string) => Math.max(0, ...pieces(plain(s)).map((p) => p.trimEnd().length));
+
+function wrap(text: string, width: number): string[] {
+	const lines: string[] = [];
+	let line = "";
+	for (const piece of pieces(text)) {
+		if (line && visibleWidth(line + piece.trimEnd()) > width) {
+			lines.push(line.trimEnd());
+			line = "";
+		}
+		line += piece;
+	}
+	lines.push(line.trimEnd());
+	// A word longer than the column breaks inside it
+	return lines.flatMap((l) => (visibleWidth(l) > width ? wrapTextWithAnsi(l, width) : [l]));
+}
+
+/**
+ * A table without a grid: a bold header in the accent colour over a rule, and a faint background on every other row.
+ * Numbers never wrap and sit right; headers wrap onto as few lines as fit, then text cells wrap.
+ * Undefined when even that doesn't fit, so Pi draws the table its own way.
+ */
+function table(md: any, theme: any, token: any, width: number, styleContext: any): string[] | undefined {
+	const cell = (c: any): string => md.renderInlineTokens(c.tokens ?? [], styleContext);
+	const head: string[] = token.header.map(cell);
+	const rows: string[][] = token.rows.map((r: any[]) => r.map(cell));
+	const right = head.map((_, i) => token.align[i] === "right" || rows.every((r) => !plain(r[i] ?? "") || NUMBER.test(plain(r[i] ?? ""))));
+	const gap = 2;
+	const total = (w: number[]) => w.reduce((a, b) => a + b, 0) + gap * (w.length - 1) + 2;
+	const body = (i: number) => Math.max(0, ...rows.map((r) => visibleWidth(r[i] ?? "")));
+	// Below these widths a column's words break inside: its header's for numbers, its longest word's for text
+	const whole = head.map((h, i) => Math.max(longestWord(h), right[i] ? 0 : Math.max(0, ...rows.map((r) => longestWord(r[i] ?? "")))));
+	const min = head.map((_, i) => (right[i] ? body(i) : Math.min(whole[i], 10)));
+	if (total(min) > width) return undefined;
+	// The narrowest width at which a header takes at most h lines
+	const fit = (h: string, lines: number) => {
+		let w = Math.max(1, longestWord(h));
+		while (wrap(h, w).length > lines) w++;
+		return w;
+	};
+	let w = head.map((h, i) => Math.max(body(i), visibleWidth(h)));
+	for (let lines = 1; lines <= 6 && total(w) > width; lines++) {
+		const tried = head.map((h, i) => Math.max(body(i), fit(h, lines)));
+		if (total(tried) <= width || lines === 6) w = tried;
+	}
+	// Still too wide: narrow the widest column that keeps its words whole, else a number column's header, else any text
+	while (total(w) > width) {
+		const widest = (floor: number[], only = (_: number) => true) => w.reduce((best, x, j) => (only(j) && x > Math.max(floor[j], min[j]) && (best < 0 || x > w[best]) ? j : best), -1);
+		w[[widest(whole), widest(min, (j) => right[j]), widest(min)].find((j) => j >= 0)!]--;
+	}
+	const lines = (cells: string[], style = (s: string) => s, bottom = false) => {
+		let parts = w.map((cw, i) => wrap(cells[i] ?? "", cw));
+		const height = Math.max(...parts.map((p) => p.length));
+		// Headers sit on the rule, so a short one leaves no gap above it
+		if (bottom) parts = parts.map((p) => [...Array(height - p.length).fill(""), ...p]);
+		return Array.from({ length: height }, (_, k) => {
+			const row = w.map((cw, i) => {
+				const s = parts[i][k] ?? "";
+				const pad = " ".repeat(Math.max(0, cw - visibleWidth(s)));
+				return style(right[i] ? pad + s : s + pad);
+			});
+			return ` ${row.join(" ".repeat(gap))} `;
+		});
+	};
+	return [
+		...lines(head, (s) => theme.bold(theme.fg("accent", s)), true),
+		theme.fg("borderMuted", "─".repeat(total(w))),
+		...rows.flatMap((r, k) => lines(r).map((l) => (k % 2 ? theme.bg("selectedBg", l) : l))),
+	];
+}
+
+export default function (pi: ExtensionAPI) {
+	// Pi's markdown theme has no background colours, so the table takes them from the UI theme
+	pi.on("session_start", async (_event, ctx) => {
+		if (ctx.hasUI) (globalThis as any)[uiTheme] = ctx.ui.theme;
+	});
+
+	const proto = Markdown.prototype as any;
+	if (proto[patched] || typeof proto.renderToken !== "function" || typeof proto.renderTable !== "function") return;
+	proto[patched] = true;
+	const renderTable = proto.renderTable;
+	const renderToken = proto.renderToken;
+
+	proto.renderTable = function (this: any, token: any, width: number, nextTokenType: string | undefined, styleContext: any) {
+		const theme = (globalThis as any)[uiTheme];
+		const lines = theme && table(this, theme, token, width, styleContext);
+		if (!lines) return renderTable.call(this, token, width, nextTokenType, styleContext);
+		return nextTokenType && nextTokenType !== "space" ? [...lines, ""] : lines;
+	};
+
+	proto.renderToken = function (this: any, token: any, width: number, nextTokenType: string | undefined, styleContext: any) {
+		const after = nextTokenType && nextTokenType !== "space" ? [""] : [];
+		// ### and smaller headings: bold, without the hashes Pi keeps to tell their level apart
+		if (token.type === "heading" && token.depth >= 3) {
+			const style = (s: string) => this.theme.bold(s);
+			return [this.renderInlineTokens(token.tokens ?? [], { applyText: style, stylePrefix: this.getStylePrefix(style) }), ...after];
+		}
+		// Code without its ``` fences: the highlighting and the indent already set it apart
+		if (token.type === "code") {
+			const indent = this.theme.codeBlockIndent ?? "  ";
+			const code: string[] = this.theme.highlightCode ? this.theme.highlightCode(token.text, token.lang) : token.text.split("\n").map((l: string) => this.theme.codeBlock(l));
+			return [...code.map((line) => indent + line), ...after];
+		}
+		return renderToken.call(this, token, width, nextTokenType, styleContext);
+	};
+}

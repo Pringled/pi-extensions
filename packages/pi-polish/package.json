@@ -1,6 +1,6 @@
 {
   "name": "pi-polish",
-  "version": "0.1.19",
+  "version": "0.2.0",
   "license": "MIT",
   "author": "Thomas van Dongen",
   "type": "module",
@@ -30,7 +30,8 @@
   "pi": {
     "extensions": [
       "./extensions/tools.ts",
-      "./extensions/chrome.ts"
+      "./extensions/chrome.ts",
+      "./extensions/markdown.ts"
     ],
     "image": "https://raw.githubusercontent.com/Pringled/pi-extensions/main/assets/images/pi-polish-dark.gif"
   },
