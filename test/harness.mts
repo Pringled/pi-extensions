@@ -55,9 +55,11 @@ export class FakeUI {
 		};
 	}
 
+	// Like Pi, setting a widget disposes the one it replaces and moves it to the bottom of the stack
 	setWidget(key: string, content: any) {
-		if (content === undefined) this.widgets.delete(key);
-		else this.widgets.set(key, typeof content === "function" ? content(this.tui, theme) : content);
+		this.widgets.get(key)?.dispose?.();
+		this.widgets.delete(key);
+		if (content !== undefined) this.widgets.set(key, typeof content === "function" ? content(this.tui, theme) : content);
 	}
 	/** The lines a widget shows at this width, or undefined when it isn't set */
 	widget(key: string, width = 100): string[] | undefined {

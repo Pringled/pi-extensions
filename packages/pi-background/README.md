@@ -14,8 +14,8 @@ pi install npm:pi-background
 ## Features
 
 - Long commands like downloads, builds, test suites and training runs run in the background, and Pi gets the exit code and the end of the output when they finish.
-- Running jobs show above the input, for example `⏵ bg1 python3 train.py · 4m12s · epoch 3/10 loss 0.41`. Click one or run `/bg` to see and scroll its live output (double-tap `x` or run `/bg kill <id>` to stop a running job, `←` to go back to the job list). A job that has been silent for 10 minutes is flagged, so a stuck one stands out, and Pi is woken to check on it.
-- A job that prints a counter, such as `encoded 300/2000`, `epoch 2/4 step 100/400` or `45%`, shows the time it has left at the pace it has kept so far (`· ~4m left`), once it has made enough progress to measure. [pi-tasklist](../pi-tasklist) shows the same estimate in its heading.
+- Running jobs show above the input, for example `⏵ bg1 train model · 4m12s · epoch 3/10 loss 0.41`, and several jobs fold into one line that a click unfolds. Click a job or run `/bg` to see and scroll its live output (double-tap `x` or run `/bg kill <id>` to stop a running job, `←` to go back to the job list). A job that has been silent for 10 minutes is flagged, so a stuck one stands out, and Pi is woken to check on it.
+- A job that prints a counter, such as `encoded 300/2000`, `epoch 2/4 step 100/400` or `45%`, shows the time it has left at the pace it has kept so far (`· ~4m left`), once it has made enough progress to measure.
 - Pi can wait for a specific line, such as a dev server's `listening on`, without checking again and again.
 - Jobs started together are reported together, so Pi answers once when the last one finishes instead of after each.
 - A shell command still running after 2 minutes moves to the background by itself, so it never holds up the turn. `ctrl+b` moves one sooner.
@@ -29,8 +29,8 @@ The running jobs line has three levels. Set one in `~/.pi/agent/settings.json`, 
 
 | `jobs` | What it shows |
 | --- | --- |
-| `full` (default) | `⏵ bg1 python3 train.py · 4m12s · epoch 3/10 loss 0.41` |
-| `compact` | `⏵ bg1 python3 train.py · 4m12s` |
+| `full` (default) | `⏵ bg1 train model · 4m12s · epoch 3/10 loss 0.41` |
+| `compact` | `⏵ bg1 train model · 4m12s` |
 | `off` | Nothing |
 
 In `pi -p` and `--mode json`, Pi waits up to 30 minutes for running jobs. Change it with `"background": { "exitWait": 120 }` (in minutes), or `0` for no limit.

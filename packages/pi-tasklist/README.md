@@ -17,7 +17,6 @@ Give Pi a task with several parts, such as "add rate limiting, request logging a
 
 - The list shows what's in progress and the next few items. Done items fold into a count and the rest into "N more"; click either to unfold it. The switch at the end of the heading sets its size: `−` folds the list into one line, `≡` shows it, and `□` opens the card.
 - The list goes away once everything is done and Pi has replied, or when you move on to something else. While a goal is set, it stays as the record of what was tried.
-- With [pi-background](../pi-background), while a job with a progress counter runs, the heading shows how long it has left at its measured pace (`2/5 · ~12m left`). There's no estimate otherwise, since a model's own guesses at how long something takes are often far off.
 - Click `□`, run `/tasks` or press `alt+t` for a card with the whole list, what each finished item showed (such as a score), Pi's summary of where the work stands, and the goal if [pi-goal-loop](../pi-goal-loop) has one set. `esc` closes it.
 
 ## How it keeps track

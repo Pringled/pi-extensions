@@ -37,9 +37,11 @@ for (const [line, label, prompt, model] of [
 		assert.equal(args[args.indexOf("--model") + 1], model);
 		const id = args[args.indexOf("--session-id") + 1];
 		assert.match(message.content, new RegExp(`^${label} finished:[\\s\\S]*pi --session ${id}\\)$`));
-		const shown = plain(pi.runner.getMessageRenderer("subagent")!(message, { expanded: false } as any, theme)!.render(100));
-		assert.match(shown[0], new RegExp(`^● ${label} · done in 0:0\\d$`));
-		assert.equal(shown.at(-1), `    pi --session ${id}`);
+		const shown = (expanded: boolean) => plain(pi.runner.getMessageRenderer("subagent")!(message, { expanded } as any, theme)!.render(100));
+		assert.match(shown(false)[0], new RegExp(`^● ${label} · done in 0:0\\d$`));
+		// The command that opens its session only shows with ctrl+o
+		assert.ok(!shown(false).join("\n").includes("pi --session"));
+		assert.equal(shown(true).at(-1), `    pi --session ${id}`);
 		assert.deepEqual(pi.ui.widget("subagents"), []);
 		await pi.dispose();
 	});
@@ -71,12 +73,16 @@ test("an agent file with broken frontmatter says what's wrong without breaking t
 	await pi.dispose();
 });
 
-test("clicking an agent's line shows what it's doing, and clicking its title closes it again", async () => {
+test("clicking an agent's line shows what it's doing, and clicking its title closes it again; several agents share a line that unfolds", async () => {
 	const pi = await startPi({ extensions });
 	await pi.command("/agent review");
+	await pi.command("/agent fix the tests");
 	const click = (component: any, y: number) => component.handleMouse({ type: "click", button: "left", x: 0, y });
 	await until(() => pi.ui.widget("subagents")!.length);
+	assert.match(pi.ui.widget("subagents")!.join("\n"), /^▸ 2 agents · 0:0\d · agent review$/);
 	click(pi.ui.widgets.get("subagents"), 0);
+	assert.match(pi.ui.widget("subagents")!.join("\n"), /^▾ 2 agents · 0:0\d\n {2}agent review · 0:0\d\n {2}agent "fix the tests" · 0:0\d$/);
+	click(pi.ui.widgets.get("subagents"), 1);
 	const view = await until(() => pi.ui.open && plain(pi.ui.open.component.render(60)));
 	assert.match(view[1], /^ ● agent review +running · 0:0\d$/);
 	await until(() => plain(pi.ui.open!.component.render(60)).includes("   read src/auth.ts"));

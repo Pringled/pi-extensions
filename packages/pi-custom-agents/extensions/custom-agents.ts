@@ -6,6 +6,19 @@ import { type ExtensionAPI, type ExtensionContext, getAgentDir, getMarkdownTheme
 import { Key, Markdown, matchesKey, type TuiMouseEvent, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
 
+// Pi puts a line at the bottom of the stack above the input each time it's set, so setting one sets the lines that
+// belong below it again. The same order in every pi-extensions extension that shows a line, so each still works alone
+const WIDGET_ORDER = ["pi-polish-turn", "heads-up", "recap", "feedback", "subagents", "background-jobs", "goal", "tasklist"];
+type Widget = (tui: any, theme: any) => any;
+function setWidgetInOrder(ui: { setWidget(key: string, content: any): void }, key: string, widget: Widget | undefined) {
+	// Kept on Pi's ui object, which /reload and session switches replace, so lines from before them aren't set again
+	const shown: Map<string, Widget> = ((ui as any)[Symbol.for("pi-extensions.widgets")] ??= new Map());
+	if (widget) shown.set(key, widget);
+	else shown.delete(key);
+	ui.setWidget(key, widget);
+	for (const below of WIDGET_ORDER.slice(WIDGET_ORDER.indexOf(key) + 1)) if (shown.has(below)) ui.setWidget(below, shown.get(below));
+}
+
 const TIMEOUT_MS = 60 * 60_000;
 
 interface Agent {
@@ -84,22 +97,40 @@ export default function (pi: ExtensionAPI) {
 	let redraw = () => {};
 	let ticker: ReturnType<typeof setInterval> | undefined;
 
-	// Running agents get a line each above the input, like pi-background's jobs
+	// Whether several agents show a row each, kept outside the line so it stays when the line is set again
+	let agentsOpen = false;
+	// A running agent gets a line above the input, like pi-background's jobs. Several share one "▸ N agents" line, with the
+	// one running longest, which a click unfolds into a row each and another click folds again
 	pi.on("session_start", (_event, ctx) => {
 		if (!ctx.hasUI) return;
-		ctx.ui.setWidget("subagents", (tui, theme) => {
+		setWidgetInOrder(ctx.ui, "subagents", (tui, theme) => {
 			redraw = () => tui.requestRender();
+			// The agent on each rendered row, or "fold" for the "N agents" line
+			let rows: (Run | "fold")[] = [];
+			const row = (run: Run, lead: string, width: number) => truncateToWidth(lead + theme.fg("toolTitle", run.label) + theme.fg("dim", ` · ${elapsed(run)}`), width);
 			return {
 				invalidate() {},
 				// Clicking an agent's line shows what it's doing
 				handleMouse(event: TuiMouseEvent) {
-					const run = listed()[event.y];
-					if (event.type !== "click" || event.button !== "left" || !run) return undefined;
-					void show(run, ctx);
+					const target = rows[event.y];
+					if (event.type !== "click" || event.button !== "left" || !target) return undefined;
+					if (target === "fold") {
+						agentsOpen = !agentsOpen;
+						tui.requestRender();
+					} else void show(target, ctx);
 					return { handled: true };
 				},
-				render: (width: number) =>
-					listed().map((run) => truncateToWidth(theme.fg("accent", "⏵ ") + theme.fg("toolTitle", run.label) + theme.fg("dim", ` · ${elapsed(run)}`), width)),
+				render(width: number) {
+					const live = listed();
+					if (live.length < 2) {
+						rows = live;
+						return live.map((run) => row(run, theme.fg("accent", "⏵ "), width));
+					}
+					const longest = live.reduce((a, b) => (b.started < a.started ? b : a));
+					const head = theme.fg("accent", agentsOpen ? "▾ " : "▸ ") + theme.fg("toolTitle", `${live.length} agents`) + theme.fg("dim", ` · ${elapsed(longest)}${agentsOpen ? "" : ` · ${longest.label}`}`);
+					rows = ["fold", ...(agentsOpen ? live : [])];
+					return [truncateToWidth(head, width), ...(agentsOpen ? live.map((run) => row(run, "  ", width)) : [])];
+				},
 			};
 		});
 	});
@@ -193,7 +224,7 @@ export default function (pi: ExtensionAPI) {
 	}
 
 	// A report as a row like pi-polish's tool rows, with the text under it as markdown
-	pi.registerMessageRenderer("subagent", (message, _options, theme) => {
+	pi.registerMessageRenderer("subagent", (message, { expanded }, theme) => {
 		const d = message.details as { id: string; label: string; text: string; failed: boolean; time: string };
 		const text = new Markdown(d.text, 0, 0, getMarkdownTheme());
 		return {
@@ -201,7 +232,8 @@ export default function (pi: ExtensionAPI) {
 			render: (width: number) => [
 				truncateToWidth(theme.fg(d.failed ? "error" : "success", "● ") + theme.fg("toolTitle", d.label) + theme.fg("dim", ` · ${d.failed ? "failed" : "done"} in ${d.time}`), width),
 				...text.render(Math.max(10, width - 4)).map((line, i) => (i === 0 ? theme.fg("dim", "  └ ") : "    ") + line),
-				theme.fg("dim", `    pi --session ${d.id}`),
+				// The command that opens its session, shown with ctrl+o
+				...(expanded ? [theme.fg("dim", `    pi --session ${d.id}`)] : []),
 			],
 		};
 	});

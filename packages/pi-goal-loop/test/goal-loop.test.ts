@@ -74,7 +74,7 @@ test("--tokens says what replaced it, --cost warns when the model has no price, 
 	// As the goal was saved after an expensive run
 	pi.session.sessionManager.appendCustomEntry("goal", { condition: "the benchmark ran", turns: 0, maxTurns: 20, cost: 10.4, maxCost: 10, since: Date.now() });
 	await pi.session.reload();
-	assert.deepEqual(pi.ui.widget("goal"), ["◎ Goal the benchmark ran · $10/$10 · 0m"]);
+	assert.deepEqual(pi.ui.widget("goal"), ["▸ Goal the benchmark ran · $10/$10 · 0m"]);
 	await pi.session.prompt("carry on");
 	await until(() => goalMessages(pi).some((m) => m.startsWith("Goal stopped")));
 	assert.equal(goalMessages(pi).at(-1), "Goal stopped at its cost limit ($10/$10 · 0m) without being met: the benchmark ran");
@@ -129,9 +129,9 @@ test("the goal pauses when Pi needs the user or stops using tools, and carries o
 	await until(() => goalMessages(pi).some((m) => m.startsWith("Goal paused")));
 	assert.equal(goalMessages(pi).at(-1), "Goal paused: Pi needs the staging API key. Reply to carry on, or /goal clear to drop it.");
 	// A goal over several lines shows on one, and a click unfolds it
-	assert.deepEqual(pi.ui.widget("goal"), ["◎ Goal staging is deployed with the new config · paused, waiting for you"]);
+	assert.deepEqual(pi.ui.widget("goal"), ["▸ Goal staging is deployed with the new config · paused, waiting for you"]);
 	pi.ui.widgets.get("goal").handleMouse({ type: "click", button: "left", x: 0, y: 0 });
-	assert.deepEqual(pi.ui.widget("goal"), ["◎ Goal staging is deployed with the new config · paused, waiting for you", "  staging is deployed", "  with the new config"]);
+	assert.deepEqual(pi.ui.widget("goal"), ["▾ Goal · paused, waiting for you", "  staging is deployed", "  with the new config"]);
 	await pi.session.prompt("the key is in .env");
 	await until(() => goalMessages(pi).some((m) => m.startsWith("Goal met")));
 	assert.equal(pi.ui.widget("goal"), undefined);

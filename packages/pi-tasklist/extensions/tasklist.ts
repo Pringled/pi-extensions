@@ -3,6 +3,19 @@ import type { ExtensionAPI, ExtensionContext, Theme } from "@earendil-works/pi-c
 import { Key, matchesKey, truncateToWidth, type TuiMouseEvent, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
 
+// Pi puts a line at the bottom of the stack above the input each time it's set, so setting one sets the lines that
+// belong below it again. The same order in every pi-extensions extension that shows a line, so each still works alone
+const WIDGET_ORDER = ["pi-polish-turn", "heads-up", "recap", "feedback", "subagents", "background-jobs", "goal", "tasklist"];
+type Widget = (tui: any, theme: any) => any;
+function setWidgetInOrder(ui: { setWidget(key: string, content: any): void }, key: string, widget: Widget | undefined) {
+	// Kept on Pi's ui object, which /reload and session switches replace, so lines from before them aren't set again
+	const shown: Map<string, Widget> = ((ui as any)[Symbol.for("pi-extensions.widgets")] ??= new Map());
+	if (widget) shown.set(key, widget);
+	else shown.delete(key);
+	ui.setWidget(key, widget);
+	for (const below of WIDGET_ORDER.slice(WIDGET_ORDER.indexOf(key) + 1)) if (shown.has(below)) ui.setWidget(below, shown.get(below));
+}
+
 // result is what a finished item showed, such as a score, so the list doubles as a log of what was tried
 type Todo = { content: string; status: "pending" | "in_progress" | "completed"; result?: string };
 
@@ -43,15 +56,11 @@ function items(theme: Theme, todos: Todo[], width: number, since?: number, unfol
 	return rows.map((row, i) => ({ ...row, text: truncateToWidth(theme.fg("dim", i === rows.length - 1 ? "  └─ " : "  ├─ ") + row.text, width) }));
 }
 
-// With pi-background, the longest time a running job has left at its measured pace, such as "~4m left"
-const jobsLeft = () => (globalThis as any)[Symbol.for("pi-background.left")]?.() as string | undefined;
-
 function heading(theme: Theme, todos: Todo[]) {
 	const done = todos.filter((todo) => todo.status === "completed").length;
-	const left = done < todos.length ? jobsLeft() : undefined;
 	const filled = Math.round((done / Math.max(1, todos.length)) * BAR);
 	const bar = theme.fg("success", "━".repeat(filled)) + theme.fg("dim", "─".repeat(BAR - filled));
-	return `${theme.fg(done === todos.length ? "success" : "accent", "● ")}${theme.fg("toolTitle", "Tasks")} ${bar} ${theme.fg("dim", `${done}/${todos.length}${left ? ` · ${left}` : ""}`)}`;
+	return `${theme.fg(done === todos.length ? "success" : "accent", "● ")}${theme.fg("toolTitle", "Tasks")} ${bar} ${theme.fg("dim", `${done}/${todos.length}`)}`;
 }
 
 // The size switch at the end of the heading: − folds the list into one line, ≡ shows it, and □ opens the card, with the
@@ -194,10 +203,13 @@ export default function (pi: ExtensionAPI) {
 
 	// Open, it's the list; collapsed, one line with the item in progress. Once everything is done, only the heading with
 	// its full bar stays, until the run ends
+	// Pi's shared ui from session_start: a shortcut such as alt+t gets a ui object of its own, and the lines' order is kept
+	// on the shared one
+	let ui: ExtensionContext["ui"] | undefined;
 	const show = (ctx: ExtensionContext) => {
 		if (ctx.mode !== "tui") return;
-		if (!todos.length || carded) return ctx.ui.setWidget("tasklist", undefined);
-		ctx.ui.setWidget("tasklist", (tui, theme) => {
+		if (!todos.length || carded) return setWidgetInOrder(ui ?? ctx.ui, "tasklist", undefined);
+		setWidgetInOrder(ui ?? ctx.ui, "tasklist", (tui, theme) => {
 			let lastWidth = 100;
 			return {
 				invalidate() {},
@@ -234,6 +246,7 @@ export default function (pi: ExtensionAPI) {
 
 	// The list is whatever the last todo call on this branch set, so it follows /tree, /fork and compaction
 	const restore = async (_event: unknown, ctx: ExtensionContext) => {
+		ui = ctx.ui;
 		set([]);
 		untouched = 0;
 		// Whether pi-goal-loop's goal was still set, read from its entries since it may restore after this

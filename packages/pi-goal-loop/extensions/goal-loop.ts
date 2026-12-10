@@ -3,6 +3,19 @@ import { normalizeContext } from "@earendil-works/pi-ai";
 import { convertToLlm, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { truncateToWidth, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 
+// Pi puts a line at the bottom of the stack above the input each time it's set, so setting one sets the lines that
+// belong below it again. The same order in every pi-extensions extension that shows a line, so each still works alone
+const WIDGET_ORDER = ["pi-polish-turn", "heads-up", "recap", "feedback", "subagents", "background-jobs", "goal", "tasklist"];
+type Widget = (tui: any, theme: any) => any;
+function setWidgetInOrder(ui: { setWidget(key: string, content: any): void }, key: string, widget: Widget | undefined) {
+	// Kept on Pi's ui object, which /reload and session switches replace, so lines from before them aren't set again
+	const shown: Map<string, Widget> = ((ui as any)[Symbol.for("pi-extensions.widgets")] ??= new Map());
+	if (widget) shown.set(key, widget);
+	else shown.delete(key);
+	ui.setWidget(key, widget);
+	for (const below of WIDGET_ORDER.slice(WIDGET_ORDER.indexOf(key) + 1)) if (shown.has(below)) ui.setWidget(below, shown.get(below));
+}
+
 // Cost is what Pi's model calls toward the goal cost in dollars, turns counts the checks that sent Pi back to work, and
 // since is when the goal was set, and warned whether Pi was told to wrap up
 type Goal = { condition: string; turns: number; maxTurns: number; cost: number; maxCost?: number; since: number; maxTime?: number; warned?: boolean };
@@ -61,8 +74,8 @@ export default function (pi: ExtensionAPI) {
 	const status = (ctx: ExtensionContext, phase?: "checking" | "paused") => {
 		if (ctx.mode !== "tui") return;
 		const shown = goal;
-		if (!shown) return ctx.ui.setWidget("goal", undefined);
-		ctx.ui.setWidget("goal", (tui, theme) => ({
+		if (!shown) return setWidgetInOrder(ctx.ui, "goal", undefined);
+		setWidgetInOrder(ctx.ui, "goal", (tui, theme) => ({
 			invalidate() {},
 			handleMouse(event: { type: string; button?: string }) {
 				if (event.type !== "click" || event.button !== "left") return undefined;
@@ -71,14 +84,16 @@ export default function (pi: ExtensionAPI) {
 				return { handled: true };
 			},
 			render(width: number) {
-				const mark = theme.fg(phase === "paused" ? "warning" : "accent", "◎ ") + theme.fg("toolTitle", "Goal ");
+				// ▸ when the goal is cut to one line, ▾ when it shows in full under it, like pi-background's jobs line
+				const mark = theme.fg(phase === "paused" ? "warning" : "accent", unfolded ? "▾ " : "▸ ") + theme.fg("toolTitle", "Goal");
 				const right = theme.fg("dim", ` · ${phase === "checking" ? "checking…" : phase === "paused" ? "paused, waiting for you" : usage(shown)}`);
-				const room = Math.max(10, width - visibleWidth(mark) - visibleWidth(right));
+				if (unfolded) {
+					const full = shown.condition.split("\n").flatMap((text) => wrapTextWithAnsi(text, Math.max(10, width - 2)));
+					return [truncateToWidth(mark + right, width), ...full.map((text) => "  " + theme.fg("muted", text))];
+				}
+				const room = Math.max(10, width - visibleWidth(mark) - 1 - visibleWidth(right));
 				// A goal written over several lines still shows on one
-				const line = truncateToWidth(mark + theme.fg("muted", truncateToWidth(shown.condition.replace(/\s+/g, " "), room)) + right, width);
-				if (!unfolded) return [line];
-				const full = shown.condition.split("\n").flatMap((text) => wrapTextWithAnsi(text, Math.max(10, width - 2)));
-				return [line, ...full.map((text) => "  " + theme.fg("muted", text))];
+				return [truncateToWidth(`${mark} ${theme.fg("muted", truncateToWidth(shown.condition.replace(/\s+/g, " "), room))}${right}`, width)];
 			},
 		}));
 	};

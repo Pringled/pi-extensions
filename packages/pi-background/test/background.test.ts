@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { fauxAssistantMessage, fauxToolCall, plain, type PiOptions, shortenTimers, startPi, until } from "../../../test/harness.mts";
+import { fauxAssistantMessage, fauxToolCall, plain, type PiOptions, shortenTimers, startPi, theme, until } from "../../../test/harness.mts";
 
 const extensions = ["packages/pi-background/extensions/background.ts"];
 const text = (message: any) => (typeof message.content === "string" ? message.content : message.content.map((c: any) => c.text ?? "").join(""));
@@ -31,7 +31,30 @@ test("a bg_run job shows in the jobs line while it runs and wakes Pi with its re
 	await pi.dispose();
 });
 
-test("a job that prints a counter shows the time it has left at its pace so far, once that pace has been measured, and shares it", async (t) => {
+test("jobs started in one reply share a row in the chat, and so do the ones from that turn that exit 0", async () => {
+	const pi = await startPi({ extensions, replies: [] });
+	const call = (name: string, wait: string) => fauxToolCall("bg_run", { command: `echo ${name}; sleep ${wait}`, name });
+	pi.faux.setResponses([fauxAssistantMessage([call("train", "0.2"), call("eval", "0.6"), call("test", "1")]), fauxAssistantMessage("Started."), fauxAssistantMessage("All done.")]);
+	await pi.session.prompt("run them");
+	await until(() => text(last(pi, "assistant")) === "All done.");
+
+	const calls = (pi.session.messages.find((m: any) => m.role === "assistant") as any).content;
+	const renderers = pi.runner.getToolDefinition("bg_run")!;
+	const row = (c: any, expanded = false) => plain(renderers.renderCall!(c.arguments, theme, { toolCallId: c.id, expanded, invalidate() {} } as any).render(100));
+	assert.deepEqual(calls.map((c: any) => row(c)), [["  Started 3 jobs · bg1 train · bg2 eval · bg3 test"], [], []]);
+	// ctrl+o shows each command again
+	assert.deepEqual(row(calls[1], true), ["  Background $ echo eval; sleep 0.6"]);
+
+	// Pi gets every result; the chat shows the ones that came while others still ran with the last one, on one row
+	const reports: any[] = pi.session.messages.filter((m: any) => m.customType === "background-job");
+	assert.deepEqual(reports.map((m: any) => m.display), [false, false, true]);
+	const shown = (expanded: boolean) => plain(pi.runner.getMessageRenderer("background-job")!(reports[2], { expanded } as any, theme)!.render(100));
+	assert.deepEqual(shown(false), ["  3 background jobs exited 0 · train, eval, test"]);
+	assert.equal(shown(true).filter((line) => line.startsWith("  Background bg")).length, 3);
+	await pi.dispose();
+});
+
+test("a job that prints a counter shows the time it has left at its pace so far, once that pace has been measured", async (t) => {
 	const realNow = Date.now;
 	let skew = 0;
 	Date.now = () => realNow() + skew;
@@ -48,14 +71,34 @@ test("a job that prints a counter shows the time it has left at its pace so far,
 	skew += 30_000;
 	await until(() => line().includes("retry 1/3"));
 	assert.match(line(), / · ~2m left · retry 1\/3$/);
-	// and other extensions, such as pi-tasklist, can read the longest time left
-	assert.equal((globalThis as any)[Symbol.for("pi-background.left")](), "~2m left");
 	skew += 60_000;
 	assert.match(line(), / · <1m left · retry 1\/3$/);
 	// and once it has run well past that, the estimate was wrong, so it goes
 	skew += 120_000;
 	assert.doesNotMatch(line(), /left/);
 	await pi.dispose();
+});
+
+test("the jobs line shows a job's latest line without its text progress bar", async () => {
+	for (const [printed, shown] of [
+		["batch 19/20 |███████████████████ |", "batch 19/20"],
+		[" 45%|████▌     | 45/100 [00:10<00:12, 4.50it/s]", "45% 45/100 [00:10<00:12, 4.50it/s]"],
+		["12/50 [=====>........................] - ETA: 3s - loss: 0.41", "12/50 - ETA: 3s - loss: 0.41"],
+		["Training ━━━━━━━━━━━━╸━━━━━━━━━━━  45% 0:00:12", "Training 45% 0:00:12"],
+		["[00:00:12] [#####>--------------] 25/100 files", "[00:00:12] 25/100 files"],
+		["<===========--> 85% EXECUTING [12s]", "85% EXECUTING [12s]"],
+		["  0%|          | 0/1954 [00:00<?, ?it/s]", "0% 0/1954 [00:00<?, ?it/s]"],
+		// Brackets, pipes and dots that aren't a bar stay
+		["epoch 3/10 [val] loss 0.41 | acc 0.88 [...]", "epoch 3/10 [val] loss 0.41 | acc 0.88 [...]"],
+	]) {
+		const pi = await bgRun("./scripts/bar.sh", ["Started it."]);
+		writeFileSync(join(pi.cwd, "scripts/bar.sh"), `#!/bin/sh\nprintf '%s\\n' '${printed}'\nsleep 30\n`);
+		chmodSync(join(pi.cwd, "scripts/bar.sh"), 0o755);
+		await pi.session.prompt("run the job");
+		const line = await until(() => pi.ui.widget("background-jobs")?.find((line) => /^⏵ bg1 bar\.sh · \ds · /.test(line)));
+		assert.equal(line!.replace(/^⏵ bg1 bar\.sh · \ds · /, ""), shown);
+		await pi.dispose();
+	}
 });
 
 test("clicking a job in the jobs line opens its output, and clicking the title closes it", async () => {
@@ -147,16 +190,22 @@ test("/bg scrolls output, kills a running job on double-tap x or /bg kill, and r
 	chmodSync(join(pi.cwd, "scripts/lines.sh"), 0o755);
 	chmodSync(join(pi.cwd, "scripts/wait.sh"), 0o755);
 	pi.faux.setResponses([
-		fauxAssistantMessage([fauxToolCall("bg_run", { command: "./scripts/lines.sh" }), fauxToolCall("bg_run", { command: "./scripts/wait.sh" }), fauxToolCall("bg_run", { command: "./scripts/wait.sh" })]),
+		fauxAssistantMessage([fauxToolCall("bg_run", { command: "./scripts/lines.sh" }), fauxToolCall("bg_run", { command: "./scripts/wait.sh", name: "first wait" }), fauxToolCall("bg_run", { command: "./scripts/wait.sh", name: "second wait" })]),
 		fauxAssistantMessage("Started."),
 		fauxAssistantMessage("Done."),
 	]);
 	await pi.session.prompt("run jobs");
 	// bg1 has printed its 40 lines and exited, so its footer has no "x kill"
+	// Several jobs share one line, which a click unfolds into a row per job and another click folds again
+	await until(() => pi.ui.widget("background-jobs")?.[0] === "▸ 2 jobs");
+	const jobsLine = pi.ui.widgets.get("background-jobs");
+	jobsLine.handleMouse({ type: "click", button: "left", x: 2, y: 0 });
 	await until(() => {
 		const lines = pi.ui.widget("background-jobs");
-		return lines?.filter((line) => line.includes("waiting")).length === 2 && !lines.some((line) => line.includes("bg1"));
+		return lines?.[0] === "▾ 2 jobs" && lines.filter((line) => /^ {2}bg[23] (first|second) wait · \ds · waiting$/.test(line)).length === 2;
 	});
+	jobsLine.handleMouse({ type: "click", button: "left", x: 2, y: 0 });
+	assert.deepEqual(pi.ui.widget("background-jobs"), ["▸ 2 jobs"]);
 
 	// Open bg1 (40 lines) and test scrolling + back-to-list -> pick bg2 -> double-tap x to kill
 	const bgCommand = pi.command("/bg bg1");
@@ -178,7 +227,7 @@ test("/bg scrolls output, kills a running job on double-tap x or /bg kill, and r
 	pi.ui.answers.push((options: string[]) => options.find((o) => o.startsWith("bg2")), undefined);
 	viewer.handleInput("\x1b[D");
 	await until(() => pi.ui.dialogs.length === 1);
-	viewer = await until(() => pi.ui.open?.component && plain(pi.ui.open.component.render(100))[1].includes("bg2") ? pi.ui.open.component : undefined);
+	viewer = await until(() => pi.ui.open?.component && plain(pi.ui.open.component.render(100))[1].includes("bg2 first wait") ? pi.ui.open.component : undefined);
 	assert.match(plain(viewer.render(100)).at(-2)!, /x kill · ← list · esc close/);
 
 	// Single x warns without killing; another key cancels; double-tap x kills bg2
