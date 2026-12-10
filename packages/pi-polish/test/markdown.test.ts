@@ -9,22 +9,31 @@ const render = (md: string, width: number) => plain(new Markdown(md, 0, 0, getMa
 
 for (const [width, expected] of [
 	[60, [
-		" Model            Mean score  Notes",
-		"────────────────────────────────────────────────────",
-		" blink-8M              46.71  fast",
-		" potion-base-32M       40.35  a larger static model",
+		"╭─────────────────┬────────────┬───────────────────────╮",
+		"│ Model           │ Mean score │ Notes                 │",
+		"├─────────────────┼────────────┼───────────────────────┤",
+		"│ blink-8M        │      46.71 │ fast                  │",
+		"├─────────────────┼────────────┼───────────────────────┤",
+		"│ potion-base-32M │      40.35 │ a larger static model │",
+		"╰─────────────────┴────────────┴───────────────────────╯",
 	]],
-	// Too wide on one line: headers wrap first, at the bottom so they sit on the rule; numbers stay whole
-	[36, [
-		"                Mean",
-		" Model         score  Notes",
-		"────────────────────────────────────",
-		" blink-8M      46.71  fast",
-		" potion-base-  40.35  a larger",
-		" 32M                  static model",
+	// Too wide on one line: text cells wrap first, then headers, at the bottom so they sit on the rule; numbers stay whole
+	[30, [
+		"╭─────────┬───────┬────────╮",
+		"│         │  Mean │        │",
+		"│ Model   │ score │ Notes  │",
+		"├─────────┼───────┼────────┤",
+		"│ blink-  │ 46.71 │ fast   │",
+		"│ 8M      │       │        │",
+		"├─────────┼───────┼────────┤",
+		"│ potion- │ 40.35 │ a      │",
+		"│ base-   │       │ larger │",
+		"│ 32M     │       │ static │",
+		"│         │       │ model  │",
+		"╰─────────┴───────┴────────╯",
 	]],
 ] as const) {
-	test(`a table is drawn without a grid, its numbers right-aligned and whole, at ${width} columns`, async () => {
+	test(`a table is drawn in a muted rounded grid, its numbers right-aligned and whole, at ${width} columns`, async () => {
 		const pi = await startPi({ extensions: ["packages/pi-polish/extensions/markdown.ts"] });
 		assert.deepEqual(render(TABLE, width), expected);
 		await pi.dispose();

@@ -18,7 +18,7 @@ pi install npm:pi-polish
 - A dot shows each tool's state: pulsing while it runs, grey when done, red when it failed, green for edits.
 - An orange status line shows what Pi is doing, the time and the tokens so far, and a dim line says how long it worked when it's done.
 - `❯` marks your messages and `●` marks Pi's replies.
-- Tables, headings and code blocks in Pi's replies are drawn without grid lines and markdown symbols, so they're easier to read.
+- Tables in Pi's replies get a muted rounded grid with numbers aligned right, and headings and code blocks lose their markdown symbols, so they're easier to read.
 - Pi is asked to change files with its edit and write tools rather than `sed -i`, so changes show as diffs.
 
 ## Compatibility
