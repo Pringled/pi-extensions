@@ -45,6 +45,9 @@ interface Job {
 	ended?: number;
 	lastLine?: string;
 	lastOutput?: number;
+	// Each counter in its output, such as "fetched 200/2000" or "45%", by its label: the share done at the first and latest
+	// reading since it last went back, and how often it went back
+	paces: Map<string, Pace>;
 	// The turn that started the job; jobs from the same turn are reported together
 	group: number;
 	// Started with wake_on, so it may run indefinitely and doesn't hold back the others
@@ -93,7 +96,63 @@ function state(job: Job): string {
 }
 
 function summary(job: Job): string {
-	return `${job.id} [${state(job)}, ${elapsed(job)}] ${job.command}\n  log: ${job.log}`;
+	const eta = timeLeft([job]);
+	return `${job.id} [${state(job)}, ${elapsed(job)}${eta ? `, ${eta} at its pace so far` : ""}] ${job.command}\n  log: ${job.log}`;
+}
+
+// Readings of one counter since it last went back, oldest first, and how often it went back
+type Pace = { readings: { at: number; done: number }[]; resets: number };
+
+/** A counter in a line, such as "epoch 2/4 step 100/400" (read outer to inner) or "45%": its label, the words before it, and the share done. */
+function counterOf(line: string): { label: string; done: number } | undefined {
+	const pairs = [...line.matchAll(/(\d+)\s*\/\s*(\d+)/g)].filter((m) => Number(m[2]) > 1 && Number(m[1]) <= Number(m[2]));
+	const percent = line.match(/(\d+(?:\.\d+)?)\s?%/);
+	const at = pairs.length ? pairs[0].index : percent && Number(percent[1]) <= 100 ? percent.index : undefined;
+	if (at === undefined) return undefined;
+	// Only the words, since a progress bar's blocks and timings before the count change with every update
+	const label = `${line.slice(0, at).replace(/[^a-z]+/gi, " ").trim().toLowerCase()}#${pairs.length}`;
+	// The innermost count is read as halfway through that item, since a script may print "epoch 2/4" as epoch 2 starts or
+	// once it's done, which for a short count is a large difference
+	const done = pairs.length ? pairs.reduceRight((inner, m, i) => (i === pairs.length - 1 ? (Number(m[1]) - 0.5) / Number(m[2]) : (Number(m[1]) - 1 + inner) / Number(m[2])), 0) : Number(percent![1]) / 100;
+	return { label, done };
+}
+
+// A counter that went back more than this often is a loop that repeats, such as retries or a batch count per epoch, not the job's progress
+const MAX_RESETS = 2;
+
+// A pace is only trusted once this much of the work and this much time went by between readings
+const MIN_PROGRESS = 0.02;
+const MIN_PACE_MS = 20_000;
+const MAX_READINGS = 400;
+const OVERRUN_MS = 30_000;
+
+/** The milliseconds a counter has left at its pace over the later half of its readings, which follows a job that slows down
+ * or speeds up, once that half spans enough time and work. */
+function paceLeft(pace: Pace): number | undefined {
+	const latest = pace.readings.at(-1)!;
+	const middle = latest.at - (latest.at - pace.readings[0].at) / 2;
+	const from = [...pace.readings].reverse().find((reading) => reading.at <= middle) ?? pace.readings[0];
+	// A finished counter has nothing left, so a later stage's counter is what counts
+	if (latest.done >= 1 || latest.done - from.done < MIN_PROGRESS || latest.at - from.at < MIN_PACE_MS) return undefined;
+	const ms = ((1 - latest.done) * (latest.at - from.at)) / (latest.done - from.done) - (Date.now() - latest.at);
+	// Running well past its estimate means the estimate was wrong, such as a stage that ended with more to come, so there's none
+	return ms < -OVERRUN_MS ? undefined : Math.max(0, ms);
+}
+
+/** The milliseconds a running job has left: the longest any of its counters has left, since a counter for an inner loop,
+ * such as batches in an epoch, only knows how long its own loop has left. */
+function remaining(job: Job): number | undefined {
+	if (job.status !== "running") return undefined;
+	const times = [...job.paces.values()].filter((pace) => pace.resets < MAX_RESETS).map(paceLeft).filter((ms) => ms !== undefined);
+	return times.length ? Math.max(...times) : undefined;
+}
+
+/** The longest time any of the jobs has left, as shown to the user, such as "~4m left" or "<1m left". */
+function timeLeft(jobs: Job[]): string | undefined {
+	const times = jobs.map(remaining).filter((ms) => ms !== undefined);
+	if (!times.length) return undefined;
+	const ms = Math.max(...times);
+	return ms < 60_000 ? "<1m left" : `~${duration(Math.round(ms / 60_000) * 60_000).replace(/(?<=h)0m$|0s$/, "")} left`;
 }
 
 /** An output line as a terminal would last have shown it: without escape codes or control characters, and a progress bar redrawn with \r in its latest state only. */
@@ -297,6 +356,8 @@ export default function (pi: ExtensionAPI) {
 	const hinted = new Map<string, () => void>();
 	(globalThis as any)[Symbol.for("pi-background.movable")] = hinted;
 	(globalThis as any)[Symbol.for("pi-background.running")] = () => running().length;
+	// The longest time any running job has left at its measured pace, such as "~4m left", for pi-tasklist's heading
+	(globalThis as any)[Symbol.for("pi-background.left")] = () => timeLeft(running());
 	(globalThis as any)[Symbol.for("pi-background.moveKey")] = moveKey;
 	let stopMoveKey = () => {};
 	const jobsWidget = (theme: any, ctx: ExtensionContext) => {
@@ -324,7 +385,8 @@ export default function (pi: ExtensionAPI) {
 					lines = live.map((job) => {
 						const silent = silentFor(job);
 						const detail = silent >= SILENT_AFTER_MS ? ` · no output for ${duration(silent)}` : jobsLine() === "full" && job.lastLine ? ` · ${job.lastLine}` : "";
-						const text = theme.fg("accent", "⏵ ") + theme.fg("toolTitle", `${job.id} ${shownCommand(job.command)}`) + theme.fg("dim", ` · ${elapsed(job)}${detail}`);
+						const eta = timeLeft([job]);
+						const text = theme.fg("accent", "⏵ ") + theme.fg("toolTitle", `${job.id} ${shownCommand(job.command)}`) + theme.fg("dim", ` · ${elapsed(job)}${eta ? ` · ${eta}` : ""}${detail}`);
 						return truncateToWidth(text, width);
 					});
 				} else {
@@ -400,7 +462,7 @@ export default function (pi: ExtensionAPI) {
 		mkdirSync(dir, { recursive: true });
 		const log = join(dir, `${process.pid}-${id}.log`);
 		const out = createWriteStream(log);
-		const job: Job = { id, command, log, started: earlier?.started ?? Date.now(), controller, status: "running", group: turn, watched: Boolean(pattern) };
+		const job: Job = { id, command, log, started: earlier?.started ?? Date.now(), controller, status: "running", group: turn, watched: Boolean(pattern), paces: new Map() };
 		jobs.set(id, job);
 
 		const watch = pattern ? watcher(job, pattern) : undefined;
@@ -419,8 +481,21 @@ export default function (pi: ExtensionAPI) {
 			out.write(d);
 			watch?.(d);
 			job.lastOutput = Date.now();
-			const last = d.toString("utf8").split("\n").map(cleanLine).filter((line) => line.trim()).at(-1)?.trim();
+			const shown = d.toString("utf8").split("\n").map(cleanLine).filter((line) => line.trim());
+			const last = shown.at(-1)?.trim();
 			if (last) job.lastLine = last;
+			for (const counter of shown.map(counterOf)) {
+				if (!counter) continue;
+				const pace = job.paces.get(counter.label);
+				const reading = { at: Date.now(), done: counter.done };
+				// A counter that goes back starts over, such as the same step run again, so its pace does too
+				if (pace && counter.done >= pace.readings.at(-1)!.done) {
+					pace.readings.push(reading);
+					// A job that prints thousands of updates keeps every other one, which leaves the pace the same
+					if (pace.readings.length > MAX_READINGS) pace.readings = pace.readings.filter((_, i) => i % 2 === 0 || i === pace.readings.length - 1);
+				}
+				else job.paces.set(counter.label, { readings: [reading], resets: pace ? pace.resets + 1 : 0 });
+			}
 		};
 		if (earlier?.output.length) {
 			onData(earlier.output);

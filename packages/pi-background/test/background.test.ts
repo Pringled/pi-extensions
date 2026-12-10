@@ -31,6 +31,33 @@ test("a bg_run job shows in the jobs line while it runs and wakes Pi with its re
 	await pi.dispose();
 });
 
+test("a job that prints a counter shows the time it has left at its pace so far, once that pace has been measured, and shares it", async (t) => {
+	const realNow = Date.now;
+	let skew = 0;
+	Date.now = () => realNow() + skew;
+	t.after(() => (Date.now = realNow));
+	const pi = await bgRun("./scripts/count.sh", ["Started it."]);
+	writeFileSync(join(pi.cwd, "scripts/count.sh"), "#!/bin/sh\necho fetched 1/10\nsleep 0.5\necho fetched 3/10\nfor i in 1 2 3; do echo retry 1/3; done\nsleep 30\n");
+	chmodSync(join(pi.cwd, "scripts/count.sh"), 0o755);
+	await pi.session.prompt("run the job");
+	const line = () => pi.ui.widget("background-jobs")?.[0] ?? "";
+	await until(() => line().includes("fetched 1/10"));
+	assert.doesNotMatch(line(), /left/);
+	// 20% more of the work in 30 seconds leaves 70% for about 105 seconds. A counter that keeps restarting, such as retries,
+	// isn't the job's progress, so it doesn't count
+	skew += 30_000;
+	await until(() => line().includes("retry 1/3"));
+	assert.match(line(), / · ~2m left · retry 1\/3$/);
+	// and other extensions, such as pi-tasklist, can read the longest time left
+	assert.equal((globalThis as any)[Symbol.for("pi-background.left")](), "~2m left");
+	skew += 60_000;
+	assert.match(line(), / · <1m left · retry 1\/3$/);
+	// and once it has run well past that, the estimate was wrong, so it goes
+	skew += 120_000;
+	assert.doesNotMatch(line(), /left/);
+	await pi.dispose();
+});
+
 test("clicking a job in the jobs line opens its output, and clicking the title closes it", async () => {
 	const pi = await bgRun("./scripts/job.sh", ["Started it.", "It finished."]);
 	await pi.session.prompt("run the job");

@@ -5,7 +5,7 @@ Set Height 760
 Set PlaybackSpeed 1.5
 
 Hide
-Type "cd $DEMO_HOME/stats && clear && exec $PI_PREFIX env HOME=$DEMO_HOME pi $PI_FLAGS 2>/dev/null"
+Type "cd $DEMO_HOME/stats && clear && exec $CLICK $PI_PREFIX env HOME=$DEMO_HOME pi $PI_FLAGS 2>/dev/null"
 Enter
 Sleep 4s
 Show
@@ -15,10 +15,20 @@ Type@20ms "Find the fastest way to compute variance in stats.py: make a todo lis
 Sleep 500ms
 Enter
 Wait+Screen@240s /Tasks .* [2-4]\/[4-6]/
-Sleep 1s
-Type@60ms "/tasks"
-Sleep 300ms
-Enter
+# click.py lets the tape click: ctrl+g, some text and ctrl+g again clicks that text on screen. The switch at the end of the
+# heading folds the list, shows it again and opens the card
+Sleep 1500ms
+Ctrl+G
+Type "−"
+Ctrl+G
+Sleep 2500ms
+Ctrl+G
+Type "≡"
+Ctrl+G
+Sleep 2000ms
+Ctrl+G
+Type "□"
+Ctrl+G
 Sleep 5s
 Escape
 Wait+Screen@240s /Worked for/
