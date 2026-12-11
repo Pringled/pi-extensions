@@ -53,3 +53,13 @@ test("a reply that isn't a short one-line prompt isn't suggested", async () => {
 		await pi.dispose();
 	}
 });
+
+test("no prompt is suggested while pi-goal-loop has a goal", async (t) => {
+	(globalThis as any)[Symbol.for("pi-goal-loop.active")] = () => true;
+	t.after(() => delete (globalThis as any)[Symbol.for("pi-goal-loop.active")]);
+	const pi = await startPi({ extensions: ["packages/pi-next-prompt/extensions/next-prompt.ts"], editor, replies: [fauxAssistantMessage("Shall I add tests?"), fauxAssistantMessage("yes")] });
+	await pi.session.prompt("refactor it");
+	await new Promise((r) => setTimeout(r, 20));
+	assert.equal(pi.faux.getPendingResponseCount(), 1);
+	await pi.dispose();
+});

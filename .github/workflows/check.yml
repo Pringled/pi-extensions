@@ -26,4 +26,4 @@ jobs:
       - name: Typecheck
         run: npx tsc -p .
       - name: Test
-        run: node --test --test-force-exit "packages/*/test/*.test.ts"
+        run: node --test --test-force-exit "packages/*/test/*.test.ts" "test/*.test.ts"
