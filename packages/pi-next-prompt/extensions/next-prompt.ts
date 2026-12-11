@@ -32,6 +32,8 @@ export default function (pi: ExtensionAPI) {
 		const reply = event.messages.at(-1);
 		if (ctx.mode !== "tui" || !ctx.model || reply?.role !== "assistant" || reply.stopReason !== "stop") return;
 		if (ctx.hasPendingMessages()) return;
+		// While pi-goal-loop has a goal, its check decides what Pi does next
+		if ((globalThis as any)[Symbol.for("pi-goal-loop.active")]?.()) return;
 
 		const controller = new AbortController();
 		pending = controller;

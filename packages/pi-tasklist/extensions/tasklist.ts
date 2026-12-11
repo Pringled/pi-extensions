@@ -53,7 +53,7 @@ function items(theme: Theme, todos: Todo[], width: number, since?: number, unfol
 		...pending.slice(0, pending.length - more).map((todo, i) => ({ text: `${theme.fg("dim", MARKS.pending)} ${todo.content}`, fold: i >= PENDING_SHOWN && pending.length > PENDING_SHOWN ? ("more" as const) : undefined })),
 		...(more ? [{ text: theme.fg("dim", `${MARKS.pending} ${more} more`), fold: "more" as const }] : []),
 	];
-	return rows.map((row, i) => ({ ...row, text: truncateToWidth(theme.fg("dim", i === rows.length - 1 ? "  └─ " : "  ├─ ") + row.text, width) }));
+	return rows.map((row, i) => ({ ...row, text: truncateToWidth(theme.fg("dim", i === rows.length - 1 ? "  └ " : "  ├ ") + row.text, width) }));
 }
 
 function heading(theme: Theme, todos: Todo[]) {
