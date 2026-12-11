@@ -170,6 +170,12 @@ function remaining(job: Job): number | undefined {
 	return times.length ? Math.max(...times) : undefined;
 }
 
+/** The share of a running job that's done, by its outer counter, which is the least done of them; undefined without a counter. */
+function doneShare(job: Job): number | undefined {
+	const done = [...job.paces.values()].filter((pace) => pace.resets < MAX_RESETS).map((pace) => pace.readings.at(-1)!.done);
+	return done.length ? Math.min(...done) : undefined;
+}
+
 /** The longest time any of the jobs has left, as shown to the user, such as "~4m left" or "<1m left". */
 function timeLeft(jobs: Job[]): string | undefined {
 	const times = jobs.map(remaining).filter((ms) => ms !== undefined);
@@ -391,14 +397,22 @@ export default function (pi: ExtensionAPI) {
 	// The widget is set once per session and redrawn in place: setting it again would move it below the widgets other
 	// extensions added since, while running jobs belong at the top, next to what Pi is doing now
 	let redrawJobs = () => {};
+	// With Pi's own "terminal": { "showTerminalProgress": true }, Pi shows a spinner on the terminal tab while it works. While
+	// it waits for you, the tab shows how far jobs with a counter have got instead, by the least done one
+	let tabProgress = () => {};
 	let ticker: NodeJS.Timeout | undefined;
 	const showJobs = () => {
-		if (running().length > 0) ticker ??= setInterval(() => redrawJobs(), 1000);
+		if (running().length > 0)
+			ticker ??= setInterval(() => {
+				redrawJobs();
+				tabProgress();
+			}, 1000);
 		else {
 			clearInterval(ticker);
 			ticker = undefined;
 		}
 		redrawJobs();
+		tabProgress();
 	};
 	// Running bash commands that the move shortcut can push to the background now, by tool call id, once they have run for
 	// HINT_AFTER_MS. Shared so pi-polish can show the hint under the command's row instead of in the jobs line.
@@ -1007,6 +1021,20 @@ export default function (pi: ExtensionAPI) {
 				redrawJobs = () => tui.requestRender();
 				return jobsWidget(theme, ctx);
 			});
+			let shown = false;
+			tabProgress = () => {
+				const done = running().map(doneShare).filter((share) => share !== undefined);
+				const on = (pi.getSettings() as { terminal?: { showTerminalProgress?: boolean } }).terminal?.showTerminalProgress === true;
+				// While Pi works, its spinner owns the tab
+				if (!ctx.isIdle()) shown = false;
+				else if (on && done.length) {
+					process.stdout.write(`\x1b]9;4;1;${Math.floor(Math.min(...done) * 100)}\x07`);
+					shown = true;
+				} else if (shown) {
+					process.stdout.write("\x1b]9;4;0\x07");
+					shown = false;
+				}
+			};
 			stopMoveKey();
 			stopMoveKey = ctx.ui.onTerminalInput((data) => {
 				const key = moveKey();
@@ -1049,6 +1077,8 @@ export default function (pi: ExtensionAPI) {
 
 	pi.on("session_shutdown", async () => {
 		clearInterval(ticker);
+		// Its ctx goes stale with the session, and the jobs it aborts below still end after that
+		tabProgress = () => {};
 		for (const timer of holds.values()) clearTimeout(timer);
 		holds.clear();
 		for (const job of jobs.values()) {

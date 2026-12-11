@@ -40,9 +40,11 @@ for (const [width, expected] of [
 	});
 }
 
-test("a table too wide to fit keeps Pi's own fallback; ### headings lose their hashes and code its fences", async () => {
+test("a table too wide to fit keeps Pi's own fallback, a missing number still aligns right; ### headings lose their hashes and code its fences", async () => {
 	const pi = await startPi({ extensions: ["packages/pi-polish/extensions/markdown.ts"] });
 	assert.equal(render(TABLE, 20)[0], "┌────────┬────┬────┐");
+	// A missing value such as "–" doesn't stop a column of numbers aligning right
+	assert.deepEqual(render("| Run | Loss |\n|---|---|\n| a | 0.48 |\n| b | – |", 40).filter((l) => l.startsWith("│ ")).slice(1), ["│ a   │ 0.48 │", "│ b   │    – │"]);
 	assert.deepEqual(render("### What changed\n\n```python\nx = 1\n```\n\nDone.", 40), ["What changed", "", "  x = 1", "", "Done."]);
 	await pi.dispose();
 });
