@@ -6,6 +6,8 @@ const patched = Symbol.for("pi-polish.markdown");
 const uiTheme = Symbol.for("pi-polish.markdownTheme");
 // A cell that is only a number, such as 42, -3.5, 1,234, $12, 98%, 1.2k or 30ms, which a table aligns right
 const NUMBER = /^[-+]?[$€£]?\d[\d,.]*\s?(%|[kKMBx]|ms|s)?$/;
+// A cell that stands for a missing value, which doesn't stop a column of numbers aligning right
+const MISSING = /^([-–—?]|n\/?a|none|null|nan)$/i;
 const plain = (s: string) => s.replace(/\x1b\[[0-9;]*m/g, "").trim();
 // Text breaks after spaces and hyphens, so blink-8M wraps as blink- / 8M
 const pieces = (s: string) => s.split(/(?<=[ -])/);
@@ -35,7 +37,8 @@ function table(md: any, theme: any, token: any, width: number, styleContext: any
 	const cell = (c: any): string => md.renderInlineTokens(c.tokens ?? [], styleContext);
 	const head: string[] = token.header.map(cell);
 	const rows: string[][] = token.rows.map((r: any[]) => r.map(cell));
-	const right = head.map((_, i) => token.align[i] === "right" || rows.every((r) => !plain(r[i] ?? "") || NUMBER.test(plain(r[i] ?? ""))));
+	const numeric = (s: string) => !s || NUMBER.test(s) || MISSING.test(s);
+	const right = head.map((_, i) => token.align[i] === "right" || rows.every((r) => numeric(plain(r[i] ?? ""))));
 	// Each column takes its width plus " │ " between columns and "│ " and " │" at the edges
 	const total = (w: number[]) => w.reduce((a, b) => a + b, 0) + 3 * w.length + 1;
 	const body = (i: number) => Math.max(0, ...rows.map((r) => visibleWidth(r[i] ?? "")));
