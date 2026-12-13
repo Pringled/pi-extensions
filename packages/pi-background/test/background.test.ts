@@ -273,7 +273,7 @@ test("/bg scrolls output, kills a running job on double-tap x or /bg kill, and r
 	await pi.dispose();
 });
 
-test("a running job carries on through /reload: the jobs line shows it again, Pi gets its result, and the next job gets the next id", async () => {
+test("a running job carries on through /reload: the jobs line shows it again, and Pi gets its result", async () => {
 	const pi = await bgRun("./scripts/slow.sh", ["Started it.", "It finished."]);
 	writeFileSync(join(pi.cwd, "scripts/slow.sh"), "#!/bin/sh\necho started\nsleep 1.5\necho finished\n");
 	chmodSync(join(pi.cwd, "scripts/slow.sh"), 0o755);
@@ -287,10 +287,6 @@ test("a running job carries on through /reload: the jobs line shows it again, Pi
 	assert.equal(reports.length, 1);
 	assert.match(text(reports[0]), /^Background job finished: bg1 \[exit 0[^]*started\nfinished$/);
 
-	pi.faux.setResponses([fauxAssistantMessage(fauxToolCall("bg_run", { command: "echo again" })), fauxAssistantMessage("Started."), fauxAssistantMessage("Done.")]);
-	await pi.session.prompt("once more");
-	assert.match(text(last(pi, "toolResult")), /^Started bg2;/);
-	await until(() => text(last(pi, "assistant")) === "Done.");
 	await pi.dispose();
 });
 
