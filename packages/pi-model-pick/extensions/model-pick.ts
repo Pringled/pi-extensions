@@ -79,6 +79,14 @@ export default function (pi: ExtensionAPI) {
 		}
 	});
 
+	// Returns whether the model is now a favorite
+	function toggleFavorite(k: string): boolean {
+		const added = !state.favorites.includes(k);
+		state.favorites = added ? [...state.favorites, k] : state.favorites.filter((f) => f !== k);
+		saveState(state);
+		return added;
+	}
+
 	function buildRows(available: Model<Api>[], query: string): Row[] {
 		const byKey = new Map(available.map((m) => [key(m), m]));
 		const favSet = new Set(state.favorites);
@@ -196,7 +204,7 @@ export default function (pi: ExtensionAPI) {
 					container.addChild(new Spacer(1));
 					container.addChild(listContainer);
 					container.addChild(new Spacer(1));
-					container.addChild(new Text(theme.fg("dim", "type to search • ↑↓ navigate • enter select • esc cancel"), 0, 0));
+					container.addChild(new Text(theme.fg("dim", "type to search • ↑↓ navigate • tab favorite • enter select • esc cancel"), 0, 0));
 					container.addChild(new Text(border, 0, 0));
 					return container.render(width);
 				},
@@ -220,6 +228,13 @@ export default function (pi: ExtensionAPI) {
 					}
 					if (kb.matches(data, "tui.select.cancel")) {
 						done(null);
+						return;
+					}
+					if (kb.matches(data, "tui.input.tab")) {
+						if (!selectedKey) return;
+						toggleFavorite(selectedKey);
+						rebuild();
+						tui.requestRender();
 						return;
 					}
 					searchInput.handleInput(data);
@@ -255,14 +270,7 @@ export default function (pi: ExtensionAPI) {
 				return;
 			}
 			const k = key(ctx.model);
-			if (state.favorites.includes(k)) {
-				state.favorites = state.favorites.filter((f) => f !== k);
-				ctx.ui.notify(`Removed ${k} from favorites`, "info");
-			} else {
-				state.favorites = [...state.favorites, k];
-				ctx.ui.notify(`Added ${k} to favorites`, "info");
-			}
-			saveState(state);
+			ctx.ui.notify(toggleFavorite(k) ? `Added ${k} to favorites` : `Removed ${k} from favorites`, "info");
 		},
 	});
 
