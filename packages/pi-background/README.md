@@ -19,6 +19,7 @@ pi install npm:pi-background
 - With Pi's `"terminal": { "showTerminalProgress": true }` setting, the terminal tab shows that progress as a bar while Pi waits for you, in terminals that support it such as Ghostty and Windows Terminal.
 - Pi can wait for a specific line, such as a dev server's `listening on`, without checking again and again.
 - Jobs started together are reported together, so Pi answers once when the last one finishes instead of after each.
+- Jobs keep running through `/reload`, so you can update or change extensions without losing them. Quitting Pi or switching sessions stops them.
 - A shell command still running after 2 minutes moves to the background by itself, so it never holds up the turn. `ctrl+b` moves one sooner.
 - In `pi -p` and `--mode json`, Pi waits for running jobs and reads their results before it exits. `--mode rpc` waits too when the process that starts it sets `PI_BACKGROUND_SETTLE_WAIT=1`, for hosts such as Open WebUI that end the turn on the first settle.
 
