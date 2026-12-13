@@ -145,6 +145,28 @@ test("finished items keep their result and Pi keeps a summary, which Pi sees on 
 	await pi.dispose();
 });
 
+test("on the card, a long goal fills the rows beside the list and ends in an ellipsis", async (t) => {
+	const condition = Array.from({ length: 100 }, (_, i) => `idea${i}`).join(" ");
+	(globalThis as any)[Symbol.for("pi-goal-loop.goal")] = () => ({ condition, usage: "1m" });
+	t.after(() => delete (globalThis as any)[Symbol.for("pi-goal-loop.goal")]);
+	const pi = await startPi({ extensions, replies: [write(...Array.from({ length: 12 }, (_, i): [string, string] => [`Step ${i}`, i ? "pending" : "in_progress"]))] });
+	await pi.session.prompt("go");
+	pi.ui.widgets.get("tasklist").handleMouse({ type: "click", button: "left", x: 98, y: 0 });
+	const view = await until(() => pi.ui.open?.component);
+	const right = plain(view.render(100)).slice(2, 14).map((line: string) => line.split("│")[2].trim());
+	// 12 rows: the heading, 10 lines of the goal and its usage
+	assert.equal(right[0], "Goal");
+	assert.ok(right[10].startsWith("idea") && right[10].endsWith("…"), right[10]);
+	assert.equal(right[11], "1m");
+	assert.ok(right.slice(1, 11).join(" ").length > 400);
+	// A short goal is shown whole
+	(globalThis as any)[Symbol.for("pi-goal-loop.goal")] = () => ({ condition: "make it faster", usage: "1m" });
+	assert.deepEqual(plain(view.render(100)).slice(2, 5).map((line: string) => line.split("│")[2].trim()), ["Goal", "make it faster", "1m"]);
+	view.handleInput("\x1b");
+	await until(() => pi.ui.widget("tasklist"));
+	await pi.dispose();
+});
+
 test("while pi-goal-loop has a goal set, Pi is asked for a list, the user's questions don't make it stale, and finished items stay, also when a new list or a restart leaves them out", async (t) => {
 	(globalThis as any)[Symbol.for("pi-goal-loop.active")] = () => true;
 	t.after(() => delete (globalThis as any)[Symbol.for("pi-goal-loop.active")]);

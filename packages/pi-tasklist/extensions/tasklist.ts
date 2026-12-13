@@ -30,8 +30,9 @@ const current = (todos: Todo[]) => todos.find((todo) => todo.status === "in_prog
 const BAR = 16;
 // Results without a summary leave the card half empty, so Pi is asked for one
 const NO_SUMMARY = "No summary yet: add one in your next update, with where the work stands and what's next.";
-// A long goal, such as one with a list of ideas, is cut short on the card; the goal line above the input unfolds all of it
-const GOAL_CHARS = 240;
+// A long goal, such as one with a list of ideas, is cut to the height of the list beside it, but never below this many
+// lines; the goal line above the input unfolds all of it
+const GOAL_LINES = 4;
 // A list Pi hasn't touched for this many prompts is left over from earlier work, so it goes
 const STALE_PROMPTS = 2;
 
@@ -86,9 +87,15 @@ const switchFor = (theme: Theme, open: boolean, current: string) => buttons(them
 // Pi may write the summary over several lines
 const lines = (text: string, width: number) => text.split("\n").flatMap((line) => wrapTextWithAnsi(line, Math.max(10, width)));
 
+type Section = { title: string; text: string; foot?: string; cut?: boolean };
+
+// Keeps the first n lines, with an ellipsis on the last one if any were left out
+const cutTo = (body: string[], n: number, room: number) =>
+	body.length <= n ? body : n <= 0 ? [] : [...body.slice(0, n - 1), `${truncateToWidth(body[n - 1], Math.max(1, room - 1), "")}…`];
+
 // The card: every item with its result on the left, and beside it Pi's summary and the goal, if pi-goal-loop has one set.
 // In a narrow terminal those go above the list instead
-function card(theme: Theme, todos: Todo[], sections: { title: string; text: string }[], width: number, since?: number) {
+function card(theme: Theme, todos: Todo[], sections: Section[], width: number, since?: number) {
 	const wide = sections.length > 0 && width >= 80;
 	const left = wide ? Math.floor(width * 0.52) : width;
 	const list = todos.flatMap((todo) => {
@@ -99,9 +106,16 @@ function card(theme: Theme, todos: Todo[], sections: { title: string; text: stri
 			...(todo.result ? lines(todo.result, left - 6).map((line) => "     " + theme.fg("dim", line)) : []),
 		];
 	});
-	const side = (room: number) => sections.flatMap(({ title, text }, i) => [...(i ? [""] : []), theme.fg("toolTitle", title), ...lines(text, room).map((line) => theme.fg("muted", line))]);
-	if (!wide) return sections.length ? [...side(width - 2).map((line) => " " + line), "", ...list] : list;
-	const right = side(width - left - 3);
+	const side = (room: number, fit: number) =>
+		sections.flatMap(({ title, text, foot, cut }, i) => {
+			const body = lines(text, room);
+			const shown = [...(cut ? cutTo(body, fit, room) : body), ...(foot ? [foot] : [])];
+			return [...(i ? [""] : []), theme.fg("toolTitle", title), ...shown.map((line) => theme.fg("muted", line))];
+		});
+	if (!wide) return sections.length ? [...side(width - 2, GOAL_LINES).map((line) => " " + line), "", ...list] : list;
+	// Beside the list, a cut section gets the rows the other sections leave free
+	const room = width - left - 3;
+	const right = side(room, Math.max(GOAL_LINES, list.length - side(room, 0).length));
 	return Array.from({ length: Math.max(list.length, right.length) }, (_, i) => {
 		const row = truncateToWidth(list[i] ?? "", left);
 		// Reset, so a bold item wrapped over lines doesn't carry into the right column
@@ -174,7 +188,7 @@ export default function (pi: ExtensionAPI) {
 					render(width: number) {
 						cardWidth = width;
 						const goalNow = goal();
-						const sections = [...(goalNow ? [{ title: "Goal", text: `${goalNow.condition.length > GOAL_CHARS ? `${goalNow.condition.replace(/\s+/g, " ").slice(0, GOAL_CHARS)}…` : goalNow.condition}\n${goalNow.usage}` }] : []), ...(summary ? [{ title: "Summary", text: summary }] : [])];
+						const sections = [...(goalNow ? [{ title: "Goal", text: goalNow.condition, foot: goalNow.usage, cut: true }] : []), ...(summary ? [{ title: "Summary", text: summary }] : [])];
 						const inner = width - 4;
 						const body = card(theme, todos, sections, inner, since);
 						top = Math.min(top, Math.max(0, body.length - page()));
