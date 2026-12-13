@@ -16,8 +16,13 @@ test("/pick lists favorites and recents first, filters as you type and switches 
 
 	const picking = pi.command("/pick");
 	const picker = await until(() => pi.ui.open?.component);
-	const rows = plain(picker.render(80)).filter((line) => line.startsWith("── ") || line.startsWith("  ") || line.startsWith("→"));
-	assert.deepEqual(rows.map((line) => line.replace(/ \[faux\].*/, "")), ["── Favorites ──", "  alpha", "── Recent ──", "→ gamma", "── All ──", "  beta", "  delta"]);
+	const names = () => plain(picker.render(80)).filter((line) => /^(── |  |→)/.test(line)).map((line) => line.replace(/ \[faux\].*/, ""));
+	assert.deepEqual(names(), ["── Favorites ──", "  alpha", "── Recent ──", "→ gamma", "── All ──", "  beta", "  delta"]);
+	// Tab adds the selected model to favorites and a second tab removes it, without closing the picker
+	picker.handleInput("\t");
+	assert.deepEqual(names().slice(0, 3), ["── Favorites ──", "  alpha", "→ gamma"]);
+	picker.handleInput("\t");
+	assert.deepEqual(names().slice(0, 4), ["── Favorites ──", "  alpha", "── Recent ──", "→ gamma"]);
 
 	for (const key of "del") picker.handleInput(key);
 	assert.ok(plain(picker.render(80)).some((line) => line.startsWith("→ delta")));

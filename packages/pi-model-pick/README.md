@@ -14,7 +14,7 @@ pi install npm:pi-model-pick
 ## Usage
 
 - `/pick` or `ctrl+shift+m` opens the picker: favorites first, then the last 8 models you used, then all models. Type to filter.
-- `/fav` stars or unstars the current model.
+- `tab` in the picker adds the highlighted model to your favorites or removes it; `/fav` does the same for the current model.
 
 Favorites and recents are kept in `~/.pi/agent/model-picker-state.json`. Pi's own `/model` picker stays available.
 
