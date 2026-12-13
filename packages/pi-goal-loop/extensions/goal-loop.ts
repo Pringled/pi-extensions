@@ -124,6 +124,8 @@ export default function (pi: ExtensionAPI) {
 		checking?.abort();
 		goal = undefined;
 		quiet = 0;
+		// A background agent started from a copy of this session inherits its goal, and must not be sent back to work on it
+		if (!ctx.hasUI) return;
 		for (const entry of ctx.sessionManager.getBranch()) if (entry.type === "custom" && entry.customType === "goal") goal = (entry.data as Goal | null) ?? undefined;
 		// A goal saved by an earlier version, which counted tokens instead, counts cost and time from now
 		if (goal) {

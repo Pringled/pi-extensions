@@ -164,3 +164,15 @@ test("a message from the user while a check runs makes that check out of date, s
 	assert.deepEqual(goalMessages(pi), ["Goal: both halves are done", "Goal met: both halves are done."]);
 	await pi.dispose();
 });
+
+test("a background agent started from a copy of a session with a goal doesn't take the goal over, and ends cleanly", async () => {
+	// Without the fix, the second reply would be the goal check's and the third Pi's, sent back to work
+	const pi = await startPi({ extensions, mode: "json", replies: [fauxAssistantMessage("Here is my report."), fauxAssistantMessage("NOT MET: more to do."), fauxAssistantMessage("Back at it.")] });
+	pi.session.sessionManager.appendCustomEntry("goal", { condition: "the parent's goal", turns: 0, maxTurns: 20, cost: 0, since: Date.now() });
+	await pi.session.reload();
+	await pi.session.prompt("review the branch");
+	await new Promise((resolve) => setTimeout(resolve, 500));
+	assert.deepEqual(goalMessages(pi), []);
+	assert.equal(pi.faux.getPendingResponseCount(), 2);
+	await pi.dispose();
+});
