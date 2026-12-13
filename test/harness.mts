@@ -172,7 +172,8 @@ export async function startPi({ extensions, replies = [], mode = "tui", settings
 		},
 		/** Quits as Pi does, telling extensions first so they can stop what they started, and fails if an extension threw meanwhile, which Pi only logs */
 		dispose: async () => {
-			await runner.emit({ type: "session_shutdown", reason: "quit" });
+			// The current runner, which /reload replaces
+			await session.extensionRunner.emit({ type: "session_shutdown", reason: "quit" });
 			session.dispose();
 			if (errors.length) throw new Error(`Extension error: ${JSON.stringify(errors[0], null, 2)}`);
 		},

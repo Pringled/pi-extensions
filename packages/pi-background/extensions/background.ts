@@ -75,7 +75,39 @@ interface Job {
 	group: number;
 	// Started with wake_on, so it may run indefinitely and doesn't hold back the others
 	watched: boolean;
+	// Run by Pi's own bash, in this process, so it can carry on through a /reload; one run through another extension's
+	// bash, such as a sandbox's, stops with that extension
+	local: boolean;
+	// Ended, with its report waiting for the log to close
+	reporting?: boolean;
+	// The copy of the extension the job reports to, which /reload replaces
+	host: Host;
 }
+
+/** What a job calls on the extension that runs it, swapped for the new copy's on /reload. */
+interface Host {
+	wake(content: string, details: Report): void;
+	report(job: Job, content: string, details: Report): void;
+	changed(): void;
+}
+
+// /reload loads a new copy of the extension; the old one leaves its jobs here, and the new one takes them over. The
+// version guards against a copy that keeps jobs differently: it stops them instead, as before this existed
+const HANDOVER = Symbol.for("pi-background.handover");
+const HANDOVER_VERSION = 1;
+interface Handover {
+	version: number;
+	jobs: Job[];
+	unshown: [number, Report[]][];
+	// What the jobs called while no copy was loaded, for the new one to do
+	queued: ((host: Host) => void)[];
+	// Stops the jobs, for when no copy takes them over, such as when the extension was removed
+	abandon: () => void;
+	// Called by the copy that takes them over, so nothing stops them any more
+	release: () => void;
+}
+// Long enough for Pi to load every extension again
+const HANDOVER_WAIT_MS = 60_000;
 
 /** Reads up to the last lines from the final TAIL_BYTES of a log file without loading the whole file. */
 function tail(path: string, lines: number): string {
@@ -287,8 +319,6 @@ export default function (pi: ExtensionAPI) {
 	// which for a long run left results hours late and woke Pi once per stale message when the run ended.
 	// triggerWakes counts those that ask for a turn, so a non-interactive run knows one is queued for it
 	let triggerWakes = 0;
-	// Jobs that have ended but not reported yet: the report waits for the log to close, so the exit wait must too
-	let ending = 0;
 	const wake = (content: string, details: Report, triggerTurn = true, display = true) => {
 		if (triggerTurn) triggerWakes++;
 		return pi.sendMessage({ customType: "background-job", content, display, details }, { triggerTurn, deliverAs: "steer" });
@@ -306,16 +336,28 @@ export default function (pi: ExtensionAPI) {
 	// Jobs that exited 0 while others from their request still ran: Pi gets each result, but the chat shows them all
 	// on one row, with the next report from that request that it shows
 	const unshown = new Map<number, Report[]>();
-	const withUnshown = (job: Job, details: Report): Report => {
-		const earlier = unshown.get(job.group);
-		unshown.delete(job.group);
+	const withUnshown = (group: number, details: Report): Report => {
+		const earlier = unshown.get(group);
+		unshown.delete(group);
 		return earlier ? { ...details, earlier } : details;
 	};
-	const runningInGroup = (job: Job) =>
-		[...jobs.values()].filter((other) => other !== job && other.group === job.group && other.status === "running" && !other.watched);
+	const runningInGroup = (group: number) => [...jobs.values()].filter((other) => other.group === group && other.status === "running" && !other.watched);
+	const hold = (group: number) => {
+		if (holds.has(group)) return;
+		holds.set(group, setTimeout(() => {
+			holds.delete(group);
+			const still = runningInGroup(group);
+			if (still.length === 0) return;
+			wake(`Background jobs from the same request are still running after ${GROUP_HOLD_MS / 60_000} minutes: ${still.map((other) => other.id).join(", ")}. The results of the ones that finished are above; you'll get a message when each of these finishes.`, withUnshown(group, {
+				headline: `${still.map((other) => other.id).join(", ")} still running`,
+				last: "",
+				error: false,
+			}));
+		}, GROUP_HOLD_MS));
+	};
 	const report = (job: Job, content: string, details: Report) => {
-		const others = job.watched ? [] : runningInGroup(job);
-		if (others.length === 0 || details.error || job.status === "killed") details = withUnshown(job, details);
+		const others = job.watched ? [] : runningInGroup(job.group);
+		if (others.length === 0 || details.error || job.status === "killed") details = withUnshown(job.group, details);
 		// Only Pi stops jobs, with bg_kill, so it already knows; the message is added without waking it again
 		if (job.status === "killed") {
 			if (others.length === 0) {
@@ -332,17 +374,7 @@ export default function (pi: ExtensionAPI) {
 		}
 		unshown.set(job.group, [...(unshown.get(job.group) ?? []), details]);
 		wake(`${content}\n(Still running from the same request: ${others.map((other) => other.id).join(", ")}; you'll be woken when they finish.)`, details, false, false);
-		if (holds.has(job.group)) return;
-		holds.set(job.group, setTimeout(() => {
-			holds.delete(job.group);
-			const still = runningInGroup(job);
-			if (still.length === 0) return;
-			wake(`Background jobs from the same request are still running after ${GROUP_HOLD_MS / 60_000} minutes: ${still.map((other) => other.id).join(", ")}. The results of the ones that finished are above; you'll get a message when each of these finishes.`, withUnshown(job, {
-				headline: `${still.map((other) => other.id).join(", ")} still running`,
-				last: "",
-				error: false,
-			}));
-		}, GROUP_HOLD_MS));
+		hold(job.group);
 	};
 
 	// Wakes the agent with output lines matching pattern, batched per second and capped per job
@@ -357,7 +389,7 @@ export default function (pi: ExtensionAPI) {
 			if (job.status !== "running") return;
 			wakes++;
 			const capped = wakes === MAX_WAKES ? `\n(Reached ${MAX_WAKES} wake-ups; further matches are ignored, use bg_status to check.)` : "";
-			wake(`Background job ${job.id} output matched /${pattern.source}/ (still running):\n${pending.slice(-TAIL_LINES).join("\n")}${capped}`, {
+			job.host.wake(`Background job ${job.id} output matched /${pattern.source}/ (still running):\n${pending.slice(-TAIL_LINES).join("\n")}${capped}`, {
 				headline: `${job.id} matched /${pattern.source}/`,
 				last: pending[pending.length - 1] ?? "",
 				error: false,
@@ -413,6 +445,15 @@ export default function (pi: ExtensionAPI) {
 		}
 		redrawJobs();
 		tabProgress();
+	};
+	const host: Host = {
+		wake: (content, details) => void wake(content, details),
+		report: (job, content, details) => {
+			// A kill from session shutdown has no session left to notify
+			if (job.status === "killed" && !jobs.has(job.id)) return;
+			report(job, content, details);
+		},
+		changed: showJobs,
 	};
 	// Running bash commands that the move shortcut can push to the background now, by tool call id, once they have run for
 	// HINT_AFTER_MS. Shared so pi-polish can show the hint under the command's row instead of in the jobs line.
@@ -574,6 +615,7 @@ export default function (pi: ExtensionAPI) {
 		pattern: RegExp | undefined,
 		controller: AbortController,
 		run: (onData: (d: Buffer) => void) => Promise<{ exitCode: number | null }>,
+		local: boolean,
 		earlier?: { started: number; output: Buffer; lastOutput?: number },
 	) => {
 		const id = `bg${next++}`;
@@ -581,7 +623,7 @@ export default function (pi: ExtensionAPI) {
 		mkdirSync(dir, { recursive: true });
 		const log = join(dir, `${process.pid}-${id}.log`);
 		const out = createWriteStream(log);
-		const job: Job = { id, command, log, started: earlier?.started ?? Date.now(), controller, status: "running", group: request, watched: Boolean(pattern), paces: new Map() };
+		const job: Job = { id, command, log, started: earlier?.started ?? Date.now(), controller, status: "running", group: request, watched: Boolean(pattern), paces: new Map(), local, host };
 		jobs.set(id, job);
 
 		const watch = pattern ? watcher(job, pattern) : undefined;
@@ -589,7 +631,7 @@ export default function (pi: ExtensionAPI) {
 		// Pi is woken once per quiet spell; output starts the count again
 		const silence = setTimeout(() => {
 			const quiet = `${SILENT_AFTER_MS / 60_000} minutes`;
-			wake(`Background job ${id} is still running but has printed nothing for ${quiet}. Check whether it's stuck, with bg_status or its CPU use in ps: if it is, stop it with bg_kill and fix the cause; if it's working, carry on, and you'll be woken when it exits.`, {
+			job.host.wake(`Background job ${id} is still running but has printed nothing for ${quiet}. Check whether it's stuck, with bg_status or its CPU use in ps: if it is, stop it with bg_kill and fix the cause; if it's working, carry on, and you'll be woken when it exits.`, {
 				headline: `${id} silent for ${quiet}`,
 				last: "",
 				error: false,
@@ -633,13 +675,11 @@ export default function (pi: ExtensionAPI) {
 			.finally(() => {
 				clearTimeout(silence);
 				job.ended = Date.now();
-				showJobs();
-				ending++;
+				job.reporting = true;
+				job.host.changed();
 				out.end(() => {
-					ending--;
-					// A kill from session shutdown has no session left to notify
-					if (job.status === "killed" && !jobs.has(id)) return;
-					report(job, `Background job finished: ${summary(job)}\nLast lines:\n${tail(log, TAIL_LINES)}`, {
+					job.reporting = false;
+					job.host.report(job, `Background job finished: ${summary(job)}\nLast lines:\n${tail(log, TAIL_LINES)}`, {
 						headline: `${id} ${job.status === "exited" ? `exited ${job.exitCode}` : job.status} · ${elapsed(job)}`,
 						last: tail(log, 1),
 						error: job.status !== "exited" || job.exitCode !== 0,
@@ -694,7 +734,7 @@ export default function (pi: ExtensionAPI) {
 					const job = startJob(command, undefined, controller, (onData) => {
 						sink = onData;
 						return running;
-					}, { started, output, lastOutput });
+					}, true, { started, output, lastOutput });
 					reject(new MovedToBackground(job, output.toString("utf8")));
 				};
 				timer = setTimeout(move, after * 1000);
@@ -805,6 +845,7 @@ export default function (pi: ExtensionAPI) {
 				foreignBash
 					? throughBash(ctx, params.cwd ? `cd '${params.cwd.replace(/'/g, `'\\''`)}' && ${command}` : command, controller.signal, onData)
 					: ops.exec(shellCommandPrefix ? `${shellCommandPrefix}\n${command}` : command, params.cwd ?? ctx.cwd, { onData, signal: controller.signal }),
+				!foreignBash,
 			);
 			if (params.name?.trim()) jobs.get(id)!.name = params.name.trim();
 			startedAs.set(toolCallId, id);
@@ -1060,7 +1101,31 @@ export default function (pi: ExtensionAPI) {
 			const n = Number(/^bg(\d+)$/.exec(msg?.role === "toolResult" && msg.toolName === "bg_run" ? String(msg.details?.id) : "")?.[1]);
 			if (n >= next) next = n + 1;
 		}
+		takeOver();
 	});
+
+	// After /reload, the jobs the previous copy left running report here, under the same ids and groups
+	const takeOver = () => {
+		const handover = (globalThis as any)[HANDOVER] as Handover | undefined;
+		if (!handover) return;
+		delete (globalThis as any)[HANDOVER];
+		if (handover.version !== HANDOVER_VERSION) return handover.abandon();
+		handover.release();
+		for (const job of handover.jobs) {
+			job.host = host;
+			jobs.set(job.id, job);
+			const n = Number(job.id.slice(2));
+			if (n >= next) next = n + 1;
+			// New requests after the reload don't join the groups from before it
+			if (job.group > request) request = job.group;
+		}
+		for (const [group, reports] of handover.unshown) {
+			unshown.set(group, reports);
+			if (runningInGroup(group).length) hold(group);
+		}
+		for (const call of handover.queued) call(host);
+		showJobs();
+	};
 
 	// pi -p and --mode json exit as soon as the agent settles, and session_shutdown stops the jobs with it, so wait for
 	// them here instead: a queued wake makes Pi continue and read the result. RPC waits too when its caller asked for it
@@ -1070,20 +1135,53 @@ export default function (pi: ExtensionAPI) {
 		if (ctx.mode !== "print" && ctx.mode !== "json" && !(ctx.mode === "rpc" && process.env.PI_BACKGROUND_SETTLE_WAIT === "1")) return;
 		const seen = triggerWakes;
 		const until = Date.now() + exitWaitMs();
-		while ((running().some((job) => !job.watched) || ending > 0) && triggerWakes === seen && Date.now() < until) {
+		while ([...jobs.values()].some((job) => (job.status === "running" && !job.watched) || job.reporting) && triggerWakes === seen && Date.now() < until) {
 			await new Promise((resolve) => setTimeout(resolve, SETTLE_POLL_MS));
 		}
 	});
 
-	pi.on("session_shutdown", async () => {
+	pi.on("session_shutdown", async (event) => {
 		clearInterval(ticker);
 		// Its ctx goes stale with the session, and the jobs it aborts below still end after that
 		tabProgress = () => {};
 		for (const timer of holds.values()) clearTimeout(timer);
 		holds.clear();
+		// /reload keeps Pi's process, so the jobs it runs itself carry on, and finished ones stay listed. Quitting, or
+		// switching to another session, stops them as before
+		const kept = event.reason === "reload" ? [...jobs.values()].filter((job) => job.status !== "running" || job.local) : [];
 		for (const job of jobs.values()) {
-			if (job.status === "running") job.controller.abort();
+			if (job.status === "running" && !kept.includes(job)) job.controller.abort();
 		}
 		jobs.clear();
+		if (kept.length) handOver(kept, [...unshown]);
 	});
+
+	// Until the new copy takes the jobs over, what they call waits for it
+	const handOver = (kept: Job[], unshownNow: [number, Report[]][]) => {
+		const queued: ((host: Host) => void)[] = [];
+		const waiting: Host = {
+			wake: (content, details) => queued.push((next) => next.wake(content, details)),
+			report: (job, content, details) => queued.push((next) => next.report(job, content, details)),
+			changed: () => {},
+		};
+		for (const job of kept) job.host = waiting;
+		const release = () => {
+			clearTimeout(timer);
+			process.off("exit", abandon);
+		};
+		const abandon = () => {
+			release();
+			for (const job of kept) if (job.status === "running") job.controller.abort();
+		};
+		const handover: Handover = { version: HANDOVER_VERSION, jobs: kept, unshown: unshownNow, queued, abandon, release };
+		// If no copy takes them, such as when the extension was removed, they stop, as they would have before; also
+		// when Pi exits first, since no session is left to stop them
+		const timer = setTimeout(() => {
+			if ((globalThis as any)[HANDOVER] === handover) delete (globalThis as any)[HANDOVER];
+			abandon();
+		}, HANDOVER_WAIT_MS);
+		timer.unref();
+		process.once("exit", abandon);
+		(globalThis as any)[HANDOVER] = handover;
+	};
 }
