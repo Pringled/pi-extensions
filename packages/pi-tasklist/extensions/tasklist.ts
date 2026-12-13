@@ -21,8 +21,16 @@ type Todo = { content: string; status: "pending" | "in_progress" | "completed"; 
 
 const MARKS = { completed: "✓", in_progress: "◐", pending: "○" };
 
-const describe = (todos: Todo[]) =>
-	todos.map((todo) => `${MARKS[todo.status]} ${todo.content}${todo.status === "in_progress" ? " (in progress)" : ""}${todo.result ? ` → ${todo.result}` : ""}`).join("\n");
+// Numbered, so Pi can change an item by its number. A long goal can finish over a hundred items, so Pi sees only the
+// last few finished ones, which keeps every request and todo result short
+const SHOWN_DONE = 5;
+const describe = (todos: Todo[]) => {
+	const hidden = new Set(todos.filter((todo) => todo.status === "completed").slice(0, -SHOWN_DONE));
+	const lines = todos.flatMap((todo, i) =>
+		hidden.has(todo) ? [] : [`${i + 1}. ${MARKS[todo.status]} ${todo.content}${todo.status === "in_progress" ? " (in progress)" : ""}${todo.result ? ` → ${todo.result}` : ""}`],
+	);
+	return (hidden.size ? `${hidden.size} earlier finished items not shown\n` : "") + lines.join("\n");
+};
 const open = (todos: Todo[]) => todos.some((todo) => todo.status !== "completed");
 const progress = (todos: Todo[]) => `${todos.filter((todo) => todo.status === "completed").length}/${todos.length}`;
 const current = (todos: Todo[]) => todos.find((todo) => todo.status === "in_progress")?.content;
@@ -302,32 +310,64 @@ export default function (pi: ExtensionAPI) {
 	pi.registerTool({
 		name: "todo",
 		label: "Todo",
-		description: "Write your todo list for the current task, one item per file, module or step. Each call replaces the whole list, so always send every item with its current status.",
+		description:
+			"Keep a todo list for the current task, one item per file, module or step. Write a new list with todos. After that, change items by their number with update, take items off with remove and add new ones with add, instead of sending the list again.",
 		promptSnippet: "Keep a todo list for multi-step work",
 		promptGuidelines: [
 			"Use todo whenever the work has 3 or more separate parts, such as several functions, files or fixes, or when the user gives you a list of things to do or asks for them one at a time. Write the list before you start. Skip it for questions and for a single change, such as fixing one bug or one test, even when that takes a few commands.",
 			"Give each unit of work its own item (each file, module, bug or step), not one item that covers several, so progress shows as you go.",
-			"Keep exactly one item in_progress while you work. Send the updated list as soon as an item is done, not several at once at the end.",
+			"Keep exactly one item in_progress while you work. Update the list as soon as an item is done, not several at once at the end: mark it completed and start the next one in a single update.",
 			"Only mark an item completed when it's really done: not while tests fail or the work is partial.",
-			"When the user moves on to something else, send a new list for that, or an empty list if it doesn't need one, instead of leaving old items open.",
+			"When the user moves on to something else, write a new list for that, or an empty list if it doesn't need one, instead of leaving old items open.",
 			"Give a finished item a result when it showed something worth keeping, such as a measurement or a test outcome, in a few words. Whenever you add a result, also update the summary: where the work stands and what's next, in two to four short lines.",
 		],
 		parameters: Type.Object({
-			todos: Type.Array(
-				Type.Object({
-					content: Type.String({ description: "What to do, short and imperative" }),
-					status: StringEnum(["pending", "in_progress", "completed"] as const),
-					result: Type.Optional(Type.String({ description: "For a finished item, what it showed, in a few words" })),
-				}),
+			todos: Type.Optional(
+				Type.Array(
+					Type.Object({
+						content: Type.String({ description: "What to do, short and imperative" }),
+						status: StringEnum(["pending", "in_progress", "completed"] as const),
+						result: Type.Optional(Type.String({ description: "For a finished item, what it showed, in a few words" })),
+					}),
+					{ description: "A new list, which replaces the current one" },
+				),
 			),
+			update: Type.Optional(
+				Type.Array(
+					Type.Object({
+						item: Type.Number({ description: "The item's number on the list" }),
+						status: Type.Optional(StringEnum(["pending", "in_progress", "completed"] as const)),
+						result: Type.Optional(Type.String({ description: "For a finished item, what it showed, in a few words" })),
+					}),
+					{ description: "Changes to items on the current list" },
+				),
+			),
+			remove: Type.Optional(Type.Array(Type.Number(), { description: "Numbers of items to take off the current list" })),
+			add: Type.Optional(Type.Array(Type.String(), { description: "New items to add to the end of the current list" })),
 			summary: Type.Optional(Type.String({ description: "Where the work stands, in two to four short lines; leave out to keep the last one" })),
 		}),
 		async execute(_id, params, _signal, _onUpdate, ctx) {
 			const given = params.summary?.trim();
-			// Under a goal, finished items a new list leaves out are kept, so the card still shows everything tried
-			const next = params.todos as Todo[];
-			const kept = goalSet() && next.length ? todos.filter((todo) => todo.status === "completed" && !next.some((item) => item.content === todo.content)) : [];
-			set([...kept, ...next], given);
+			let next: Todo[];
+			const written = params.todos as Todo[] | undefined;
+			if (written) {
+				// Under a goal, finished items a new list leaves out are kept, so the card still shows everything tried
+				const kept = goalSet() && written.length ? todos.filter((todo) => todo.status === "completed" && !written.some((item) => item.content === todo.content)) : [];
+				next = [...kept, ...written];
+			} else {
+				// Numbers refer to the list as it was, so items are changed and removed before new ones are added
+				const wrong = [...(params.update ?? []).map((change) => change.item), ...(params.remove ?? [])].find((n) => !todos[n - 1]);
+				if (wrong !== undefined) return { content: [{ type: "text", text: `There's no item ${wrong}: the list has ${todos.length}. Nothing was changed.` }], details: { todos, summary } };
+				next = todos.map((todo) => ({ ...todo }));
+				for (const change of params.update ?? []) {
+					const todo = next[change.item - 1];
+					if (change.status) todo.status = change.status as Todo["status"];
+					if (change.result) todo.result = change.result;
+				}
+				next = next.filter((_todo, i) => !params.remove?.includes(i + 1));
+				next.push(...(params.add ?? []).map((content): Todo => ({ content, status: "pending" })));
+			}
+			set(next, given);
 			untouched = 0;
 			show(ctx);
 			const ask = !summary && todos.some((todo) => todo.result) ? `\n${NO_SUMMARY}` : "";
@@ -356,7 +396,7 @@ export default function (pi: ExtensionAPI) {
 		// Under a goal Pi keeps a list even before it has one, and adds the next items once everything on it is done
 		const text = !todos.length
 			? "A goal is set and you have no todo list. Write one with the todo tool: the steps or ideas you'll work through toward the goal, so the user can follow along."
-			: `Your todo list, as you last wrote it. Send the updated list with the todo tool as soon as an item is done, and before your final answer.${open(todos) ? (goalSet() ? "" : " If the user has moved on to something else, send an empty list or a new one.") : " Everything on it is done but the goal isn't met yet: keep the finished items and add the next steps or ideas."}\n${describe(todos)}${summary ? `\nYour summary: ${summary}` : todos.some((todo) => todo.result) ? `\n${NO_SUMMARY}` : ""}`;
+			: `Your todo list. Update it with the todo tool as soon as an item is done, and before your final answer.${open(todos) ? (goalSet() ? "" : " If the user has moved on to something else, write an empty list or a new one.") : " Everything on it is done but the goal isn't met yet: add the next steps or ideas."}\n${describe(todos)}${summary ? `\nYour summary: ${summary}` : todos.some((todo) => todo.result) ? `\n${NO_SUMMARY}` : ""}`;
 		const content = typeof last.content === "string" ? [{ type: "text" as const, text: last.content }] : last.content;
 		last.content = [...content, { type: "text", text: `<todos>\n${text}\n</todos>` }];
 		return { messages: event.messages };

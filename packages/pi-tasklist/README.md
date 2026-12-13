@@ -21,7 +21,7 @@ Give Pi a task with several parts, such as "add rate limiting, request logging a
 
 ## How it keeps track
 
-While items are open, Pi sees the current list on every request, with the results and its summary, with a reminder to update it as soon as an item is done and before its final answer, so it doesn't lose its place after compaction. Each update rewrites the whole list rather than changing single items, and a list left untouched for two prompts is cleared. This keeps the list up to date in long sessions that compact often, and it keeps Pi focused on what's left to do.
+While items are open, Pi sees the current list on every request, with the results and its summary, with a reminder to update it as soon as an item is done and before its final answer, so it doesn't lose its place after compaction. After the first list, Pi changes single items by number rather than sending the whole list again, so a long list stays cheap, and a list left untouched for two prompts is cleared. This keeps the list up to date in long sessions that compact often, and it keeps Pi focused on what's left to do.
 
 ## License
 

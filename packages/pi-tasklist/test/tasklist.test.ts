@@ -32,6 +32,30 @@ test("Pi sees its open todos on every request until they're done, and the list s
 	await pi.dispose();
 });
 
+test("after the first list, Pi changes items by number, removes and adds items, and sees only the last few finished ones", async () => {
+	const seen: string[] = [];
+	const todo = (args: any) => (context: any) => (seen.push(JSON.stringify(context.messages.at(-1).content)), fauxAssistantMessage(fauxToolCall("todo", args)));
+	const pi = await startPi({
+		extensions,
+		replies: [
+			write(...Array.from({ length: 8 }, (_, i): [string, string] => [`Step ${i + 1}`, "pending"])),
+			todo({ update: [{ item: 1, status: "completed", result: "fine" }, { item: 2, status: "in_progress" }], remove: [8], add: ["Step 9"] }),
+			todo({ update: [{ item: 12, status: "completed" }] }),
+			todo({ update: [2, 3, 4, 5, 6, 7].map((item) => ({ item, status: "completed" })) }),
+			(context: any) => (seen.push(JSON.stringify(context.messages.at(-1).content)), fauxAssistantMessage("Done for now.")),
+		],
+	});
+	await pi.session.prompt("work through the steps");
+	// The update changed items 1 and 2, took 8 off and added 9 at the end
+	assert.match(seen[1], /1\. ✓ Step 1 → fine\\n2\. ◐ Step 2 \(in progress\)\\n3\. ○ Step 3.*7\. ○ Step 7\\n8\. ○ Step 9/);
+	// A wrong number changes nothing
+	assert.match(seen[2], /There's no item 12: the list has 8\. Nothing was changed\./);
+	// Of seven finished items Pi sees the last five, with their numbers
+	assert.match(seen[3], /2 earlier finished items not shown\\n3\. ✓ Step 3.*7\. ✓ Step 7\\n8\. ○ Step 9/);
+	assert.doesNotMatch(seen[3], /Step 1|Step 2/);
+	await pi.dispose();
+});
+
 test("going back in the tree brings back the list as it was at that point, a long list shows only the next few items, and clicks unfold them or fold the list", async () => {
 	const pending = ["Write tests", "Add docs", "Benchmark", "Profile", "Release"].map((item): [string, string] => [item, "pending"]);
 	const pi = await startPi({
