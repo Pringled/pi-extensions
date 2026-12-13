@@ -1,5 +1,6 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
+import { formatWindow, trackCodexUsage } from "./codex.ts";
 
 const BAR_WIDTH = 20;
 const MIN_BAR_WIDTH = 5;
@@ -12,9 +13,12 @@ function fmtTokens(n: number): string {
 
 export default function (pi: ExtensionAPI) {
 	let redraw = () => {};
+	const getUsage = trackCodexUsage(pi, () => redraw());
 	pi.on("thinking_level_select", async () => redraw());
+	pi.on("session_shutdown", async () => { redraw = () => {}; });
 
 	pi.on("session_start", async (_event, ctx) => {
+		if (!ctx.hasUI) return;
 		ctx.ui.setFooter((tui, theme, footerData) => {
 			redraw = () => tui.requestRender();
 			const unsub = footerData.onBranchChange(() => tui.requestRender());
@@ -25,7 +29,7 @@ export default function (pi: ExtensionAPI) {
 				render(width: number): string[] {
 					let cost = 0;
 					for (const e of ctx.sessionManager.getBranch()) {
-						if (e.type === "message" && e.message.role === "assistant") {
+						if (e.type === "message" && e.message.role === "assistant" && e.message.provider !== "openai-codex") {
 							cost += e.message.usage.cost.total;
 						}
 					}
@@ -52,9 +56,11 @@ export default function (pi: ExtensionAPI) {
 						theme.fg("muted", "] ") +
 						theme.fg("mdCode", `${fmtTokens(used)}/${fmtTokens(contextWindow)}`) +
 						theme.fg(barColor, ` (${pctUsed.toFixed(0)}%)`);
-					// A local or otherwise free model has no prices, so a cost that's still $0 says nothing
+					const codex = ctx.model?.provider === "openai-codex";
+					const usage = getUsage();
 					const free = !ctx.model?.cost?.input && !ctx.model?.cost?.output;
-					const costSeg = free && cost === 0 ? undefined : theme.fg("success", `$${cost.toFixed(3)}`);
+					const costSeg = codex ? theme.fg("success", usage?.length ? formatWindow(usage[0]) : "Codex usage unavailable")
+						: free ? undefined : theme.fg("success", `$${cost.toFixed(3)}`);
 
 					// Other extensions' statuses (setStatus) go last, sorted by key and on one line, like in Pi's own footer
 					const statuses = [...footerData.getExtensionStatuses()]
@@ -70,6 +76,10 @@ export default function (pi: ExtensionAPI) {
 					const barSize = Math.max(MIN_BAR_WIDTH, BAR_WIDTH - Math.max(0, overflow));
 					// Statuses only show when they fit whole
 					let out = line(barSize);
+					if (codex && usage && usage.length > 1) {
+						const weekly = theme.fg("success", formatWindow(usage[1]));
+						if (visibleWidth(out + sep + weekly) <= width) out += sep + weekly;
+					}
 					for (const status of statuses) {
 						if (visibleWidth(out + sep + status) > width) break;
 						out += sep + status;
