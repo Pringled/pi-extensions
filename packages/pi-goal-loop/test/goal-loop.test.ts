@@ -165,6 +165,23 @@ test("a message from the user while a check runs makes that check out of date, s
 	await pi.dispose();
 });
 
+test("a /reload while the goal is being checked doesn't crash Pi, and the check runs again after it", async () => {
+	let release = () => {};
+	const gate = new Promise<void>((resolve) => (release = resolve));
+	const pi = await startPi({
+		extensions,
+		replies: [fauxAssistantMessage("Did the work."), async () => (await gate, fauxAssistantMessage("NOT MET: the old check answers late.")), fauxAssistantMessage("MET: the work is done.")],
+	});
+	await pi.command("/goal the work is done");
+	await until(() => pi.faux.getPendingResponseCount() === 1);
+	await pi.session.reload();
+	release();
+	await until(() => goalMessages(pi).some((m) => m.startsWith("Goal met")));
+	await new Promise((r) => setTimeout(r, 50));
+	assert.deepEqual(goalMessages(pi), ["Goal: the work is done", "Goal met: the work is done."]);
+	await pi.dispose();
+});
+
 test("a background agent started from a copy of a session with a goal doesn't take the goal over, and ends cleanly", async () => {
 	// Without the fix, the second reply would be the goal check's and the third Pi's, sent back to work
 	const pi = await startPi({ extensions, mode: "json", replies: [fauxAssistantMessage("Here is my report."), fauxAssistantMessage("NOT MET: more to do."), fauxAssistantMessage("Back at it.")] });

@@ -120,10 +120,18 @@ export default function (pi: ExtensionAPI) {
 		},
 	}));
 
-	const restore = async (_event: unknown, ctx: ExtensionContext) => {
+	// A check still running when Pi reloads can't answer to the session it was started in, so the new copy runs it again
+	const RECHECK = Symbol.for("pi-goal-loop.recheck");
+	pi.on("session_shutdown", async (event) => {
+		if (checking && !checking.signal.aborted && event.reason === "reload") (globalThis as any)[RECHECK] = true;
+		checking?.abort();
+	});
+	const restore = async (event: { type: string; reason?: string }, ctx: ExtensionContext) => {
 		checking?.abort();
 		goal = undefined;
 		quiet = 0;
+		const recheck = event.reason === "reload" && (globalThis as any)[RECHECK] === true;
+		delete (globalThis as any)[RECHECK];
 		// A background agent started from a copy of this session inherits its goal, and must not be sent back to work on it
 		if (!ctx.hasUI) return;
 		for (const entry of ctx.sessionManager.getBranch()) if (entry.type === "custom" && entry.customType === "goal") goal = (entry.data as Goal | null) ?? undefined;
@@ -133,6 +141,7 @@ export default function (pi: ExtensionAPI) {
 			goal.since ??= Date.now();
 		}
 		status(ctx);
+		if (recheck && goal) start(ctx, goal);
 	};
 	pi.on("session_start", restore);
 	pi.on("session_tree", restore);
@@ -261,6 +270,15 @@ export default function (pi: ExtensionAPI) {
 		save(ctx, { ...current, turns: current.turns + 1 });
 		say(`Goal not met yet: ${reason}\nKeep working toward the goal: ${current.condition}`, { kind: "continue" }, true);
 	};
+	function start(ctx: ExtensionContext, current: Goal) {
+		checking?.abort();
+		const controller = new AbortController();
+		checking = controller;
+		status(ctx, "checking");
+		void check(ctx, current, controller.signal).finally(() => {
+			if (checking === controller) checking = undefined;
+		});
+	}
 
 	// Once Pi has fully stopped, check the goal and send it back to work if it isn't met
 	pi.on("agent_settled", async (event, ctx) => {
@@ -285,11 +303,7 @@ export default function (pi: ExtensionAPI) {
 
 		if (quiet >= QUIET_RUNS) return pause(ctx, `Pi used no tools in its last ${quiet} turns.`);
 
-		checking?.abort();
-		const controller = new AbortController();
-		checking = controller;
-		status(ctx, "checking");
 		// Not awaited: Pi holds back the user's next message until every agent_settled handler returns
-		void check(ctx, current, controller.signal);
+		start(ctx, current);
 	});
 }
