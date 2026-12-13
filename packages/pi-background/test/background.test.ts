@@ -314,7 +314,10 @@ const stops = async (pi: Awaited<ReturnType<typeof startPi>>, end: () => Promise
 	return !existsSync(join(pi.cwd, "done.txt"));
 };
 
-test("quitting stops running jobs, and so does a reload when no new copy takes them over", async (t) => {
+// Killing a job on Windows doesn't reliably stop its script, and the fake bash kills a process group, which Windows lacks
+const unix = { skip: process.platform === "win32" };
+
+test("quitting stops running jobs, and so does a reload when no new copy takes them over", unix, async (t) => {
 	let pi = await bgRun("./scripts/later.sh", ["Started it."]);
 	assert.ok(await stops(pi, () => pi.dispose()));
 
@@ -324,7 +327,7 @@ test("quitting stops running jobs, and so does a reload when no new copy takes t
 	pi.session.dispose();
 });
 
-test("a reload stops jobs run through another extension's bash, which reloads with it", async () => {
+test("a reload stops jobs run through another extension's bash, which reloads with it", unix, async () => {
 	const fake = join(mkdtempSync(join(tmpdir(), "bash-ext-")), "bash.ts");
 	writeFileSync(fake, `import { spawn } from "node:child_process";
 export default (pi) => pi.registerTool({ name: "bash", label: "bash", description: "Runs a command", parameters: { type: "object", properties: { command: { type: "string" } }, required: ["command"] },
