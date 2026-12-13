@@ -29,7 +29,7 @@ for (const [line, label, prompt, model] of [
 	test(`${line} runs in the background and its report comes back`, async () => {
 		const pi = await startPi({ extensions });
 		await pi.command(line);
-		assert.match(pi.ui.widget("subagents")![0], new RegExp(`^⏵ ${label} · 0:0\\d$`));
+		assert.match(pi.ui.widget("subagents")![0], new RegExp(`^▸ ${label} · 0:0\\d$`));
 		const message: any = await until(() => pi.session.messages.find((m: any) => m.customType === "subagent"));
 		const args = JSON.parse(message.content.split("\n\n")[1]);
 		assert.equal(args[args.indexOf("--mode") + 1], "json");

@@ -124,7 +124,7 @@ export default function (pi: ExtensionAPI) {
 					const live = listed();
 					if (live.length < 2) {
 						rows = live;
-						return live.map((run) => row(run, theme.fg("accent", "⏵ "), width));
+						return live.map((run) => row(run, theme.fg("accent", "▸ "), width));
 					}
 					const longest = live.reduce((a, b) => (b.started < a.started ? b : a));
 					const head = theme.fg("accent", agentsOpen ? "▾ " : "▸ ") + theme.fg("toolTitle", `${live.length} agents`) + theme.fg("dim", ` · ${elapsed(longest)}${agentsOpen ? "" : ` · ${longest.label}`}`);

@@ -493,7 +493,7 @@ export default function (pi: ExtensionAPI) {
 				let lines: string[];
 				if (live.length === 1) {
 					rowTargets = [live[0].id];
-					lines = [row(live[0], theme.fg("accent", "⏵ "))];
+					lines = [row(live[0], theme.fg("accent", "▸ "))];
 				} else if (live.length > 1) {
 					// Several jobs share one line with the count, the time left and the job that takes longest, or a warning when
 					// some have gone quiet, since they may be stuck. A click on it unfolds a row per job, and another folds them

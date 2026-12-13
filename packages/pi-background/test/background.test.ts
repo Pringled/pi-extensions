@@ -23,7 +23,7 @@ async function bgRun(command: string, replies: string[], options: Partial<PiOpti
 test("a bg_run job shows in the jobs line while it runs and wakes Pi with its result when it exits", async () => {
 	const pi = await bgRun("cd . && PYTHONPATH=/some/src ./scripts/job.sh", ["Started it.", "It finished."]);
 	await pi.session.prompt("run the job");
-	assert.match((await until(() => pi.ui.widget("background-jobs")?.find((line) => line.includes("step 1"))))!, /^⏵ bg1 job\.sh · \ds · step 1$/);
+	assert.match((await until(() => pi.ui.widget("background-jobs")?.find((line) => line.includes("step 1"))))!, /^▸ bg1 job\.sh · \ds · step 1$/);
 
 	await until(() => text(last(pi, "assistant")) === "It finished.");
 	const report = pi.session.messages.find((m: any) => m.customType === "background-job");
@@ -120,8 +120,8 @@ test("the jobs line shows a job's latest line without its text progress bar", as
 		writeFileSync(join(pi.cwd, "scripts/bar.sh"), `#!/bin/sh\nprintf '%s\\n' '${printed}'\nsleep 30\n`);
 		chmodSync(join(pi.cwd, "scripts/bar.sh"), 0o755);
 		await pi.session.prompt("run the job");
-		const line = await until(() => pi.ui.widget("background-jobs")?.find((line) => /^⏵ bg1 bar\.sh · \ds · /.test(line)));
-		assert.equal(line!.replace(/^⏵ bg1 bar\.sh · \ds · /, ""), shown);
+		const line = await until(() => pi.ui.widget("background-jobs")?.find((line) => /^▸ bg1 bar\.sh · \ds · /.test(line)));
+		assert.equal(line!.replace(/^▸ bg1 bar\.sh · \ds · /, ""), shown);
 		await pi.dispose();
 	}
 });
@@ -202,7 +202,7 @@ for (const [setting, key, data] of [[undefined, "ctrl+b", "\x02"], ["off", undef
 		assert.equal(pi.ui.input(data), true);
 		await prompt;
 		assert.match(text(last(pi, "toolResult")), /^Still running after \ds, so it moved to the background as bg1\./);
-		assert.match(pi.ui.widget("background-jobs")![0], /^⏵ bg1 sleep 30 · \ds$/);
+		assert.match(pi.ui.widget("background-jobs")![0], /^▸ bg1 sleep 30 · \ds$/);
 		await pi.dispose();
 	});
 }
@@ -281,7 +281,7 @@ test("a running job carries on through /reload: the jobs line shows it again, an
 	await until(() => pi.ui.widget("background-jobs")?.some((line) => line.includes("started")));
 
 	await pi.session.reload();
-	await until(() => pi.ui.widget("background-jobs")?.some((line) => line.startsWith("⏵ bg1 slow.sh")));
+	await until(() => pi.ui.widget("background-jobs")?.some((line) => line.startsWith("▸ bg1 slow.sh")));
 	await until(() => text(last(pi, "assistant")) === "It finished.");
 	const reports = pi.session.messages.filter((m: any) => m.customType === "background-job");
 	assert.equal(reports.length, 1);
