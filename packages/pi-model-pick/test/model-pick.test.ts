@@ -16,11 +16,21 @@ test("/pick lists favorites and recents first, filters as you type and switches 
 
 	const picking = pi.command("/pick");
 	const picker = await until(() => pi.ui.open?.component);
-	const names = () => plain(picker.render(80)).filter((line) => /^(── |  |→)/.test(line)).map((line) => line.replace(/ \[faux\].*/, ""));
+	const lines = () => plain(picker.render(80)).filter((line) => /^(── |  |→)/.test(line));
+	const names = () => lines().map((line) => line.replace(/ +faux.*/, ""));
 	assert.deepEqual(names(), ["── Favorites ──", "  alpha", "── Recent ──", "→ gamma", "── All ──", "  beta", "  delta"]);
-	// Tab adds the selected model to favorites and a second tab removes it, without closing the picker
+	// The provider lines up on every row, and only what a model can't do is shown
+	assert.deepEqual(new Set(lines().filter((line) => line.includes("faux")).map((line) => line.indexOf("faux"))).size, 1);
+	assert.match(lines()[1], /no thinking$/);
+	// Tab adds the selected model to favorites and a second tab removes it, without closing the picker. Favorites are
+	// sorted by provider and name, not by when they were added
 	picker.handleInput("\t");
 	assert.deepEqual(names().slice(0, 3), ["── Favorites ──", "  alpha", "→ gamma"]);
+	picker.handleInput("\x1b[B");
+	picker.handleInput("\t");
+	assert.deepEqual(names().slice(0, 4), ["── Favorites ──", "  alpha", "→ beta", "  gamma"]);
+	picker.handleInput("\t");
+	picker.handleInput("\x1b[A");
 	picker.handleInput("\t");
 	assert.deepEqual(names().slice(0, 4), ["── Favorites ──", "  alpha", "── Recent ──", "→ gamma"]);
 

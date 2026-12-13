@@ -41,12 +41,17 @@ function formatContextWindow(n: number | undefined): string {
 	return String(n);
 }
 
-function capabilityTags(m: Model<Api>): string {
+// Most models think and read images, so only what one can't do is shown
+function missingTags(m: Model<Api>): string {
 	const tags: string[] = [];
-	if (m.reasoning) tags.push("thinking");
-	if (m.input?.includes("image")) tags.push("vision");
-	return tags.join(",");
+	if (!m.reasoning) tags.push("no thinking");
+	if (!m.input?.includes("image")) tags.push("no vision");
+	return tags.join(", ");
 }
+
+const label = (m: Model<Api>) => (m.name && m.name !== m.id ? m.name : m.id);
+// Long names are cut, so one doesn't push the other columns far right
+const MAX_NAME = 32;
 
 interface Row {
 	header?: string;
@@ -92,7 +97,11 @@ export default function (pi: ExtensionAPI) {
 		const favSet = new Set(state.favorites);
 		const recentSet = new Set(state.recents);
 
-		const favorites = state.favorites.map((k) => byKey.get(k)).filter((m): m is Model<Api> => !!m);
+		// By provider, then name, so models from one provider sit together
+		const favorites = state.favorites
+			.map((k) => byKey.get(k))
+			.filter((m): m is Model<Api> => !!m)
+			.sort((a, b) => a.provider.localeCompare(b.provider) || label(a).localeCompare(label(b)));
 		const recents = state.recents
 			.map((k) => byKey.get(k))
 			.filter((m): m is Model<Api> => !!m && !favSet.has(key(m)));
@@ -157,6 +166,12 @@ export default function (pi: ExtensionAPI) {
 				const startIndex = Math.max(0, Math.min(curIdx - Math.floor(MAX_VISIBLE_ROWS / 2), rows.length - MAX_VISIBLE_ROWS));
 				const endIndex = Math.min(startIndex + MAX_VISIBLE_ROWS, rows.length);
 
+				// Columns line up across all listed models, not only the visible ones, so they don't shift while scrolling
+				const listed = modelRows().map((r) => r.model as Model<Api>);
+				const nameWidth = Math.min(MAX_NAME, Math.max(0, ...listed.map((m) => label(m).length)));
+				const providerWidth = Math.max(0, ...listed.map((m) => m.provider.length));
+				const contextWidth = Math.max(0, ...listed.map((m) => formatContextWindow(m.contextWindow).length));
+
 				if (rows.length === 0) {
 					listContainer.addChild(new Text(theme.fg("muted", "  No matching models"), 0, 0));
 				}
@@ -173,13 +188,12 @@ export default function (pi: ExtensionAPI) {
 					const isActive = ctx.model ? key(m) === key(ctx.model) : false;
 
 					const prefix = isSelected ? "→ " : "  ";
-					const name = m.name && m.name !== m.id ? m.name : m.id;
-					const badge = theme.fg("muted", ` [${m.provider}]`);
-					const meta = [formatContextWindow(m.contextWindow), capabilityTags(m)].filter(Boolean).join(" ");
-					const metaText = meta ? theme.fg("muted", `  ${meta}`) : "";
-					const check = isActive ? theme.fg("success", " ✓") : "";
+					const name = truncateToWidth(label(m), nameWidth, "…").padEnd(nameWidth);
+					const meta = theme.fg("muted", `  ${m.provider.padEnd(providerWidth)}  ${formatContextWindow(m.contextWindow).padStart(contextWidth)}`);
+					const check = isActive ? theme.fg("success", " ✓") : "  ";
+					const tags = missingTags(m) ? theme.fg("muted", `  ${missingTags(m)}`) : "";
 
-					const plain = `${prefix}${name}${badge}${metaText}${check}`;
+					const plain = `${prefix}${name}${meta}${check}${tags}`;
 					const line = truncateToWidth(plain, Math.max(1, width - 2), "");
 					listContainer.addChild(new Text(isSelected ? theme.fg("accent", line) : line, 0, 0));
 				}
