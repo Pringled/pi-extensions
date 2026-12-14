@@ -762,7 +762,7 @@ export default function (pi: ExtensionAPI) {
 			...pisBash,
 			promptGuidelines: [
 				...(pisBash.promptGuidelines ?? []),
-				`A bash command still running after ${AUTO_BACKGROUND_SECS} seconds, or after its timeout if that is shorter, moves to the background on its own, as if started with bg_run, and you get its job id instead of its output; it is not stopped. Still start a command you expect to take that long with bg_run, so you choose wake_on and the turn isn't held up first.`,
+				`A bash command still running after ${AUTO_BACKGROUND_SECS} seconds (or its timeout) moves to the background as a job instead of stopping; start such commands with bg_run.`,
 			],
 			async execute(toolCallId, params, signal, onUpdate, ctx) {
 				// Built per call from the same settings Pi builds its own bash from
@@ -789,18 +789,10 @@ export default function (pi: ExtensionAPI) {
 			"When the command exits you automatically receive a message with its exit code and the last log lines, so do not poll or sleep waiting for it.",
 		promptSnippet: "Run long shell commands (downloads, builds, long test suites) in the background",
 		promptGuidelines: [
-			"Use bg_run instead of bash for any command that may take longer than about 30 seconds, in particular: downloading large files, datasets, dumps or model weights; " +
-				"installing heavy packages (torch, tensorflow, CUDA libraries, transformers, large requirement sets) or creating environments with them; cloning large repositories; " +
-				"builds, compiles and docker builds; full test suites of non-trivial projects; training, evaluation, benchmark and data-processing scripts; and anything that sleeps, waits or polls.",
-			"Run quick checks, short scripts and test files that likely finish within a minute with bash, even when you're not sure: their result is needed now, and each bg_run job reports back as a separate message.",
-			"After bg_run, continue with independent work or end your turn; a message with the exit code and log tail arrives automatically when the job exits, so never sleep, poll or tail the log to wait for it.",
-			"Keep using bash for quick commands whose output you need right away, such as git, ls, cat, grep, find, file inspection and short checks.",
-			"Pass wake_on only when you must act before a bg_run job ends, such as a server becoming ready to test against, or when the user asked to follow its progress. Make it a pattern for that one event, which matches once, not a line the job prints for every item, file, epoch or step. To report a job's result, leave wake_on out: the exit message already brings the exit code and last lines.",
-			"Don't redirect a bg_run command's output to a file (> file, 2>&1, nohup): bg_run already saves all of it to the job's log, and redirecting hides the job's progress from the user and from wake_on. If the output should be kept, tell the user where the job's log is.",
-			"bg_run starts only after the other tool calls in the same reply have finished, so editing a file and starting a job that uses it in one reply is safe.",
-			"Use bg_status to check progress of a bg_run job and bg_kill to stop one.",
-			"Unless the user explicitly asks for that bash command, never wait, poll or sleep in bash (while/until loops with sleep, watch, repeated status checks), not even as part of a larger command; start the wait with bg_run and pass wake_on to be woken when the awaited output appears.",
-			"Unless the user explicitly asks otherwise, start long-running processes (training or evaluation runs, servers, watchers) with bg_run, not with & or nohup in bash followed by sleep.",
+			"Use bg_run for anything that may take over about 30 seconds: large downloads, heavy installs, big clones, builds, full test suites, training, eval, benchmark or data scripts, servers and watchers, and anything that waits or polls. Use bash for quick commands and checks whose result you need now, even when you're not sure.",
+			"Never sleep, poll or tail a log to wait, in bash or for a job, and don't use & or nohup: a message with the exit code and last log lines arrives when a bg_run job exits, so go on with other work or end your turn.",
+			"Pass wake_on only to act before a job ends, such as a server becoming ready, or when the user wants to follow it, with a pattern that matches that one event once.",
+			"Don't redirect bg_run output (> file, 2>&1): it's already saved to the job's log. bg_run starts after the other tool calls in the same reply, so it can use a file edited in that reply. Check a job with bg_status and stop it with bg_kill.",
 		],
 		// Runs after the edits in the same reply, so the job starts from the code pi just wrote
 		executionMode: "sequential",
