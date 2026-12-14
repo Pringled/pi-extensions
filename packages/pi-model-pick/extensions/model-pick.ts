@@ -68,7 +68,7 @@ export default function (pi: ExtensionAPI) {
 	// Pi's settings.json; Pi itself only saves a default on ctrl+s in /model
 	const settings = () => (pi.getSettings() as { modelPick?: { rememberLast?: boolean; folders?: unknown } }).modelPick;
 	const rememberLast = () => settings()?.rememberLast !== false;
-	// Folders such as ~/Projects/oss each remember their own last model, for new sessions started anywhere under them; the
+	// Folders such as ~/code/personal each remember their own last model, for new sessions started anywhere under them; the
 	// deepest listed folder that holds the cwd counts
 	const folderOf = (cwd: string) => {
 		const listed = Array.isArray(settings()?.folders) ? (settings()!.folders as unknown[]).filter((f): f is string => typeof f === "string") : [];

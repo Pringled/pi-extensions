@@ -29,10 +29,10 @@ A model you pick, with `/pick`, `/model` or `ctrl+p`, also becomes the default, 
 To use different models in different places, such as one for your own projects and another for work, list the folders that should remember their own model:
 
 ```json
-"modelPick": { "folders": ["~/Projects/oss"] }
+"modelPick": { "folders": ["~/code/personal"] }
 ```
 
-New sessions anywhere under `~/Projects/oss` then start on the model you last picked there, and everywhere else on the model you last picked outside it.
+New sessions anywhere under `~/code/personal` then start on the model you last picked there, and everywhere else on the model you last picked outside it.
 
 ## License
 
