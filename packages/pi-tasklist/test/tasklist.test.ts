@@ -120,7 +120,7 @@ test("a list Pi leaves alone for two of the user's prompts goes away, and doesn'
 	await pi.dispose();
 });
 
-test("finished items keep their result and Pi keeps a summary, which Pi sees on every request and the switch's □ shows on a card", async () => {
+test("finished items keep their result, which Pi sees on every request and the switch's □ shows on a card", async () => {
 	const seen: string[] = [];
 	const todos: Record<string, string>[] = [
 		{ content: "Corpus IDF", status: "completed", result: "+1.1 NanoBEIR, nothing above 1M docs" },
@@ -130,7 +130,7 @@ test("finished items keep their result and Pi keeps a summary, which Pi sees on 
 	const pi = await startPi({
 		extensions,
 		replies: [
-			fauxAssistantMessage(fauxToolCall("todo", { todos, summary: "Best: corpus IDF, +1.1 NanoBEIR. Next: recipe B." })),
+			fauxAssistantMessage(fauxToolCall("todo", { todos })),
 			fauxAssistantMessage(fauxToolCall("todo", { todos })),
 			fauxAssistantMessage("Working on recipe B."),
 			(context: any) => (seen.push(JSON.stringify(context.messages.at(-1).content)), fauxAssistantMessage("Started recipe B.")),
@@ -138,29 +138,23 @@ test("finished items keep their result and Pi keeps a summary, which Pi sees on 
 	});
 	await pi.session.prompt("improve shimmer");
 	await pi.session.prompt("go on");
-	// A call without a summary keeps the last one
-	assert.match(seen[0], /✓ Corpus IDF → \+1\.1 NanoBEIR, nothing above 1M docs.*Your summary: Best: corpus IDF, \+1\.1 NanoBEIR\. Next: recipe B\./);
+	assert.match(seen[0], /✓ Corpus IDF → \+1\.1 NanoBEIR, nothing above 1M docs/);
 
 	// A click on "✓ 1 done" opens the card
 	pi.ui.widgets.get("tasklist").handleMouse({ type: "click", button: "left", x: 98, y: 0 });
 	const view = await until(() => pi.ui.open?.component);
 	assert.equal(pi.ui.widget("tasklist"), undefined);
 	const wide = plain(view.render(100)).map((line: string) => line.trimEnd());
+	// Without a goal beside it, the list and its results take the whole width
 	assert.deepEqual(wide, [
 		"╭─ ● Tasks ━━━━━─────────── 1/3 ────────────────────────────────────────────────────── −   ≡   □  ─╮",
 		"│                                                                                                  │",
-		"│  ✓ Corpus IDF                                    │ Summary                                       │",
-		"│      +1.1 NanoBEIR, nothing above 1M docs        │ Best: corpus IDF, +1.1 NanoBEIR. Next:        │",
-		"│  ◐ Recipe B                                      │ recipe B.                                     │",
-		"│  ○ Length penalty curve                          │                                               │",
+		"│  ✓ Corpus IDF                                                                                    │",
+		"│      +1.1 NanoBEIR, nothing above 1M docs                                                        │",
+		"│  ◐ Recipe B                                                                                      │",
+		"│  ○ Length penalty curve                                                                          │",
 		"│                                                                                                  │",
 		"╰──────────────────────────────────────────────────────────────────────────────────────────────────╯",
-	]);
-	// Narrow, the summary goes above the list
-	assert.deepEqual(plain(view.render(70)).slice(2, 5).map((line: string) => line.trimEnd()), [
-		"│  Summary                                                           │",
-		"│  Best: corpus IDF, +1.1 NanoBEIR. Next: recipe B.                  │",
-		"│                                                                    │",
 	]);
 	view.handleInput("\x1b");
 	await until(() => !pi.ui.open);
@@ -229,7 +223,7 @@ test("with pi-goal-loop, a goal gets a list, Pi is sent back with its finished i
 	const pi = await startPi({
 		extensions: [...extensions, "packages/pi-goal-loop/extensions/goal-loop.ts"],
 		replies: [
-			reply(fauxAssistantMessage(fauxToolCall("todo", { todos: [{ content: "Try a regex", status: "completed", result: "2x faster" }], summary: "Regex 2x." }))),
+			reply(fauxAssistantMessage(fauxToolCall("todo", { todos: [{ content: "Try a regex", status: "completed", result: "2x faster" }] }))),
 			fauxAssistantMessage("Regex is 2x faster."),
 			fauxAssistantMessage("NOT MET: a C extension wasn't tried."),
 			reply(fauxAssistantMessage(fauxToolCall("todo", { todos: [{ content: "Try a C extension", status: "completed", result: "10x faster" }] }))),
@@ -241,7 +235,7 @@ test("with pi-goal-loop, a goal gets a list, Pi is sent back with its finished i
 	await pi.command("/goal both a regex and a C extension were tried");
 	await until(() => pi.session.messages.some((m: any) => m.customType === "goal" && String(m.content).startsWith("Goal met")) && !pi.session.isStreaming);
 	assert.match(seen[0], /Goal: both a regex.*A goal is set and you have no todo list/);
-	assert.match(seen[1], /Goal not met yet.*Everything on it is done but the goal isn't met yet.*✓ Try a regex → 2x faster.*Your summary: Regex 2x\./);
+	assert.match(seen[1], /Goal not met yet.*Everything on it is done but the goal isn't met yet.*✓ Try a regex → 2x faster/);
 	assert.deepEqual(tasks(pi), ["● Tasks ━━━━━━━━━━━━━━━━ 2/2"]);
 	await pi.session.prompt("hi");
 	assert.equal(pi.ui.widget("tasklist"), undefined);
