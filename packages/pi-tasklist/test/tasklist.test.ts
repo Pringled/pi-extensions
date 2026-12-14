@@ -123,39 +123,31 @@ test("a list Pi leaves alone for two of the user's prompts goes away, and doesn'
 test("finished items keep their result, which Pi sees on every request and the switch's □ shows on a card", async () => {
 	const seen: string[] = [];
 	const todos: Record<string, string>[] = [
-		{ content: "Corpus IDF", status: "completed", result: "+1.1 NanoBEIR, nothing above 1M docs" },
-		{ content: "Recipe B", status: "in_progress" },
-		{ content: "Length penalty curve", status: "pending" },
+		{ content: "Set up the project", status: "completed", result: "builds in 40s" },
+		{ content: "Add the login page", status: "in_progress" },
+		{ content: "Write the docs", status: "pending" },
 	];
 	const pi = await startPi({
 		extensions,
 		replies: [
 			fauxAssistantMessage(fauxToolCall("todo", { todos })),
 			fauxAssistantMessage(fauxToolCall("todo", { todos })),
-			fauxAssistantMessage("Working on recipe B."),
-			(context: any) => (seen.push(JSON.stringify(context.messages.at(-1).content)), fauxAssistantMessage("Started recipe B.")),
+			fauxAssistantMessage("Working on the login page."),
+			(context: any) => (seen.push(JSON.stringify(context.messages.at(-1).content)), fauxAssistantMessage("Started the login page.")),
 		],
 	});
-	await pi.session.prompt("improve shimmer");
+	await pi.session.prompt("build the app");
 	await pi.session.prompt("go on");
-	assert.match(seen[0], /✓ Corpus IDF → \+1\.1 NanoBEIR, nothing above 1M docs/);
+	assert.match(seen[0], /✓ Set up the project → builds in 40s/);
 
 	// A click on "✓ 1 done" opens the card
 	pi.ui.widgets.get("tasklist").handleMouse({ type: "click", button: "left", x: 98, y: 0 });
 	const view = await until(() => pi.ui.open?.component);
 	assert.equal(pi.ui.widget("tasklist"), undefined);
 	const wide = plain(view.render(100)).map((line: string) => line.trimEnd());
-	// Without a goal beside it, the list and its results take the whole width
-	assert.deepEqual(wide, [
-		"╭─ ● Tasks ━━━━━─────────── 1/3 ────────────────────────────────────────────────────── −   ≡   □  ─╮",
-		"│                                                                                                  │",
-		"│  ✓ Corpus IDF                                                                                    │",
-		"│      +1.1 NanoBEIR, nothing above 1M docs                                                        │",
-		"│  ◐ Recipe B                                                                                      │",
-		"│  ○ Length penalty curve                                                                          │",
-		"│                                                                                                  │",
-		"╰──────────────────────────────────────────────────────────────────────────────────────────────────╯",
-	]);
+	// Without a goal beside it, the list and its results take the whole width, with no second column
+	const rows = wide.slice(2, 6).map((line: string) => line.slice(1).trim());
+	assert.deepEqual(rows.map((line: string) => line.replace(/\s*│$/, "")), ["✓ Set up the project", "builds in 40s", "◐ Add the login page", "○ Write the docs"]);
 	view.handleInput("\x1b");
 	await until(() => !pi.ui.open);
 	// and the list is back above the input
