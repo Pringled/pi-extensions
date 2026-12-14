@@ -15,7 +15,7 @@ test("Pi keeps working until a second look, on the model checkModel names, says 
 		extensions,
 		models: ["main", "careful"],
 		settings: { goal: { checkModel: "faux/careful" } },
-		replies: [fauxAssistantMessage("Fixed the parser."), check("NOT MET\nThe tests weren't run."), fauxAssistantMessage("Ran pytest, 12 passed."), check("MET: pytest passed.")],
+		replies: [fauxAssistantMessage("Fixed the login page."), check("NOT MET\nThe tests weren't run."), fauxAssistantMessage("Ran pytest, 12 passed."), check("MET: pytest passed.")],
 	});
 	await pi.command("/goal the tests pass");
 	await until(() => goalMessages(pi).some((m) => m.startsWith("Goal met")));
@@ -27,11 +27,11 @@ test("Pi keeps working until a second look, on the model checkModel names, says 
 test("the goal stops after its checks", async () => {
 	const pi = await startPi({
 		extensions,
-		replies: [fauxAssistantMessage(fauxToolCall("bash", { command: "echo parser" })), fauxAssistantMessage("Started."), fauxAssistantMessage("NOT MET: the parser tests weren't run."), fauxAssistantMessage("Still on it.")],
+		replies: [fauxAssistantMessage(fauxToolCall("bash", { command: "echo login" })), fauxAssistantMessage("Started."), fauxAssistantMessage("NOT MET: the login page tests weren't run."), fauxAssistantMessage("Still on it.")],
 	});
-	await pi.command("/goal --turns 1 the parser works");
+	await pi.command("/goal --turns 1 the login page works");
 	await until(() => goalMessages(pi).some((m) => m.startsWith("Goal stopped")));
-	assert.match(goalMessages(pi).at(-1)!, /^Goal stopped at 1 check \(0m\) without being met: the parser works$/);
+	assert.match(goalMessages(pi).at(-1)!, /^Goal stopped at 1 check \(0m\) without being met: the login page works$/);
 	assert.equal(pi.faux.getPendingResponseCount(), 0);
 	await pi.dispose();
 });

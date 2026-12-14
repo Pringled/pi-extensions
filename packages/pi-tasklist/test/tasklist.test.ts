@@ -16,16 +16,16 @@ test("Pi sees its open todos on every request until they're done, and the list s
 	const pi = await startPi({
 		extensions,
 		replies: [
-			write(["Add the parser", "in_progress"], ["Write tests", "pending"]),
-			reply(fauxAssistantMessage(fauxToolCall("bash", { command: "echo parser" }))),
-			reply(write(["Add the parser", "completed"], ["Write tests", "completed"])),
+			write(["Add the login page", "in_progress"], ["Write tests", "pending"]),
+			reply(fauxAssistantMessage(fauxToolCall("bash", { command: "echo login" }))),
+			reply(write(["Add the login page", "completed"], ["Write tests", "completed"])),
 			reply(fauxAssistantMessage("Done.")),
 		],
 	});
-	await pi.session.prompt("add a parser with tests");
+	await pi.session.prompt("add a login page with tests");
 	// A todo result is one line, and every request carries the list until it's done
-	assert.match(seen[0], /Saved: 0 of 2 done\..*Your todo list.*◐ Add the parser \(in progress\).*○ Write tests/);
-	assert.match(seen[1], /Your todo list.*◐ Add the parser \(in progress\).*○ Write tests/);
+	assert.match(seen[0], /Saved: 0 of 2 done\..*Your todo list.*◐ Add the login page \(in progress\).*○ Write tests/);
+	assert.match(seen[1], /Your todo list.*◐ Add the login page \(in progress\).*○ Write tests/);
 	assert.doesNotMatch(seen[2], /Your todo list/);
 	// A finished list goes once Pi has replied
 	assert.equal(pi.ui.widget("tasklist"), undefined);
@@ -60,7 +60,7 @@ test("going back in the tree brings back the list as it was at that point, a lon
 	const pending = ["Write tests", "Add docs", "Benchmark", "Profile", "Release"].map((item): [string, string] => [item, "pending"]);
 	const pi = await startPi({
 		extensions,
-		replies: [write(["Add the parser", "in_progress"], ...pending), fauxAssistantMessage("Started."), write(["Add the parser", "completed"], ["Write tests", "in_progress"], ...pending.slice(1)), fauxAssistantMessage("Going.")],
+		replies: [write(["Add the login page", "in_progress"], ...pending), fauxAssistantMessage("Started."), write(["Add the login page", "completed"], ["Write tests", "in_progress"], ...pending.slice(1)), fauxAssistantMessage("Going.")],
 	});
 	const click = (x: number, y: number) => pi.ui.widgets.get("tasklist").handleMouse({ type: "click", button: "left", x, y });
 	await pi.session.prompt("start");
@@ -71,12 +71,12 @@ test("going back in the tree brings back the list as it was at that point, a lon
 	assert.deepEqual(tasks(pi), ["● Tasks ━━━───────────── 1/6", "  ├ ✓ 1 done", "  ├ ◐ Write tests", "  ├ ○ Add docs", "  ├ ○ Benchmark", "  ├ ○ Profile", "  └ ○ 1 more"]);
 	// "✓ 1 done" unfolds the done items in place, and a click on one folds them back
 	click(0, 1);
-	assert.equal(tasks(pi)![1], "  ├ ✓ Add the parser");
+	assert.equal(tasks(pi)![1], "  ├ ✓ Add the login page");
 	click(0, 1);
 	assert.equal(tasks(pi)![1], "  ├ ✓ 1 done");
 	const started = (pi.session.sessionManager.getEntries() as any[]).find((e) => e.type === "message" && e.message.role === "assistant" && JSON.stringify(e.message.content).includes("Started."));
 	await pi.session.navigateTree(started.id);
-	assert.deepEqual(tasks(pi), ["● Tasks ──────────────── 0/6", "  ├ ◐ Add the parser", "  ├ ○ Write tests", "  ├ ○ Add docs", "  ├ ○ Benchmark", "  └ ○ 2 more"]);
+	assert.deepEqual(tasks(pi), ["● Tasks ──────────────── 0/6", "  ├ ◐ Add the login page", "  ├ ○ Write tests", "  ├ ○ Add docs", "  ├ ○ Benchmark", "  └ ○ 2 more"]);
 	// and so does "○ 2 more"
 	click(0, 5);
 	assert.deepEqual(tasks(pi)!.slice(5), ["  ├ ○ Profile", "  └ ○ Release"]);
@@ -85,7 +85,7 @@ test("going back in the tree brings back the list as it was at that point, a lon
 	// A click on any other item does nothing. − folds the list into one line with the item in progress, and ≡ shows it again
 	assert.equal(click(0, 1), undefined);
 	click(90, 0);
-	assert.deepEqual(tasks(pi), ["● Tasks ──────────────── 0/6 · ◐ Add the parser"]);
+	assert.deepEqual(tasks(pi), ["● Tasks ──────────────── 0/6 · ◐ Add the login page"]);
 	click(94, 0);
 	assert.equal(tasks(pi)!.length, 6);
 	// and □ opens the card, whose own − closes it into the folded list
@@ -93,7 +93,7 @@ test("going back in the tree brings back the list as it was at that point, a lon
 	const card = await until(() => pi.ui.open?.component);
 	card.render(100);
 	card.handleMouse({ type: "click", button: "left", x: 87, y: 0 });
-	assert.deepEqual(await until(() => tasks(pi)), ["● Tasks ──────────────── 0/6 · ◐ Add the parser"]);
+	assert.deepEqual(await until(() => tasks(pi)), ["● Tasks ──────────────── 0/6 · ◐ Add the login page"]);
 	await pi.dispose();
 });
 
@@ -102,14 +102,14 @@ test("a list Pi leaves alone for two of the user's prompts goes away, and doesn'
 	const reply = (text: string) => (context: any) => (seen.push(JSON.stringify(context.messages.at(-1).content)), fauxAssistantMessage(text));
 	const pi = await startPi({
 		extensions,
-		replies: [write(["Add the parser", "in_progress"]), fauxAssistantMessage("Started."), ...["Still on it.", "Halfway.", "Nearly."].map(reply), fauxAssistantMessage("4."), fauxAssistantMessage("Python 3.12."), fauxAssistantMessage("Hi.")],
+		replies: [write(["Add the login page", "in_progress"]), fauxAssistantMessage("Started."), ...["Still on it.", "Halfway.", "Nearly."].map(reply), fauxAssistantMessage("4."), fauxAssistantMessage("Python 3.12."), fauxAssistantMessage("Hi.")],
 	});
 	await pi.session.prompt("start");
 	// Runs that a background job or a goal starts aren't the user's prompts, and their messages carry the list too
 	for (let i = 0; i < 3; i++) await pi.session.sendCustomMessage({ customType: "background-job", content: "bg1: still running", display: true }, { triggerTurn: true });
 	await until(() => seen.length === 3 && !pi.session.isStreaming);
 	assert.ok(pi.ui.widget("tasklist"));
-	assert.match(seen[2], /bg1: still running.*Your todo list.*◐ Add the parser/);
+	assert.match(seen[2], /bg1: still running.*Your todo list.*◐ Add the login page/);
 	await pi.session.prompt("what's 2 + 2?");
 	await pi.session.prompt("which python is this?");
 	assert.ok(pi.ui.widget("tasklist"));
@@ -120,48 +120,34 @@ test("a list Pi leaves alone for two of the user's prompts goes away, and doesn'
 	await pi.dispose();
 });
 
-test("finished items keep their result and Pi keeps a summary, which Pi sees on every request and the switch's □ shows on a card", async () => {
+test("finished items keep their result, which Pi sees on every request and the switch's □ shows on a card", async () => {
 	const seen: string[] = [];
 	const todos: Record<string, string>[] = [
-		{ content: "Corpus IDF", status: "completed", result: "+1.1 NanoBEIR, nothing above 1M docs" },
-		{ content: "Recipe B", status: "in_progress" },
-		{ content: "Length penalty curve", status: "pending" },
+		{ content: "Set up the project", status: "completed", result: "builds in 40s" },
+		{ content: "Add the login page", status: "in_progress" },
+		{ content: "Write the docs", status: "pending" },
 	];
 	const pi = await startPi({
 		extensions,
 		replies: [
-			fauxAssistantMessage(fauxToolCall("todo", { todos, summary: "Best: corpus IDF, +1.1 NanoBEIR. Next: recipe B." })),
 			fauxAssistantMessage(fauxToolCall("todo", { todos })),
-			fauxAssistantMessage("Working on recipe B."),
-			(context: any) => (seen.push(JSON.stringify(context.messages.at(-1).content)), fauxAssistantMessage("Started recipe B.")),
+			fauxAssistantMessage(fauxToolCall("todo", { todos })),
+			fauxAssistantMessage("Working on the login page."),
+			(context: any) => (seen.push(JSON.stringify(context.messages.at(-1).content)), fauxAssistantMessage("Started the login page.")),
 		],
 	});
-	await pi.session.prompt("improve shimmer");
+	await pi.session.prompt("build the app");
 	await pi.session.prompt("go on");
-	// A call without a summary keeps the last one
-	assert.match(seen[0], /✓ Corpus IDF → \+1\.1 NanoBEIR, nothing above 1M docs.*Your summary: Best: corpus IDF, \+1\.1 NanoBEIR\. Next: recipe B\./);
+	assert.match(seen[0], /✓ Set up the project → builds in 40s/);
 
 	// A click on "✓ 1 done" opens the card
 	pi.ui.widgets.get("tasklist").handleMouse({ type: "click", button: "left", x: 98, y: 0 });
 	const view = await until(() => pi.ui.open?.component);
 	assert.equal(pi.ui.widget("tasklist"), undefined);
 	const wide = plain(view.render(100)).map((line: string) => line.trimEnd());
-	assert.deepEqual(wide, [
-		"╭─ ● Tasks ━━━━━─────────── 1/3 ────────────────────────────────────────────────────── −   ≡   □  ─╮",
-		"│                                                                                                  │",
-		"│  ✓ Corpus IDF                                    │ Summary                                       │",
-		"│      +1.1 NanoBEIR, nothing above 1M docs        │ Best: corpus IDF, +1.1 NanoBEIR. Next:        │",
-		"│  ◐ Recipe B                                      │ recipe B.                                     │",
-		"│  ○ Length penalty curve                          │                                               │",
-		"│                                                                                                  │",
-		"╰──────────────────────────────────────────────────────────────────────────────────────────────────╯",
-	]);
-	// Narrow, the summary goes above the list
-	assert.deepEqual(plain(view.render(70)).slice(2, 5).map((line: string) => line.trimEnd()), [
-		"│  Summary                                                           │",
-		"│  Best: corpus IDF, +1.1 NanoBEIR. Next: recipe B.                  │",
-		"│                                                                    │",
-	]);
+	// Without a goal beside it, the list and its results take the whole width, with no second column
+	const rows = wide.slice(2, 6).map((line: string) => line.slice(1).trim());
+	assert.deepEqual(rows.map((line: string) => line.replace(/\s*│$/, "")), ["✓ Set up the project", "builds in 40s", "◐ Add the login page", "○ Write the docs"]);
 	view.handleInput("\x1b");
 	await until(() => !pi.ui.open);
 	// and the list is back above the input
@@ -229,7 +215,7 @@ test("with pi-goal-loop, a goal gets a list, Pi is sent back with its finished i
 	const pi = await startPi({
 		extensions: [...extensions, "packages/pi-goal-loop/extensions/goal-loop.ts"],
 		replies: [
-			reply(fauxAssistantMessage(fauxToolCall("todo", { todos: [{ content: "Try a regex", status: "completed", result: "2x faster" }], summary: "Regex 2x." }))),
+			reply(fauxAssistantMessage(fauxToolCall("todo", { todos: [{ content: "Try a regex", status: "completed", result: "2x faster" }] }))),
 			fauxAssistantMessage("Regex is 2x faster."),
 			fauxAssistantMessage("NOT MET: a C extension wasn't tried."),
 			reply(fauxAssistantMessage(fauxToolCall("todo", { todos: [{ content: "Try a C extension", status: "completed", result: "10x faster" }] }))),
@@ -241,7 +227,7 @@ test("with pi-goal-loop, a goal gets a list, Pi is sent back with its finished i
 	await pi.command("/goal both a regex and a C extension were tried");
 	await until(() => pi.session.messages.some((m: any) => m.customType === "goal" && String(m.content).startsWith("Goal met")) && !pi.session.isStreaming);
 	assert.match(seen[0], /Goal: both a regex.*A goal is set and you have no todo list/);
-	assert.match(seen[1], /Goal not met yet.*Everything on it is done but the goal isn't met yet.*✓ Try a regex → 2x faster.*Your summary: Regex 2x\./);
+	assert.match(seen[1], /Goal not met yet.*Everything on it is done but the goal isn't met yet.*✓ Try a regex → 2x faster/);
 	assert.deepEqual(tasks(pi), ["● Tasks ━━━━━━━━━━━━━━━━ 2/2"]);
 	await pi.session.prompt("hi");
 	assert.equal(pi.ui.widget("tasklist"), undefined);
@@ -251,10 +237,10 @@ test("with pi-goal-loop, a goal gets a list, Pi is sent back with its finished i
 test("the lines above the input keep one order however they update, with the task list nearest the input", async () => {
 	const pi = await startPi({
 		extensions: [...extensions, "packages/pi-goal-loop/extensions/goal-loop.ts", "packages/pi-background/extensions/background.ts"],
-		replies: [write(["Add the parser", "in_progress"]), fauxAssistantMessage("Started."), fauxAssistantMessage("STUCK: it needs your test data.")],
+		replies: [write(["Add the login page", "in_progress"]), fauxAssistantMessage("Started."), fauxAssistantMessage("STUCK: it needs your test data.")],
 	});
 	// The goal line is set again after the list, on every reply and when it pauses, and the list moves back under it
-	await pi.command("/goal the parser works");
+	await pi.command("/goal the login page works");
 	await until(() => pi.ui.widget("goal")?.[0]?.includes("paused"));
 	const shown = () => [...pi.ui.widgets.keys()].filter((key) => pi.ui.widget(key)?.length);
 	assert.deepEqual(shown(), ["goal", "tasklist"]);
