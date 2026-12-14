@@ -23,8 +23,8 @@ test("Pi sees its open todos on every request until they're done, and the list s
 		],
 	});
 	await pi.session.prompt("add a parser with tests");
-	// Right after the todo call its result shows the list, then the next requests carry it until it's done
-	assert.doesNotMatch(seen[0], /Your todo list/);
+	// A todo result is one line, and every request carries the list until it's done
+	assert.match(seen[0], /Saved: 0 of 2 done\..*Your todo list.*◐ Add the parser \(in progress\).*○ Write tests/);
 	assert.match(seen[1], /Your todo list.*◐ Add the parser \(in progress\).*○ Write tests/);
 	assert.doesNotMatch(seen[2], /Your todo list/);
 	// A finished list goes once Pi has replied

@@ -371,7 +371,9 @@ export default function (pi: ExtensionAPI) {
 			untouched = 0;
 			show(ctx);
 			const ask = !summary && todos.some((todo) => todo.result) ? `\n${NO_SUMMARY}` : "";
-			return { content: [{ type: "text", text: todos.length ? describe(todos) + ask : "The todo list is empty." }], details: { todos, summary: given } };
+			// Short, since the list comes with the next call anyway, and a result stays in every later request until compaction
+			const done = todos.filter((todo) => todo.status === "completed").length;
+			return { content: [{ type: "text", text: todos.length ? `Saved: ${done} of ${todos.length} done.${ask}` : "The todo list is empty." }], details: { todos, summary: given } };
 		},
 		// The list above the input shows where Pi is, so the chat only shows updates expanded (ctrl+o): the list as it was then
 		renderShell: "self",
@@ -390,9 +392,8 @@ export default function (pi: ExtensionAPI) {
 	// Pi sees the open list on every call, so it keeps it up to date in long runs and after compaction has dropped the last todo call
 	pi.on("context", async (event) => {
 		const last = event.messages.at(-1);
-		// Right after a todo call, its result already shows the list. Custom messages, such as pi-goal-loop's or a background
-		// job's, start runs too
-		if ((!open(todos) && !goalSet()) || (last?.role !== "user" && last?.role !== "toolResult" && last?.role !== "custom") || (last.role === "toolResult" && last.toolName === "todo")) return;
+		// Custom messages, such as pi-goal-loop's or a background job's, start runs too
+		if ((!open(todos) && !goalSet()) || (last?.role !== "user" && last?.role !== "toolResult" && last?.role !== "custom")) return;
 		// Under a goal Pi keeps a list even before it has one, and adds the next items once everything on it is done
 		const text = !todos.length
 			? "A goal is set and you have no todo list. Write one with the todo tool: the steps or ideas you'll work through toward the goal, so the user can follow along."
