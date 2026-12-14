@@ -39,7 +39,7 @@ test("/pick lists favorites and recents first, filters as you type and switches 
 	picker.handleInput("\r");
 	await picking;
 	assert.equal(pi.session.model?.id, "delta");
-	assert.deepEqual(read("model-picker-state.json"), { favorites: ["faux/alpha"], recents: ["faux/delta", "faux/gamma"] });
+	assert.deepEqual(read("model-picker-state.json"), { favorites: ["faux/alpha"], recents: ["faux/delta", "faux/gamma"], folders: {} });
 	await pi.dispose();
 });
 
@@ -51,4 +51,24 @@ test("the model picked last becomes the default for new sessions, unless remembe
 		assert.equal(read("settings.json").defaultModel, rememberLast ? "beta" : undefined);
 		await pi.dispose();
 	}
+});
+
+test("a listed folder remembers its own last model for new sessions under it, apart from the default elsewhere", async () => {
+	rmSync(join(getAgentDir(), "settings.json"), { force: true });
+	const models = ["alpha", "beta", "gamma"];
+	// Every test project lives under the agent dir
+	const inside = { modelPick: { folders: [getAgentDir()] } };
+	const outside = { modelPick: { folders: [join(getAgentDir(), "elsewhere")] } };
+	let pi = await startPi({ extensions, models, settings: inside });
+	await pi.session.setModel(pi.faux.getModel("beta")!);
+	assert.equal(read("settings.json").defaultModel, undefined);
+	await pi.dispose();
+	pi = await startPi({ extensions, models, settings: outside });
+	assert.equal(pi.session.model?.id, "alpha");
+	await pi.session.setModel(pi.faux.getModel("gamma")!);
+	assert.equal(read("settings.json").defaultModel, "gamma");
+	await pi.dispose();
+	pi = await startPi({ extensions, models, settings: inside });
+	await until(() => pi.session.model?.id === "beta");
+	await pi.dispose();
 });

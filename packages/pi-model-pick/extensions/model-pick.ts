@@ -1,5 +1,6 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { homedir } from "node:os";
+import { dirname, join, resolve, sep } from "node:path";
 import type { Api, Model } from "@earendil-works/pi-ai";
 import { type ExtensionAPI, type ExtensionContext, getAgentDir, SettingsManager } from "@earendil-works/pi-coding-agent";
 import { Container, fuzzyFilter, getKeybindings, Input, Key, Spacer, Text, truncateToWidth } from "@earendil-works/pi-tui";
@@ -11,6 +12,7 @@ const MAX_VISIBLE_ROWS = 14;
 interface PickerState {
 	favorites: string[]; // "provider/id"
 	recents: string[]; // "provider/id", most recent first
+	folders: Record<string, string>; // the last model picked under each folder in "modelPick": { "folders": [...] }
 }
 
 function loadState(): PickerState {
@@ -19,9 +21,10 @@ function loadState(): PickerState {
 		return {
 			favorites: Array.isArray(raw.favorites) ? raw.favorites : [],
 			recents: Array.isArray(raw.recents) ? raw.recents : [],
+			folders: raw.folders && typeof raw.folders === "object" ? raw.folders : {},
 		};
 	} catch {
-		return { favorites: [], recents: [] };
+		return { favorites: [], recents: [], folders: {} };
 	}
 }
 
@@ -61,13 +64,29 @@ interface Row {
 export default function (pi: ExtensionAPI) {
 	let state = loadState();
 
-	pi.on("session_start", () => {
-		state = loadState();
-	});
-
 	// The model picked last becomes the default for new sessions, unless "modelPick": { "rememberLast": false } is in
 	// Pi's settings.json; Pi itself only saves a default on ctrl+s in /model
-	const rememberLast = () => (pi.getSettings() as { modelPick?: { rememberLast?: boolean } }).modelPick?.rememberLast !== false;
+	const settings = () => (pi.getSettings() as { modelPick?: { rememberLast?: boolean; folders?: unknown } }).modelPick;
+	const rememberLast = () => settings()?.rememberLast !== false;
+	// Folders such as ~/code/personal each remember their own last model, for new sessions started anywhere under them; the
+	// deepest listed folder that holds the cwd counts
+	const folderOf = (cwd: string) => {
+		const listed = Array.isArray(settings()?.folders) ? (settings()!.folders as unknown[]).filter((f): f is string => typeof f === "string") : [];
+		const holding = listed.map((f) => resolve(f.replace(/^~(?=$|[\\/])/, homedir()))).filter((f) => cwd === f || cwd.startsWith(f + sep));
+		return holding.sort((a, b) => b.length - a.length)[0];
+	};
+
+	pi.on("session_start", async (event, ctx) => {
+		state = loadState();
+		// Only a new, empty session, not one resumed with its own model or a model given with --model
+		const folder = folderOf(ctx.cwd);
+		const remembered = folder && state.folders[folder];
+		if (!remembered || !rememberLast() || (event.reason !== "startup" && event.reason !== "new")) return;
+		if (ctx.sessionManager.getBranch().some((entry) => entry.type === "message") || process.argv.some((arg) => arg === "--model" || arg === "-m" || arg === "--provider")) return;
+		const [provider, ...id] = remembered.split("/");
+		const model = ctx.modelRegistry.find(provider, id.join("/"));
+		if (model && (!ctx.model || key(ctx.model) !== remembered)) await pi.setModel(model);
+	});
 
 	pi.on("model_select", async (event, ctx) => {
 		const k = key(event.model);
@@ -75,6 +94,12 @@ export default function (pi: ExtensionAPI) {
 		saveState(state);
 		// Every switch counts (/pick, /model, ctrl+p), except a resumed session bringing back its own model
 		if (event.source === "restore" || !rememberLast()) return;
+		const folder = folderOf(ctx.cwd);
+		if (folder) {
+			state.folders[folder] = k;
+			saveState(state);
+			return;
+		}
 		try {
 			const settings = SettingsManager.create(ctx.cwd);
 			settings.setDefaultModelAndProvider(event.model.provider, event.model.id);
