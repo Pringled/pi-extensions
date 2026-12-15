@@ -271,7 +271,7 @@ export default function (pi: ExtensionAPI) {
 					{
 						customType: "subagent",
 						display: true,
-						content: `${label} ${failed ? "failed" : "finished. Check its report where it matters, then tell the user what you agree with and what you'll do about it"}:\n\n${text}\n\n(the user can open its session with pi --session ${id})`,
+						content: `${label} ${failed ? "failed" : "finished. Check its report where it matters, then tell the user what you agree with and what you'd suggest doing"}:\n\n${text}\n\n(the user can open its session with pi --session ${id})`,
 						details: { id, label, text, failed, time },
 					},
 					// Pi answers the report even when it was idle, so the report doesn't wait for the next prompt
