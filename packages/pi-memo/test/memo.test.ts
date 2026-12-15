@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { fauxAssistantMessage, startPi, until } from "../../../test/harness.mts";
+import { fauxAssistantMessage, fauxToolCall, startPi, until } from "../../../test/harness.mts";
 import { memoryDir } from "../extensions/memo.ts";
 
 const extensions = ["packages/pi-memo/extensions/memo.ts"];
@@ -53,5 +53,20 @@ test("a long index shows Pi only its newest lines", async () => {
 	await pi.session.prompt("hi");
 	assert.match(seen[0], /\(5 older lines in MEMORY\.md\)\\n- rule 5 \(/);
 	assert.doesNotMatch(seen[0], /rule 4 \(/);
+	await pi.dispose();
+});
+
+test("a memory Pi writes itself when asked to remember gets the same note", async () => {
+	const pi = await startPi({ extensions });
+	const file = join(memoryDir(pi.cwd), "python-runner.md");
+	mkdirSync(memoryDir(pi.cwd), { recursive: true });
+	pi.faux.setResponses([
+		fauxAssistantMessage(fauxToolCall("write", { path: file, content: "Run Python through uv run, never bare python. The dependencies live in uv's environment." })),
+		fauxAssistantMessage(fauxToolCall("write", { path: join(pi.cwd, "notes.md"), content: "Not a memory." })),
+		fauxAssistantMessage("Noted."),
+		fauxAssistantMessage('{"memories": []}'),
+	]);
+	await pi.session.prompt("remember to run Python with uv run");
+	assert.deepEqual(pi.ui.notes.map((note) => note.message), ["Remembered: Run Python through uv run, never bare python."]);
 	await pi.dispose();
 });

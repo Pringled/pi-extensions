@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync, renameSync, rmdirSync, statSync, writeFileSync } from "node:fs";
-import { basename, dirname, join } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import { normalizeContext } from "@earendil-works/pi-ai";
 import { type ExtensionAPI, getAgentDir } from "@earendil-works/pi-coding-agent";
@@ -106,6 +106,15 @@ export default function (pi: ExtensionAPI) {
 
 	// After each turn a small side request sees only the reply before the user's message, the message, the reply at the
 	// end of the turn and the index, and decides what to save, so the session itself carries no extra rules or tools
+	// A memory Pi writes itself, because you asked it to remember something, gets the same note as one the check saves
+	pi.on("tool_result", async (event, ctx) => {
+		if (event.toolName !== "write" || event.isError || !ctx.hasUI) return;
+		const { path, content } = event.input as { path?: unknown; content?: unknown };
+		if (typeof path !== "string" || typeof content !== "string" || basename(path) === "MEMORY.md") return;
+		if (dirname(resolve(ctx.cwd, path)) !== memoryDir(ctx.cwd)) return;
+		ctx.ui.notify(`Remembered: ${content.trim().split(/\n|(?<=[.!?])\s/)[0]}`, "info");
+	});
+
 	pi.on("agent_end", async (event, ctx) => {
 		const model = ctx.model;
 		const last = event.messages.at(-1);
