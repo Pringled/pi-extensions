@@ -41,6 +41,7 @@ A set of extensions that make [Pi](https://pi.dev) nicer to use. They're minimal
 | [`pi-custom-agents`](packages/pi-custom-agents) | Write your own subagents as markdown files and run them in the background with `/agent`. | [![npm](https://img.shields.io/npm/v/pi-custom-agents)](https://www.npmjs.com/package/pi-custom-agents) |
 | [`pi-web-lookup`](packages/pi-web-lookup) | Look things up on the web with no search API key, reading pages as markdown. | [![npm](https://img.shields.io/npm/v/pi-web-lookup)](https://www.npmjs.com/package/pi-web-lookup) |
 | [`pi-tasklist`](packages/pi-tasklist) | A task list that stays up to date in long runs, even after compaction. | [![npm](https://img.shields.io/npm/v/pi-tasklist)](https://www.npmjs.com/package/pi-tasklist) |
+| [`pi-memo`](packages/pi-memo) | Extremely simple agentic memory: plain markdown files, no database or search. | [![npm](https://img.shields.io/npm/v/pi-memo)](https://www.npmjs.com/package/pi-memo) |
 | [`pi-goal-loop`](packages/pi-goal-loop) | Keep Pi working until a goal is met, checked after every turn. | [![npm](https://img.shields.io/npm/v/pi-goal-loop)](https://www.npmjs.com/package/pi-goal-loop) |
 | [`pi-model-pick`](packages/pi-model-pick) | A model picker with favorite and recent models first. | [![npm](https://img.shields.io/npm/v/pi-model-pick)](https://www.npmjs.com/package/pi-model-pick) |
 | [`pi-checkpoints`](packages/pi-checkpoints) | Rewind the files Pi edited along with the conversation. | [![npm](https://img.shields.io/npm/v/pi-checkpoints)](https://www.npmjs.com/package/pi-checkpoints) |
@@ -106,7 +107,6 @@ A set of extensions that make [Pi](https://pi.dev) nicer to use. They're minimal
 | [`pi-next-prompt`](packages/pi-next-prompt) | Suggests your next prompt in grey after each reply. | [![npm](https://img.shields.io/npm/v/pi-next-prompt)](https://www.npmjs.com/package/pi-next-prompt) |
 | [`pi-away`](packages/pi-away) | A one-line recap of the session when you come back. | [![npm](https://img.shields.io/npm/v/pi-away)](https://www.npmjs.com/package/pi-away) |
 | [`pi-heads-up`](packages/pi-heads-up) | Flags the one thing you might have missed after a task. | [![npm](https://img.shields.io/npm/v/pi-heads-up)](https://www.npmjs.com/package/pi-heads-up) |
-| [`pi-memo`](packages/pi-memo) | Extremely simple agentic memory: plain markdown files, no database or search. | [![npm](https://img.shields.io/npm/v/pi-memo)](https://www.npmjs.com/package/pi-memo) |
 
 <details>
 <summary>Demos</summary>
