@@ -8,6 +8,8 @@ import { fauxAssistantMessage, fauxToolCall, plain, type PiOptions, shortenTimer
 const extensions = ["packages/pi-background/extensions/background.ts"];
 const text = (message: any) => (typeof message.content === "string" ? message.content : message.content.map((c: any) => c.text ?? "").join(""));
 const last = (pi: { session: any }, role: string) => pi.session.messages.filter((m: any) => m.role === role).at(-1);
+// How a report shows in the chat, collapsed
+const shown = (pi: { runner: any }, message: any) => plain(pi.runner.getMessageRenderer("background-job")!(message, { expanded: false } as any, theme)!.render(100));
 
 /** A session whose model starts the command with bg_run and then answers each message with the given replies. */
 // Relative paths and a shebang, so the same command runs in Git Bash on Windows
@@ -31,6 +33,24 @@ test("a bg_run job shows in the jobs line while it runs and wakes Pi with its re
 	assert.deepEqual(pi.ui.widget("background-jobs"), []);
 	await pi.dispose();
 });
+
+// In the chat a report is one line with the job's last line, except a failure, which keeps that line under a red row
+for (const [command, wake, rows] of [
+	["./scripts/job.sh", undefined, [/^ {2}Background bg1 exited 0 · \ds · finished$/]],
+	["./scripts/job.sh; exit 3", undefined, [/^● Background bg1 exited 3 · \ds$/, /^ {2}└ finished$/]],
+	["./scripts/job.sh; sleep 30", "step \\d", [/^ {2}Background bg1 matched · step 1$/]],
+] as const) {
+	test(`a report for ${command}${wake ? " with wake_on" : ""} shows as ${rows.length} line${rows.length > 1 ? "s" : ""}`, async () => {
+		const pi = await bgRun(command, ["Started it.", "Seen it."]);
+		pi.faux.setResponses([fauxAssistantMessage(fauxToolCall("bg_run", { command, ...(wake && { wake_on: wake }) })), fauxAssistantMessage("Started it."), fauxAssistantMessage("Seen it.")]);
+		await pi.session.prompt("run the job");
+		const report = await until(() => pi.session.messages.find((m: any) => m.customType === "background-job"));
+		const lines = shown(pi, report);
+		assert.equal(lines.length, rows.length);
+		rows.forEach((row, i) => assert.match(lines[i], row));
+		await pi.dispose();
+	});
+}
 
 // Pi may start the jobs in one reply or in one reply each; either way they share a row, also after /reload
 for (const perReply of [false, true]) {
@@ -152,6 +172,7 @@ test("a job that prints nothing for 10 minutes wakes Pi to check on it, once per
 	const silent = () => pi.session.messages.filter((m: any) => m.customType === "background-job" && /printed nothing/.test(text(m)));
 	await until(() => silent().length === 2 && !pi.session.isStreaming);
 	assert.match(text(silent()[0]), /^Background job bg1 is still running but has printed nothing for 10 minutes\. Check whether it's stuck/);
+	assert.deepEqual(shown(pi, silent()[0]), ["  Background bg1 silent for 10 minutes"]);
 	// No more without new output
 	await new Promise((r) => setTimeout(r, 600));
 	assert.equal(silent().length, 2);

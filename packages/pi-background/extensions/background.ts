@@ -390,7 +390,7 @@ export default function (pi: ExtensionAPI) {
 			wakes++;
 			const capped = wakes === MAX_WAKES ? `\n(Reached ${MAX_WAKES} wake-ups; further matches are ignored, use bg_status to check.)` : "";
 			job.host.wake(`Background job ${job.id} output matched /${pattern.source}/ (still running):\n${pending.slice(-TAIL_LINES).join("\n")}${capped}`, {
-				headline: `${job.id} matched /${pattern.source}/`,
+				headline: `${job.id} matched`,
 				last: pending[pending.length - 1] ?? "",
 				error: false,
 			});
@@ -533,14 +533,17 @@ export default function (pi: ExtensionAPI) {
 		invalidate() {},
 		render: (width: number) => [
 			...(head ? [truncateToWidth(head, width)] : []),
-			...wrapTextWithAnsi(text, Math.max(10, width - 4)).map((line, i) => theme.fg("dim", `${i === 0 ? "  └ " : "    "}${line}`)),
+			...(text ? wrapTextWithAnsi(text, Math.max(10, width - 4)) : []).map((line, i) => theme.fg("dim", `${i === 0 ? "  └ " : "    "}${line}`)),
 		],
 	});
 	pi.registerMessageRenderer("background-job", (message, { expanded }, theme) => {
 		const d = (message.details ?? {}) as Partial<Report>;
-		const one = (r: Partial<Report>, text = r.last ?? "") => {
+		// Collapsed, a report is one dim line with its last output line after the headline; a failure keeps that line
+		// under its red row, and ctrl+o shows the whole report
+		const one = (r: Partial<Report>, text?: string) => {
 			const title = `Background ${r.headline ?? ""}`;
-			return branch(theme, text, r.error ? theme.fg("error", "● ") + theme.fg("toolTitle", title) : `  ${theme.fg("dim", title)}`);
+			if (text === undefined && !r.error) return { invalidate() {}, render: (width: number) => [truncateToWidth(`  ${theme.fg("dim", r.last ? `${title} · ${r.last}` : title)}`, width)] };
+			return branch(theme, text ?? r.last ?? "", r.error ? theme.fg("error", "● ") + theme.fg("toolTitle", title) : `  ${theme.fg("dim", title)}`);
 		};
 		const own = one(d, expanded ? String(message.content) : undefined);
 		const exitedOk = d.name !== undefined && !d.error;
