@@ -57,10 +57,11 @@ const DIFF_PREVIEW_LINES = 16;
 const BG_RESET = "\x1b[49m";
 const FG_RESET = "\x1b[39m";
 
-type Kind = "bash" | "read" | "search" | "list" | "tools" | "mcp" | "code" | "fetch";
-const KIND_OF: Record<string, Kind> = { bash: "bash", read: "read", grep: "search", find: "search", ls: "list", tool_search: "tools", codemode: "code", web_fetch: "fetch" };
+type Kind = "bash" | "read" | "search" | "list" | "tools" | "mcp" | "code" | "fetch" | "start" | "status" | "kill";
+// bg_run, bg_status and bg_kill are pi-background's, and join the group like shell commands when both are loaded
+const KIND_OF: Record<string, Kind> = { bash: "bash", read: "read", grep: "search", find: "search", ls: "list", tool_search: "tools", codemode: "code", web_fetch: "fetch", bg_run: "start", bg_status: "status", bg_kill: "kill" };
 const firstString = (args: any) => Object.values(args ?? {}).find((v) => typeof v === "string") as string | undefined;
-const sourceOf = (toolName: string, args: any) => (toolName === "bash" ? args?.command : toolName === "codemode" ? args?.code : undefined);
+const sourceOf = (toolName: string, args: any) => (toolName === "bash" || toolName === "bg_run" ? args?.command : toolName === "codemode" ? args?.code : undefined);
 // Pi names MCP tools mcp__<server>__<tool>
 const kindOf = (toolName: string): Kind | undefined => KIND_OF[toolName] ?? (toolName.startsWith("mcp__") ? "mcp" : undefined);
 const VERBS: Record<Kind, [done: string, running: string, one: string, many: string]> = {
@@ -72,6 +73,9 @@ const VERBS: Record<Kind, [done: string, running: string, one: string, many: str
 	mcp: ["Called", "Calling", "MCP tool", "MCP tools"],
 	code: ["Ran", "Running", "codemode script", "codemode scripts"],
 	fetch: ["Fetched", "Fetching", "page", "pages"],
+	start: ["Started", "Starting", "background job", "background jobs"],
+	status: ["Checked", "Checking", "background job", "background jobs"],
+	kill: ["Stopped", "Stopping", "background job", "background jobs"],
 };
 
 interface Member {
@@ -122,6 +126,12 @@ function label(toolName: string, args: any, cwd: string): string {
 			return `Find "${args?.pattern ?? ""}"${args?.path ? ` in ${shortPath(args.path, cwd)}` : ""}`;
 		case "web_fetch":
 			return `Fetch ${args?.url ?? ""}`;
+		case "bg_run":
+			return `Background ${String(args?.name ?? "").trim() || `$ ${shortCommand(String(args?.command ?? ""), cwd)}`}`;
+		case "bg_status":
+			return `Background status ${args?.id ?? "(all)"}`;
+		case "bg_kill":
+			return `Background kill ${args?.id ?? ""}`;
 		case "tool_search":
 			return `Search tools "${args?.query ?? ""}"`;
 		case "ls":
@@ -583,7 +593,7 @@ export default async function (pi: ExtensionAPI) {
 
 	const memberLines = (m: Member, theme: any, width: number): string[] => {
 		const source = sourceOf(m.toolName, m.args);
-		const command = source === undefined ? m.label : `${m.toolName === "bash" ? "$ " : ""}${String(source).trim()}`;
+		const command = source === undefined ? m.label : `${m.toolName === "codemode" ? "" : "$ "}${String(source).trim()}`;
 		const commandLines = command.split("\n");
 		const [shown, more] = clip(commandLines);
 		const lines = wrapTextWithAnsi(theme.fg("toolTitle", shown + (more && `\n${more}`)), width);
@@ -672,7 +682,7 @@ export default async function (pi: ExtensionAPI) {
 			// Expanded, a shell command or a codemode script shows in full, with every line; collapsed rows keep the short label
 			const source = sourceOf(toolName, args);
 			const lines = context.expanded && source !== undefined ? String(source ?? "").trim().split("\n") : undefined;
-			const prefix = toolName === "bash" ? "$ " : "codemode\n";
+			const prefix = toolName === "codemode" ? "codemode\n" : "$ ";
 			const [body, more] = lines ? clip(lines) : [];
 			const text = lines ? `${prefix}${body}${more && `\n${more}`}` : truncateToWidth(label(toolName, args, cwd), 400);
 			// Finished rows are dim without a dot; running and failed ones keep it

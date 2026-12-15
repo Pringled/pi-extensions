@@ -52,6 +52,23 @@ test("consecutive reads, commands and fetches fold into one summary row, which a
 	server.close();
 });
 
+test("with pi-background, starting and checking jobs joins the summary row, and opening it shows each command", async () => {
+	const pi = await startPi({ extensions: [...extensions, "packages/pi-background/extensions/background.ts"] });
+	const calls = [
+		fauxToolCall("bash", { command: "echo hi" }, { id: "b1" }),
+		fauxToolCall("bg_run", { command: "echo trained", name: "train" }, { id: "j1" }),
+		fauxToolCall("bg_status", { id: "bg1" }, { id: "s1" }),
+	];
+	pi.faux.setResponses([fauxAssistantMessage(calls), fauxAssistantMessage("Started.")]);
+	await pi.session.prompt("train it");
+	const first = () => plain(row(pi, "bash", "b1", calls[0].arguments).render(80));
+	assert.deepEqual(first(), ["  Ran 1 shell command, started 1 background job, checked 1 background job"]);
+	assert.deepEqual(plain(row(pi, "bg_run", "j1", calls[1].arguments).render(80)), []);
+	click(row(pi, "bash", "b1", calls[0].arguments));
+	assert.deepEqual(first().filter((line) => line.includes("$ ")), ["  ├ ● $ echo hi", "  ├ ● $ echo trained"]);
+	await pi.dispose();
+});
+
 test("an edit shows what changed as a diff under the row", async () => {
 	const pi = await startPi({ extensions });
 	writeFileSync(join(pi.cwd, "app.py"), "print('hello')\nprint('done')\n");
