@@ -106,6 +106,7 @@ A set of extensions that make [Pi](https://pi.dev) nicer to use. They're minimal
 | [`pi-next-prompt`](packages/pi-next-prompt) | Suggests your next prompt in grey after each reply. | [![npm](https://img.shields.io/npm/v/pi-next-prompt)](https://www.npmjs.com/package/pi-next-prompt) |
 | [`pi-away`](packages/pi-away) | A one-line recap of the session when you come back. | [![npm](https://img.shields.io/npm/v/pi-away)](https://www.npmjs.com/package/pi-away) |
 | [`pi-heads-up`](packages/pi-heads-up) | Flags the one thing you might have missed after a task. | [![npm](https://img.shields.io/npm/v/pi-heads-up)](https://www.npmjs.com/package/pi-heads-up) |
+| [`pi-memo`](packages/pi-memo) | Extremely simple agentic memory: plain markdown files, no database or search. | [![npm](https://img.shields.io/npm/v/pi-memo)](https://www.npmjs.com/package/pi-memo) |
 
 <details>
 <summary>Demos</summary>
@@ -148,6 +149,7 @@ pi install npm:pi-checkpoints
 pi install npm:pi-next-prompt
 pi install npm:pi-away
 pi install npm:pi-heads-up
+pi install npm:pi-memo
 ```
 
 ## Author
