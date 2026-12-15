@@ -56,12 +56,12 @@ test("a long index shows Pi only its newest lines", async () => {
 	await pi.dispose();
 });
 
-test("a memory Pi writes itself when asked to remember gets the same note", async () => {
+test("a memory Pi writes itself when asked to remember gets the same note, without its frontmatter", async () => {
 	const pi = await startPi({ extensions });
 	const file = join(memoryDir(pi.cwd), "python-runner.md");
 	mkdirSync(memoryDir(pi.cwd), { recursive: true });
 	pi.faux.setResponses([
-		fauxAssistantMessage(fauxToolCall("write", { path: file, content: "Run Python through uv run, never bare python. The dependencies live in uv's environment." })),
+		fauxAssistantMessage(fauxToolCall("write", { path: file, content: "---\nname: python-runner\n---\nRun Python through uv run, never bare python. The dependencies live in uv's environment." })),
 		fauxAssistantMessage(fauxToolCall("write", { path: join(pi.cwd, "notes.md"), content: "Not a memory." })),
 		fauxAssistantMessage("Noted."),
 		fauxAssistantMessage('{"memories": []}'),

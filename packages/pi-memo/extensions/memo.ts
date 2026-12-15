@@ -112,7 +112,9 @@ export default function (pi: ExtensionAPI) {
 		const { path, content } = event.input as { path?: unknown; content?: unknown };
 		if (typeof path !== "string" || typeof content !== "string" || basename(path) === "MEMORY.md") return;
 		if (dirname(resolve(ctx.cwd, path)) !== memoryDir(ctx.cwd)) return;
-		ctx.ui.notify(`Remembered: ${content.trim().split(/\n|(?<=[.!?])\s/)[0]}`, "info");
+		// The first sentence, after any frontmatter Pi put on top
+		const first = content.replace(/^\s*---\n[\s\S]*?\n---\n/, "").trim().split(/\n|(?<=[.!?])\s/)[0];
+		if (first) ctx.ui.notify(`Remembered: ${first}`, "info");
 	});
 
 	pi.on("agent_end", async (event, ctx) => {
