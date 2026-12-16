@@ -8,15 +8,20 @@ import { memoryDir } from "../extensions/memo.ts";
 
 const extensions = ["packages/pi-memo/extensions/memo.ts"];
 
-test("after a turn, the check saves what it finds, and Pi sees it in the index from the next prompt on", async () => {
+test("after a turn, the check saves what it finds, and Pi sees it in the index once the session compacts, so the prompt cache holds until then", async () => {
 	const seen: string[] = [];
 	const look = (reply: ReturnType<typeof fauxAssistantMessage>) => (context: any) => (seen.push(JSON.stringify(context)), reply);
 	const memory = { name: "tabs.md", title: "Tabs", hook: "Indent with tabs, the team switched", content: "Indent with tabs. Why: the team switched." };
-	const pi = await startPi({ extensions, replies: [] });
+	// Keeping almost nothing recent lets this short session compact
+	const pi = await startPi({ extensions, replies: [], settings: { compaction: { keepRecentTokens: 1 } } });
 	pi.faux.setResponses([
 		look(fauxAssistantMessage("Sure, tabs from now on.")),
 		look(fauxAssistantMessage(JSON.stringify({ memories: [memory] }))),
 		look(fauxAssistantMessage("Done.")),
+		look(fauxAssistantMessage('{"memories": []}')),
+		look(fauxAssistantMessage("Summary of the work so far.")),
+		look(fauxAssistantMessage("Summary of the turn.")),
+		look(fauxAssistantMessage("Done again.")),
 		look(fauxAssistantMessage('{"memories": []}')),
 	]);
 	await pi.session.prompt("always indent with tabs");
@@ -26,8 +31,33 @@ test("after a turn, the check saves what it finds, and Pi sees it in the index f
 	// In the TUI the check runs after Pi goes idle, so the memory lands a moment later
 	await until(() => existsSync(join(memoryDir(pi.cwd), "MEMORY.md")));
 	await pi.session.prompt("write a function");
-	assert.match(seen[2], /MEMORY\.md:\\n- Indent with tabs, the team switched \(tabs\.md\)/);
+	// The system prompt Pi sends hasn't changed, so the provider can reuse its cache of the whole conversation
+	const system = (i: number) => JSON.parse(seen[i]).messages.filter((m: any) => m.role === "system");
+	assert.equal(system(2).length, 1);
+	assert.match(system(2)[0].sections.memory, /MEMORY\.md:\n\(empty\)/);
+	// Compaction starts the cache over anyway, so the index is read again
+	await pi.session.compact();
+	await pi.session.prompt("write another function");
+	assert.match(system(6).at(-1).sections.memory, /MEMORY\.md:\n- Indent with tabs, the team switched \(tabs\.md\)/);
 	assert.equal(readFileSync(join(memoryDir(pi.cwd), "tabs.md"), "utf8"), "Indent with tabs. Why: the team switched.\n");
+	await pi.dispose();
+});
+
+test("the check sees the memories in full, so it can merge one into another and drop the one it replaces", async () => {
+	const seen: string[] = [];
+	const pi = await startPi({ extensions });
+	const dir = memoryDir(pi.cwd);
+	mkdirSync(dir, { recursive: true });
+	writeFileSync(join(dir, "MEMORY.md"), "- Log in with katee-login (katee.md)\n- Kubectl needs the Katee account (kubectl.md)\n");
+	writeFileSync(join(dir, "katee.md"), "Run katee-login first.\n");
+	writeFileSync(join(dir, "kubectl.md"), "Kubectl only works as the Katee account.\n");
+	const merged = { name: "katee", title: "Katee login", hook: "Kubectl needs katee-login; refresh vault first", content: "Run katee-login first; kubectl only works as the Katee account. Refresh vault when it fails." };
+	pi.faux.setResponses([fauxAssistantMessage("Done."), (context: any) => (seen.push(JSON.stringify(context)), fauxAssistantMessage(JSON.stringify({ memories: [merged], forget: ["kubectl", "katee", "MEMORY"] })))]);
+	await pi.session.prompt("katee-login fails with a vault 403");
+	await until(() => !existsSync(join(dir, "kubectl.md")));
+	assert.match(seen[0], /Memories:\\n- Log in with katee-login \(katee\.md\)\\n  Run katee-login first\./);
+	assert.equal(readFileSync(join(dir, "MEMORY.md"), "utf8"), "- Kubectl needs katee-login; refresh vault first (katee.md)\n");
+	assert.equal(readFileSync(join(dir, "katee.md"), "utf8"), `${merged.content}\n`);
 	await pi.dispose();
 });
 
@@ -53,6 +83,15 @@ test("a long index shows Pi only its newest lines", async () => {
 	await pi.session.prompt("hi");
 	assert.match(seen[0], /\(5 older lines in MEMORY\.md\)\\n- rule 5 \(/);
 	assert.doesNotMatch(seen[0], /rule 4 \(/);
+	await pi.dispose();
+});
+
+test("a heads-up note isn't checked for memories, since the user didn't say it", async () => {
+	let requests = 0;
+	const pi = await startPi({ extensions });
+	pi.faux.setResponses([() => (requests++, fauxAssistantMessage("Good catch.")), () => (requests++, fauxAssistantMessage('{"memories": []}'))]);
+	await pi.session.prompt("✦ heads-up: The tests were never run.");
+	assert.equal(requests, 1);
 	await pi.dispose();
 });
 
