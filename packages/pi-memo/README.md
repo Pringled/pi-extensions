@@ -2,6 +2,11 @@
 
 Extremely simple agentic memory for [Pi](https://pi.dev). No database, no embeddings or search, and no extra tools or rules in the session: just plain markdown files and one small request after each turn. Tell Pi once to run Python through `uv run`, never bare `python` or `pip`, and future sessions use `uv run` without being told.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Pringled/pi-extensions/main/assets/images/pi-memo-dark.gif">
+  <img src="https://raw.githubusercontent.com/Pringled/pi-extensions/main/assets/images/pi-memo-light.gif" alt="pi-memo demo">
+</picture>
+
 ```bash
 pi install npm:pi-memo
 ```

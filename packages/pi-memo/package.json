@@ -29,7 +29,8 @@
   "pi": {
     "extensions": [
       "./extensions/memo.ts"
-    ]
+    ],
+    "image": "https://raw.githubusercontent.com/Pringled/pi-extensions/main/assets/images/pi-memo-dark.gif"
   },
   "peerDependencies": {
     "@earendil-works/pi-ai": "*",
