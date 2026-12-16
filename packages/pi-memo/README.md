@@ -41,7 +41,7 @@ Each project has its own folder in `~/.pi/agent/memory/`, shared across all fold
 
 ## How it works
 
-After each turn, a small separate request with Pi's own model and thinking level decides what to save. It sees only your message, Pi's replies around it, any errors from the turn and the current index, so it can replace a memory instead of adding a second one. Your session gets nothing extra apart from the index, which keeps the prompt cache intact. When a memory and the code disagree, Pi follows the memory, since it usually records a change the code hasn't caught up with yet.
+After each turn, a small separate request with Pi's own model and thinking level decides what to save. It sees only your message, Pi's replies around it, any errors from the turn and the current memories, so it can update a memory instead of adding a second one, and drop one that's no longer true. Your session gets nothing extra apart from the index, which Pi reads when the session starts and after compaction, so the prompt cache stays intact. When a memory and the code disagree, Pi follows the memory, since it usually records a change the code hasn't caught up with yet.
 
 ## License
 

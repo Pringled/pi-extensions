@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, readFileSync, renameSync, rmdirSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, renameSync, rmdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import { normalizeContext } from "@earendil-works/pi-ai";
@@ -7,6 +7,8 @@ import { type ExtensionAPI, getAgentDir } from "@earendil-works/pi-coding-agent"
 
 // The newest lines: a save moves its line to the end, so these are the memories in use. ~35 tokens a line
 const INDEX_LINES = 200;
+// The check reads the newest memories in full, up to about 6k tokens, so it can merge into them or drop them
+const FULL_CHARS = 24_000;
 
 // One folder per project: the git repository the session is in (shared by all its worktrees), or else its working directory
 function projectOf(cwd: string): string {
@@ -28,6 +30,25 @@ const readIndex = (dir: string) => {
 	}
 };
 
+// The index for the check: each line, with the memory itself under it while the budget lasts, newest first
+export function memoriesFor(dir: string): string {
+	let budget = FULL_CHARS;
+	const lines = readIndex(dir).split("\n").filter(Boolean).slice(-INDEX_LINES).reverse();
+	return lines
+		.map((line) => {
+			const file = line.match(/\(([^()/\\]+\.md)\)$/)?.[1];
+			let text = "";
+			try {
+				text = file ? readFileSync(join(dir, file), "utf8").trim() : "";
+			} catch {}
+			if (!text || text.length > budget) return line;
+			budget -= text.length;
+			return `${line}\n${text.replace(/^/gm, "  ")}`;
+		})
+		.reverse()
+		.join("\n");
+}
+
 function instructions(dir: string, index: string): string {
 	return `Your memory for this project is in ${dir}: one markdown file per memory, listed in MEMORY.md below. Read a memory when its line looks relevant to the task. It says what was true when it was written: check one that names a file, function or flag before relying on it. When a memory and the code disagree, follow the memory unless the user says otherwise: it usually records a move away from what the code still shows. If the user asks you to remember or forget something, write or delete the file and its line in MEMORY.md ("- the rule in one line (name.md)").
 
@@ -35,13 +56,17 @@ MEMORY.md:
 ${index || "(empty)"}`;
 }
 
-export const CHECK = `You maintain the long-term memory of a coding agent for one project. After each turn you get the agent's reply before the user's message, the user's message, the errors it hit during the turn, the agent's reply at the end of the turn, and the current memory index. Look for two kinds of memory:
+export const CHECK = `You maintain the long-term memory of a coding agent for one project. After each turn you get the agent's reply before the user's message, the user's message, the errors it hit during the turn, the agent's reply at the end of the turn, and the current memories: the index line of each (what the agent sees) with the newest memories in full under theirs. Look for two kinds of memory:
 - from the user's message: a correction or a preference about how the user wants the agent to work, with the reason when it's given. A complaint about the current output often generalises: "this PR description is way too long" means keep PR descriptions short. And a correction that states a rule ("every X has to…", "we always/never…", "in this repo…") is a lasting rule, even when it ends with a request to fix the current change. Or a lasting fact about the project, the user or their setup: where things live, what they have access to, which tools or models they use and why.
 - from the turn: a gotcha and its workaround, or a command, setting or location that works, that a later task would otherwise have to rediscover. The errors the agent hit during the turn show where a gotcha might be: one that the agent worked around and that will come back is worth saving; a typo or a one-off failure is not.
 
 The test for both: would it still be true and useful once the current task is finished and forgotten, in a task that has nothing to do with this one? If it only makes sense in the current task, don't save it. So don't save: approving or choosing between the agent's proposals ("yes", "do 2 and 4"), decisions about the current branch, ticket, PR, experiment or document, results and findings of the current work, feedback that only fits the current result, questions, anything already in the index, secrets. Most turns hold nothing.
 
-Write each memory as a general rule or fact. The hook is what the agent will see on every request, so make it state the rule itself in at most 15 words; the content holds the reason and details. Answer with JSON only: {"memories": []} or {"memories": [{"name": "kebab-case-file-name", "title": "a few words", "hook": "the rule in at most 15 words", "content": "the memory in a few sentences, and why"}]}. Reuse a name from the index only when the new memory replaces that one completely, for example because the user changed their mind; you can't see the old memory's full text, so for anything else use a new name.`;
+Write each memory as a general rule or fact. The hook is what the agent will see on every request, so make it state the rule itself in at most 15 words; the content holds the reason and details.
+
+Keep the memories tidy: one memory per subject, none contradicting another. When something new belongs to a subject that already has a memory, update that memory instead of adding one: reuse its name and write it again whole, keeping what still holds (you can only do this for a memory shown in full; for one shown only as a line, reuse the name only when the new memory replaces it completely). When the turn shows a memory is no longer true, or two memories say the same thing, list the one to drop under "forget" (merge what it adds into the one you keep).
+
+Answer with JSON only: {"memories": [], "forget": []}, for example {"memories": [{"name": "kebab-case-file-name", "title": "a few words", "hook": "the rule in at most 15 words", "content": "the memory in a few sentences, and why"}], "forget": ["old-file-name"]}.`;
 
 type Memory = { name: string; title: string; hook: string; content: string };
 
@@ -76,18 +101,34 @@ function locked(dir: string, fn: () => void): boolean {
 	return true;
 }
 
-function save(dir: string, memory: Memory): boolean {
-	if (!memory || ![memory.name, memory.hook, memory.content].every((v) => typeof v === "string" && v.trim())) return false;
-	const file = `${memory.name.replace(/\.md$/, "").replace(/[^\w-]+/g, "-")}.md`;
-	if (file.toLowerCase() === "memory.md") return false;
-	mkdirSync(dir, { recursive: true });
-	writeFileSync(join(dir, file), `${String(memory.content).trim()}\n`);
+const fileOf = (name: unknown) => {
+	const file = typeof name === "string" && name.trim() ? `${name.trim().replace(/\.md$/, "").replace(/[^\w-]+/g, "-")}.md` : "";
+	return file.toLowerCase() === "memory.md" ? "" : file;
+};
+
+// Takes a file's line out of the index, and puts the new line at the end when there is one
+function reindex(dir: string, file: string, line?: string): boolean {
 	return locked(dir, () => {
-		const others = readIndex(dir).split("\n").filter((line) => line && !line.endsWith(`(${file})`));
+		const others = readIndex(dir).split("\n").filter((l) => l && !l.endsWith(`(${file})`));
 		const tmp = join(dir, `.MEMORY.${process.pid}.tmp`);
-		writeFileSync(tmp, `${[...others, `- ${memory.hook.replace(/\s+/g, " ").trim()} (${file})`].join("\n")}\n`);
+		writeFileSync(tmp, `${[...others, ...(line ? [line] : [])].join("\n")}\n`);
 		renameSync(tmp, join(dir, "MEMORY.md"));
 	});
+}
+
+function save(dir: string, memory: Memory): boolean {
+	const file = fileOf(memory?.name);
+	if (!file || ![memory.hook, memory.content].every((v) => typeof v === "string" && v.trim())) return false;
+	mkdirSync(dir, { recursive: true });
+	writeFileSync(join(dir, file), `${String(memory.content).trim()}\n`);
+	return reindex(dir, file, `- ${memory.hook.replace(/\s+/g, " ").trim()} (${file})`);
+}
+
+function forget(dir: string, name: unknown): boolean {
+	const file = fileOf(name);
+	if (!file || !readIndex(dir).split("\n").some((l) => l.endsWith(`(${file})`))) return false;
+	rmSync(join(dir, file), { force: true });
+	return reindex(dir, file);
 }
 
 export default function (pi: ExtensionAPI) {
@@ -97,11 +138,24 @@ export default function (pi: ExtensionAPI) {
 	pi.on("session_shutdown", async () => {
 		if (pending) await Promise.race([pending, new Promise((r) => setTimeout(r, 10_000).unref())]);
 	});
+	// The index Pi sees stays the same until the session starts over or compacts: a changed system prompt would make the
+	// provider re-read the whole conversation uncached. A memory saved in the meantime came from this session anyway
+	let section: string | undefined;
+	pi.on("session_start", async () => {
+		section = undefined;
+	});
+	pi.on("session_compact", async () => {
+		section = undefined;
+	});
 	pi.on("before_agent_start", async (event, ctx) => {
-		const dir = memoryDir(ctx.cwd);
-		const lines = readIndex(dir).split("\n").filter(Boolean);
-		event.systemPromptOptions.sections.memory = instructions(dir, (lines.length > INDEX_LINES ? `(${lines.length - INDEX_LINES} older lines in MEMORY.md)\n` : "") + lines.slice(-INDEX_LINES).join("\n"));
-		turn = event.messageType === "user" ? { reply: textOf([...ctx.sessionManager.buildSessionProjection().messages].reverse().find((m) => m.role === "assistant" && textOf(m))), prompt: event.prompt } : undefined;
+		if (section === undefined) {
+			const dir = memoryDir(ctx.cwd);
+			const lines = readIndex(dir).split("\n").filter(Boolean);
+			section = instructions(dir, (lines.length > INDEX_LINES ? `(${lines.length - INDEX_LINES} older lines in MEMORY.md)\n` : "") + lines.slice(-INDEX_LINES).join("\n"));
+		}
+		event.systemPromptOptions.sections.memory = section;
+		// pi-heads-up sends a reviewer's note as a user message: it's not something the user said
+		turn = event.messageType === "user" && !event.prompt.startsWith("✦ heads-up: ") ? { reply: textOf([...ctx.sessionManager.buildSessionProjection().messages].reverse().find((m) => m.role === "assistant" && textOf(m))), prompt: event.prompt } : undefined;
 	});
 
 	// After each turn a small side request sees only the reply before the user's message, the message, the reply at the
@@ -127,7 +181,7 @@ export default function (pi: ExtensionAPI) {
 		const errors = event.messages.filter((m) => m.role === "toolResult" && m.isError).slice(0, 3).map((m) => textOf(m).replace(/\s+/g, " ").slice(0, 200));
 		// The prompt, and corrections sent while Pi was working, which arrive as more user messages in the same run
 		const said = event.messages.filter((m) => m.role === "user").map((m) => textOf(m).slice(0, 3000)).filter(Boolean).join("\n\n") || turn.prompt;
-		const ask = `Agent's reply before the user's message:\n${turn.reply.slice(-1500) || "(none)"}\n\nUser's message:\n${said.slice(0, 6000)}\n\nErrors during the turn:\n${errors.join("\n") || "(none)"}\n\nAgent's reply at the end of the turn:\n${end.slice(-2000) || "(none)"}\n\nMemory index:\n${readIndex(dir).split("\n").filter(Boolean).slice(-INDEX_LINES).join("\n") || "(empty)"}`;
+		const ask = `Agent's reply before the user's message:\n${turn.reply.slice(-1500) || "(none)"}\n\nUser's message:\n${said.slice(0, 6000)}\n\nErrors during the turn:\n${errors.join("\n") || "(none)"}\n\nAgent's reply at the end of the turn:\n${end.slice(-2000) || "(none)"}\n\nMemories:\n${memoriesFor(dir) || "(empty)"}`;
 		turn = undefined;
 		const level = pi.getThinkingLevel();
 		const check = (async () => {
@@ -139,10 +193,13 @@ export default function (pi: ExtensionAPI) {
 					})
 					.result();
 				const json = textOf(answer).match(/\{[\s\S]*\}/)?.[0];
-				const found = json ? JSON.parse(json).memories : [];
-				const memories: Memory[] = Array.isArray(found) ? found : [];
+				const found = json ? JSON.parse(json) : {};
+				const memories: Memory[] = Array.isArray(found.memories) ? found.memories : [];
 				const saved = memories.filter((memory) => save(dir, memory));
+				// A memory just saved under that name is the merged one, not one to drop
+				const dropped = (Array.isArray(found.forget) ? found.forget : []).filter((name: unknown) => !saved.some((m) => fileOf(m.name) === fileOf(name)) && forget(dir, name));
 				if (saved.length && ctx.hasUI) ctx.ui.notify(`Remembered: ${saved.map((m) => m.title || m.hook).join(", ")}`, "info");
+				if (dropped.length && ctx.hasUI) ctx.ui.notify(`Forgot: ${dropped.join(", ")}`, "info");
 			} catch {
 				// Memory is optional, so a failed check stays quiet
 			}
