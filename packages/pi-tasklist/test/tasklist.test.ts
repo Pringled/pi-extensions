@@ -32,6 +32,26 @@ test("Pi sees its open todos on every request until they're done, and the list s
 	await pi.dispose();
 });
 
+test("a todo call on its own is told to come with the next tool call instead, and one that does isn't", async () => {
+	const results: string[][] = [];
+	const reply = (message: ReturnType<typeof fauxAssistantMessage>) => (context: any) => {
+		results.push(context.messages.filter((m: any) => m.role === "toolResult" && m.toolName === "todo").map((m: any) => m.content[0].text));
+		return message;
+	};
+	const pi = await startPi({
+		extensions,
+		replies: [
+			write(["Add the login page", "in_progress"], ["Write tests", "pending"]),
+			reply(fauxAssistantMessage([fauxToolCall("todo", { update: [{ item: 1, status: "completed" }, { item: 2, status: "in_progress" }] }), fauxToolCall("bash", { command: "echo tests" })])),
+			reply(fauxAssistantMessage("Done.")),
+		],
+	});
+	await pi.session.prompt("add a login page with tests");
+	assert.match(results[0][0], /^Saved: 0 of 2 done\. Next time, send the update in the same response as your next tool call/);
+	assert.equal(results[1][1], "Saved: 1 of 2 done.");
+	await pi.dispose();
+});
+
 test("after the first list, Pi changes items by number, removes and adds items, and sees only the last few finished ones", async () => {
 	const seen: string[] = [];
 	const todo = (args: any) => (context: any) => (seen.push(JSON.stringify(context.messages.at(-1).content)), fauxAssistantMessage(fauxToolCall("todo", args)));

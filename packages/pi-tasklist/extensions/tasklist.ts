@@ -137,6 +137,13 @@ export default function (pi: ExtensionAPI) {
 	let unfolded = { done: false, more: false };
 	// Prompts since Pi last wrote the list
 	let untouched = 0;
+	// Whether Pi's last response was only todo calls, which costs a whole request for a small update
+	let alone = false;
+	pi.on("message_end", async (event) => {
+		if (event.message.role !== "assistant") return;
+		const calls = event.message.content.filter((part) => part.type === "toolCall");
+		alone = calls.length > 0 && calls.every((part) => part.name === "todo");
+	});
 
 	const set = (next: Todo[], at = Date.now()) => {
 		if (current(next) !== current(todos)) since = current(next) ? at : undefined;
@@ -311,6 +318,7 @@ export default function (pi: ExtensionAPI) {
 			"Use todo whenever the work has 3 or more separate parts, such as several functions, files or fixes, or when the user gives you a list of things to do or asks for them one at a time. Write the list before you start. Skip it for questions and for a single change, such as fixing one bug or one test, even when that takes a few commands.",
 			"Give each unit of work its own item (each file, module, bug or step), not one item that covers several, so progress shows as you go.",
 			"Keep exactly one item in_progress while you work. Update the list as soon as an item is done, not several at once at the end: mark it completed and start the next one in a single update.",
+			"Never spend a response on a todo call alone: make it alongside your next tool call in the same response (for example todo and bash together), since every response costs a full request.",
 			"Only mark an item completed when it's really done: not while tests fail or the work is partial.",
 			"When the user moves on to something else, write a new list for that, or an empty list if it doesn't need one, instead of leaving old items open.",
 			"Give a finished item a result when it showed something worth keeping, such as a measurement or a test outcome, in a few words.",
@@ -364,7 +372,7 @@ export default function (pi: ExtensionAPI) {
 			show(ctx);
 			// Short, since the list comes with the next call anyway, and a result stays in every later request until compaction
 			const done = todos.filter((todo) => todo.status === "completed").length;
-			return { content: [{ type: "text", text: todos.length ? `Saved: ${done} of ${todos.length} done.` : "The todo list is empty." }], details: { todos } };
+			return { content: [{ type: "text", text: todos.length ? `Saved: ${done} of ${todos.length} done.${alone && open(todos) ? " Next time, send the update in the same response as your next tool call: a todo call on its own costs a whole request." : ""}` : "The todo list is empty." }], details: { todos } };
 		},
 		// The list above the input shows where Pi is, so the chat only shows updates expanded (ctrl+o): the list as it was then
 		renderShell: "self",
