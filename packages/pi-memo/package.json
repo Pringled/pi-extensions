@@ -1,6 +1,6 @@
 {
   "name": "pi-memo",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "license": "MIT",
   "author": "Thomas van Dongen",
   "type": "module",
@@ -29,7 +29,8 @@
   "pi": {
     "extensions": [
       "./extensions/memo.ts"
-    ]
+    ],
+    "image": "https://raw.githubusercontent.com/Pringled/pi-extensions/main/assets/images/pi-memo-dark.gif"
   },
   "peerDependencies": {
     "@earendil-works/pi-ai": "*",
