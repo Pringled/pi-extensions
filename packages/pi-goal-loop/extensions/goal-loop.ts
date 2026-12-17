@@ -48,6 +48,8 @@ export default function (pi: ExtensionAPI) {
 	let checking: AbortController | undefined;
 	// Runs in a row in which Pi used no tools
 	let quiet = 0;
+	let lastRequest: AgentMessage[] | undefined;
+	let lastReply: AgentMessage | undefined;
 
 	// pi-heads-up leaves its second look to the goal check while a goal is active
 	(globalThis as any)[Symbol.for("pi-goal-loop.active")] = () => Boolean(goal);
@@ -130,6 +132,8 @@ export default function (pi: ExtensionAPI) {
 		checking?.abort();
 		goal = undefined;
 		quiet = 0;
+		lastRequest = undefined;
+		lastReply = undefined;
 		const recheck = event.reason === "reload" && (globalThis as any)[RECHECK] === true;
 		delete (globalThis as any)[RECHECK];
 		// A background agent started from a copy of this session inherits its goal, and must not be sent back to work on it
@@ -193,9 +197,10 @@ export default function (pi: ExtensionAPI) {
 		const model = (provider && ctx.modelRegistry.find(provider, id.join("/"))) || ctx.model!;
 		const level = pi.getThinkingLevel();
 		const ask: AgentMessage = { role: "user", content: [{ type: "text", text: judgePrompt(condition) }], timestamp: Date.now() };
-		// The conversation as Pi sends it, at the same thinking level, so on Pi's own model the check reuses its prompt cache
+		const messages = lastRequest && lastReply ? [...lastRequest, lastReply, ask] : [...ctx.sessionManager.buildSessionProjection().messages, ask];
+		// The conversation as Pi last sent it, at the same thinking level, so on Pi's own model the check reuses its prompt cache
 		const answer = await ctx.modelRegistry
-			.streamSimple(model, normalizeContext({ messages: convertToLlm([...ctx.sessionManager.buildSessionProjection().messages, ask]) }), {
+			.streamSimple(model, normalizeContext({ messages: convertToLlm(messages) }), {
 				reasoning: model.reasoning && level !== "off" ? level : undefined,
 				maxTokens: 2000,
 				sessionId: ctx.sessionManager.getSessionId(),
@@ -215,6 +220,10 @@ export default function (pi: ExtensionAPI) {
 		checking?.abort();
 		status(ctx);
 	});
+	// The messages pi last sent, so the check starts with the same prefix and reuses its prompt cache
+	pi.on("context_with_system", async (event) => {
+		lastRequest = event.messages;
+	});
 	// A message from the user steers the work, so the count of runs without tools starts again. Only runs the goal started
 	// count: one woken by something else, such as a pi-background job ending, may rightly just report without tools
 	let started = false;
@@ -223,6 +232,7 @@ export default function (pi: ExtensionAPI) {
 		started = event.messageType === "custom" && event.message.customType === "goal";
 	});
 	pi.on("agent_end", async (event, ctx) => {
+		lastReply = event.messages.at(-1);
 		if (!goal) return;
 		// Saved after every run, so the cost so far survives a crash or a restart
 		save(ctx, goal);

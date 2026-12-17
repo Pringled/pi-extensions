@@ -1,4 +1,7 @@
 import assert from "node:assert/strict";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
 import { fauxAssistantMessage, fauxToolCall, startPi, until } from "../../../test/harness.mts";
 
@@ -21,6 +24,30 @@ test("Pi keeps working until a second look, on the model checkModel names, says 
 	await until(() => goalMessages(pi).some((m) => m.startsWith("Goal met")));
 	assert.deepEqual(goalMessages(pi), ["Goal: the tests pass", "Goal not met yet: The tests weren't run.\nKeep working toward the goal: the tests pass", "Goal met: pytest passed."]);
 	assert.deepEqual(checkedBy, ["careful", "careful"]);
+	await pi.dispose();
+});
+
+test("the goal check starts from the messages pi last sent, so it reuses their prompt cache", async () => {
+	const fold = join(mkdtempSync(join(tmpdir(), "fold-ext-")), "fold.ts");
+	writeFileSync(fold, `export default (pi) => pi.on("context", async (event) => ({ messages: event.messages.slice(1) }));\n`);
+	const seen: any[][] = [];
+	const look = (reply: ReturnType<typeof fauxAssistantMessage>) => (context: any) => (seen.push(context.messages), reply);
+	const pi = await startPi({
+		extensions: [fold, extensions[0]],
+		replies: [
+			look(fauxAssistantMessage("Started.")),
+			look(fauxAssistantMessage("NOT MET: the work isn't done.")),
+			look(fauxAssistantMessage("Finished.")),
+			look(fauxAssistantMessage("MET: the work is done.")),
+		],
+	});
+	await pi.command("/goal the work is done");
+	await until(() => goalMessages(pi).some((m) => m.startsWith("Goal met")));
+	// The main request, its check, the next main request, then its check
+	assert.equal(seen.length, 4);
+	assert.deepEqual(seen[1].slice(0, -2), seen[0]);
+	assert.deepEqual(seen[3].slice(0, -2), seen[2]);
+	assert.match(seen[3].at(-1).content[0].text, /^\[Goal check\]/);
 	await pi.dispose();
 });
 
