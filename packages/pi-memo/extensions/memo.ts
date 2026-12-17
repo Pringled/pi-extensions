@@ -140,12 +140,17 @@ export default function (pi: ExtensionAPI) {
 	});
 	// The index Pi sees stays the same until the session starts over or compacts: a changed system prompt would make the
 	// provider re-read the whole conversation uncached. A memory saved in the meantime came from this session anyway
+	// A compaction in the middle of a run keeps it: the run's prompt can't change, and the next run would miss the cache again
 	let section: string | undefined;
+	let running = false;
+	pi.on("agent_start", async () => {
+		running = true;
+	});
 	pi.on("session_start", async () => {
 		section = undefined;
 	});
 	pi.on("session_compact", async () => {
-		section = undefined;
+		if (!running) section = undefined;
 	});
 	pi.on("before_agent_start", async (event, ctx) => {
 		if (section === undefined) {
@@ -172,6 +177,7 @@ export default function (pi: ExtensionAPI) {
 	});
 
 	pi.on("agent_end", async (event, ctx) => {
+		running = false;
 		const model = ctx.model;
 		const last = event.messages.at(-1);
 		// A failed or cancelled turn has nothing settled to learn from
