@@ -1131,11 +1131,12 @@ export default function (pi: ExtensionAPI) {
 	};
 
 	// pi -p and --mode json exit as soon as the agent settles, and session_shutdown stops the jobs with it, so wait for
-	// them here instead: a queued wake makes Pi continue and read the result. RPC waits too when its caller asked for it
-	// with PI_BACKGROUND_SETTLE_WAIT=1; the TUI never waits, someone is chatting there
+	// them here instead: a queued wake makes Pi continue and read the result. RPC and the TUI wait too when the process
+	// that started Pi asked for it with PI_BACKGROUND_SETTLE_WAIT=1, as a host that ends the run on its settle does;
+	// otherwise they never wait, someone may be chatting there
 	// Jobs started with wake_on, such as a dev server, may never end, so they never hold the exit
 	pi.on("agent_before_settle", async (_event, ctx) => {
-		if (ctx.mode !== "print" && ctx.mode !== "json" && !(ctx.mode === "rpc" && process.env.PI_BACKGROUND_SETTLE_WAIT === "1")) return;
+		if (ctx.mode !== "print" && ctx.mode !== "json" && process.env.PI_BACKGROUND_SETTLE_WAIT !== "1") return;
 		const seen = triggerWakes;
 		const until = Date.now() + exitWaitMs();
 		while ([...jobs.values()].some((job) => (job.status === "running" && !job.watched) || job.reporting) && triggerWakes === seen && Date.now() < until) {
