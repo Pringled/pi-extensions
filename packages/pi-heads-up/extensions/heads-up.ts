@@ -23,6 +23,7 @@ const LABEL = "✦ heads-up: ";
 
 export default function (pi: ExtensionAPI) {
 	let pending: AbortController | undefined;
+	let lastRequest: AgentMessage[] = [];
 
 	// The label in the warning color, and the note in a softer color than pi's reply, wrapped to line up after the label.
 	// A blank line above keeps it apart from other widgets, such as pi-polish's turn summary
@@ -54,6 +55,11 @@ export default function (pi: ExtensionAPI) {
 	pi.on("agent_start", reset);
 	pi.on("session_tree", reset);
 
+	// The messages pi last sent, so the second look starts with the same prefix and reuses its prompt cache
+	pi.on("context_with_system", async (event) => {
+		lastRequest = event.messages;
+	});
+
 	pi.on("agent_end", async (event, ctx) => {
 		const reply = event.messages.at(-1);
 		if (ctx.mode !== "tui" || !ctx.model || reply?.role !== "assistant" || reply.stopReason !== "stop") return;
@@ -75,7 +81,7 @@ export default function (pi: ExtensionAPI) {
 			try {
 				// The conversation exactly as pi sends it, at the same thinking level, so the request reuses pi's prompt cache
 				const answer = await ctx.modelRegistry
-					.streamSimple(model, normalizeContext({ messages: convertToLlm([...ctx.sessionManager.buildSessionProjection().messages, ask]) }), {
+					.streamSimple(model, normalizeContext({ messages: convertToLlm([...lastRequest, reply, ask]) }), {
 						reasoning: model.reasoning && level !== "off" ? level : undefined,
 						maxTokens: 2000,
 						sessionId: ctx.sessionManager.getSessionId(),
