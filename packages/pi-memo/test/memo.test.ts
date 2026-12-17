@@ -43,6 +43,32 @@ test("after a turn, the check saves what it finds, and Pi sees it in the index o
 	await pi.dispose();
 });
 
+test("a compaction in the middle of a run keeps the index, so the next run doesn't miss the cache again", async () => {
+	const seen: any[] = [];
+	const main = [fauxAssistantMessage("Sure, tabs from now on."), fauxAssistantMessage([fauxToolCall("read", { path: "big.txt" })]), fauxAssistantMessage("Read it."), fauxAssistantMessage("Done.")];
+	const memory = { name: "tabs", title: "Tabs", hook: "Indent with tabs", content: "Indent with tabs." };
+	const reply = (context: any) => {
+		const text = JSON.stringify(context);
+		if (text.includes("User's message:")) return fauxAssistantMessage(JSON.stringify({ memories: text.includes("always indent") ? [memory] : [] }));
+		if (!context.messages.some((m: any) => m.sections)) return fauxAssistantMessage("Summary.");
+		seen.push(context.messages.filter((m: any) => m.sections));
+		return main.shift()!;
+	};
+	// Pi compacts once the context passes about 8k tokens, which only reading the big file does
+	const pi = await startPi({ extensions, settings: { compaction: { keepRecentTokens: 1, reserveTokens: 120_000 } } });
+	pi.faux.setResponses(Array(20).fill(reply));
+	writeFileSync(join(pi.cwd, "big.txt"), "word word word word word word word word word word\n".repeat(800));
+	await pi.session.prompt("always indent with tabs");
+	await until(() => existsSync(join(memoryDir(pi.cwd), "tabs.md")));
+	await pi.session.prompt("read big.txt");
+	await pi.session.prompt("thanks");
+	// The run after the compaction sends the same system prompt, without the memory saved since
+	assert.equal(seen.length, 4);
+	assert.equal(seen[3].length, 1);
+	assert.match(seen[3][0].sections.memory, /MEMORY\.md:\n\(empty\)/);
+	await pi.dispose();
+});
+
 test("the check sees the memories in full, so it can merge one into another and drop the one it replaces", async () => {
 	const seen: string[] = [];
 	const pi = await startPi({ extensions });
