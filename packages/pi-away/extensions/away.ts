@@ -24,6 +24,8 @@ const MIN_TURNS = 3;
 export default function (pi: ExtensionAPI) {
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	let pending: AbortController | undefined;
+	let lastRequest: AgentMessage[] | undefined;
+	let lastReply: AgentMessage | undefined;
 
 	// Dimmed, with the recap wrapped to line up after its label. A blank line above keeps it apart from other widgets, such as pi-polish's turn summary
 	const show = (ctx: ExtensionContext, recap: string | undefined) =>
@@ -52,14 +54,14 @@ export default function (pi: ExtensionAPI) {
 		pending?.abort();
 	};
 
-	// Asks the session's model, with the conversation exactly as pi sends it, so the request reuses pi's prompt cache
+	// Asks the session's model, with the conversation as pi last sent it, so the request reuses pi's prompt cache
 	async function recap(ctx: ExtensionContext): Promise<string | undefined> {
 		if (!ctx.model) return;
 		const controller = new AbortController();
 		pending = controller;
 		const level = pi.getThinkingLevel();
 		const ask: AgentMessage = { role: "user", content: [{ type: "text", text: PROMPT }], timestamp: Date.now() };
-		const messages = [...ctx.sessionManager.buildSessionProjection().messages, ask];
+		const messages = lastRequest && lastReply ? [...lastRequest, lastReply, ask] : [...ctx.sessionManager.buildSessionProjection().messages, ask];
 		try {
 			const answer = await ctx.modelRegistry
 				.streamSimple(ctx.model, normalizeContext({ messages: convertToLlm(messages) }), {
@@ -81,14 +83,23 @@ export default function (pi: ExtensionAPI) {
 	// A new run or a jump in the session tree makes the recap out of date
 	const reset = async (_event: unknown, ctx: ExtensionContext) => {
 		cancel();
+		lastRequest = undefined;
+		lastReply = undefined;
 		if (ctx.mode === "tui") show(ctx, undefined);
 	};
 	pi.on("agent_start", reset);
 	pi.on("session_tree", reset);
+	pi.on("session_start", reset);
+
+	// The messages pi last sent, so the recap starts with the same prefix and reuses its prompt cache
+	pi.on("context_with_system", async (event) => {
+		lastRequest = event.messages;
+	});
 
 	pi.on("agent_end", async (event, ctx) => {
 		const reply = event.messages.at(-1);
 		if (ctx.mode !== "tui" || reply?.role !== "assistant" || reply.stopReason !== "stop") return;
+		lastReply = reply;
 		const turns = ctx.sessionManager.getBranch().filter((e) => e.type === "message" && e.message.role === "user").length;
 		if (turns < MIN_TURNS) return;
 		timer = setTimeout(async () => show(ctx, await recap(ctx)), DELAY_MS);
