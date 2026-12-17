@@ -21,7 +21,7 @@ pi install npm:pi-background
 - Jobs started together are reported together, so Pi answers once when the last one finishes instead of after each.
 - Jobs keep running through `/reload`, so you can update or change extensions without losing them. Quitting Pi or switching sessions stops them.
 - A shell command still running after 2 minutes moves to the background by itself, so it never holds up the turn. `ctrl+b` moves one sooner.
-- In `pi -p` and `--mode json`, Pi waits for running jobs and reads their results before it exits. `--mode rpc` waits too when the process that starts it sets `PI_BACKGROUND_SETTLE_WAIT=1`, for hosts such as Open WebUI that end the turn on the first settle.
+- In `pi -p` and `--mode json`, Pi waits for running jobs and reads their results before it exits. `--mode rpc` and the TUI wait too when the process that starts Pi sets `PI_BACKGROUND_SETTLE_WAIT=1`, for hosts that end the turn on the first settle, such as Open WebUI or a subagent extension that runs each agent in a terminal tab. Set it only for the Pi the host starts: exported from your shell profile, it makes your own chat wait for every job too.
 
 Pi decides when a job belongs in the background, and you can also ask, for example "run the tests in the background and tell me when they're done".
 

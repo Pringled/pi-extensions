@@ -187,9 +187,9 @@ test("a bg_run command that starts with sleep is refused, since Pi is woken when
 	await pi.dispose();
 });
 
-// --mode rpc waits only when the process that started pi sets PI_BACKGROUND_SETTLE_WAIT=1
-for (const [mode, wait, waits] of [["print", undefined, true], ["rpc", "1", true], ["rpc", undefined, false]] as const) {
-	test(`--mode ${mode}${wait ? " with PI_BACKGROUND_SETTLE_WAIT=1" : ""} ${waits ? "waits for a running job and lets Pi read its result" : "settles while the job runs"}`, async (t) => {
+// --mode rpc and the TUI wait only when the process that started pi sets PI_BACKGROUND_SETTLE_WAIT=1
+for (const [mode, wait, waits] of [["print", undefined, true], ["rpc", "1", true], ["rpc", undefined, false], ["tui", "1", true], ["tui", undefined, false]] as const) {
+	test(`${mode === "tui" ? "the TUI" : `--mode ${mode}`}${wait ? " with PI_BACKGROUND_SETTLE_WAIT=1" : ""} ${waits ? "waits for a running job and lets Pi read its result" : "settles while the job runs"}`, async (t) => {
 		if (wait) {
 			process.env.PI_BACKGROUND_SETTLE_WAIT = wait;
 			t.after(() => delete process.env.PI_BACKGROUND_SETTLE_WAIT);
