@@ -19,6 +19,21 @@ for (const [reply, shown] of [["The tests weren't run.", ["", "✦ heads-up: The
 	});
 }
 
+test("the second look starts from the messages pi last sent, so it reuses their prompt cache", async () => {
+	const seen: any[][] = [];
+	const look = (reply: ReturnType<typeof fauxAssistantMessage>) => (context: any) => (seen.push(context.messages), reply);
+	const pi = await startPi({
+		extensions: ["test/fold.ts", ...extensions],
+		replies: [threeCalls, look(fauxAssistantMessage("All done.")), look(fauxAssistantMessage("NONE"))],
+	});
+	await pi.session.prompt("do it");
+	await until(() => pi.faux.getPendingResponseCount() === 0);
+	assert.equal(seen.length, 2);
+	// The folded messages pi sent, then its reply and the question
+	assert.deepEqual(seen[1].slice(0, -2), seen[0]);
+	await pi.dispose();
+});
+
 test("a quick question doesn't get a second look", async () => {
 	const pi = await startPi({ extensions, replies: [fauxAssistantMessage("Yes."), fauxAssistantMessage("unused")] });
 	await pi.session.prompt("quick question");

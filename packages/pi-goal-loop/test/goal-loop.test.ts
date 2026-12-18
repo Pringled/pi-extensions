@@ -24,6 +24,27 @@ test("Pi keeps working until a second look, on the model checkModel names, says 
 	await pi.dispose();
 });
 
+test("the goal check starts from the messages pi last sent, so it reuses their prompt cache", async () => {
+	const seen: any[][] = [];
+	const look = (reply: ReturnType<typeof fauxAssistantMessage>) => (context: any) => (seen.push(context.messages), reply);
+	const pi = await startPi({
+		extensions: ["test/fold.ts", ...extensions],
+		replies: [
+			look(fauxAssistantMessage("Started.")),
+			look(fauxAssistantMessage("NOT MET: the work isn't done.")),
+			look(fauxAssistantMessage("Finished.")),
+			look(fauxAssistantMessage("MET: the work is done.")),
+		],
+	});
+	await pi.command("/goal the work is done");
+	await until(() => goalMessages(pi).some((m) => m.startsWith("Goal met")));
+	// The main request, its check, the next main request, then its check
+	assert.equal(seen.length, 4);
+	assert.deepEqual(seen[1].slice(0, -2), seen[0]);
+	assert.deepEqual(seen[3].slice(0, -2), seen[2]);
+	await pi.dispose();
+});
+
 test("the goal stops after its checks", async () => {
 	const pi = await startPi({
 		extensions,
