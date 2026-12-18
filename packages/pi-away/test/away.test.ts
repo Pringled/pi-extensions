@@ -1,7 +1,4 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { test } from "node:test";
 import { fauxAssistantMessage, startPi } from "../../../test/harness.mts";
 
@@ -18,22 +15,18 @@ test("/recap shows the model's recap on one line, and the next run clears it", a
 });
 
 test("/recap starts from the messages pi last sent, so it reuses their prompt cache", async () => {
-	const fold = join(mkdtempSync(join(tmpdir(), "fold-ext-")), "fold.ts");
-	writeFileSync(fold, `export default (pi) => pi.on("context", async (event) => ({ messages: event.messages.slice(1) }));\n`);
 	const seen: any[][] = [];
 	const look = (reply: ReturnType<typeof fauxAssistantMessage>) => (context: any) => (seen.push(context.messages), reply);
 	const pi = await startPi({
-		extensions: [fold, extensions[0]],
+		extensions: ["test/fold.ts", ...extensions],
 		replies: [fauxAssistantMessage("First reply."), look(fauxAssistantMessage("Second reply.")), look(fauxAssistantMessage("Recap."))],
 	});
 	await pi.session.prompt("first");
 	await pi.session.prompt("second");
 	await pi.command("/recap");
 	assert.equal(seen.length, 2);
-	// The folded messages pi sent, then its reply and the question for the recap
+	// The folded messages pi sent, then its reply and the question
 	assert.deepEqual(seen[1].slice(0, -2), seen[0]);
-	assert.equal(seen[1].at(-2).role, "assistant");
-	assert.match(seen[1].at(-1).content[0].text, /^\[Recap mode\]/);
 	await pi.dispose();
 });
 

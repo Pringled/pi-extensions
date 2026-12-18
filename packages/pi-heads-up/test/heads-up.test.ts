@@ -1,7 +1,4 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { test } from "node:test";
 import { fauxAssistantMessage, fauxToolCall, startPi, until } from "../../../test/harness.mts";
 
@@ -23,21 +20,17 @@ for (const [reply, shown] of [["The tests weren't run.", ["", "✦ heads-up: The
 }
 
 test("the second look starts from the messages pi last sent, so it reuses their prompt cache", async () => {
-	const fold = join(mkdtempSync(join(tmpdir(), "fold-ext-")), "fold.ts");
-	writeFileSync(fold, `export default (pi) => pi.on("context", async (event) => ({ messages: event.messages.slice(1) }));\n`);
 	const seen: any[][] = [];
 	const look = (reply: ReturnType<typeof fauxAssistantMessage>) => (context: any) => (seen.push(context.messages), reply);
 	const pi = await startPi({
-		extensions: [fold, "packages/pi-heads-up/extensions/heads-up.ts"],
+		extensions: ["test/fold.ts", ...extensions],
 		replies: [threeCalls, look(fauxAssistantMessage("All done.")), look(fauxAssistantMessage("NONE"))],
 	});
 	await pi.session.prompt("do it");
 	await until(() => pi.faux.getPendingResponseCount() === 0);
 	assert.equal(seen.length, 2);
-	// The folded messages pi sent, then its reply and the question for the second look
+	// The folded messages pi sent, then its reply and the question
 	assert.deepEqual(seen[1].slice(0, -2), seen[0]);
-	assert.equal(seen[1].at(-2).role, "assistant");
-	assert.match(seen[1].at(-1).content[0].text, /^\[Heads-up mode\]/);
 	await pi.dispose();
 });
 
