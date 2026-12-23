@@ -42,6 +42,8 @@ What you type after the agent's name goes where the prompt says `$ARGUMENTS`, or
 | `model` | The model to use, with a thinking level if you like (`openai-codex/gpt-6.1-sol:high`). Without it, the agent uses the model you're on |
 | `context` | `fork` starts the agent from a copy of your conversation. Without it, the agent starts from scratch |
 | `tools` | The only tools it gets, for example `read, grep, find` for an agent that can't change anything. That also leaves out `bash`, so it can't run `git diff` |
+| `skills` | Skills to follow, for example `[python-testing]`. Their instructions go straight into its prompt, so it can't forget to load them |
+| `check` | A command that has to pass before it's done, for example `npm test`. When it fails, the agent gets the output and carries on, up to 3 times |
 | `worktree` | `true` gives it its own copy of the repo, see [below](#working-in-a-copy) |
 | `steps` | Runs several agents instead of one, see below |
 
@@ -84,11 +86,41 @@ A step is just a name, or a name with settings:
 | `name` | The section with its prompt. Without that section, the step runs the agent file with this name |
 | `model` | The model for this step, instead of the one at the top |
 | `context` | The name of an earlier step continues from that step's session, so `fix` above already knows what `reproduce` found out. `fork` starts from your conversation |
-| `tools`, `worktree` | The same as for an agent, for this step only |
+| `tools`, `skills`, `check`, `worktree` | The same as for an agent, for this step only |
+| `pause` | `true` stops after this step so you can read its report first, see below |
 | `each` | Runs the step once for every item in an earlier step's list, see below |
 | `max` | How many of those run at the same time, 4 by default |
 
 If a step fails, the ones after it don't run, and you get every report so far.
+
+### Pausing and continuing
+
+This agent makes a plan, waits for you, and then builds it:
+
+```markdown
+---
+description: Work on a ticket
+worktree: true
+steps:
+  - { name: plan, tools: "read, grep, find", pause: true }
+  - { name: build, context: plan, skills: [python-testing], check: make test }
+  - { name: review, model: openai-codex/gpt-6.1-sol }
+  - { name: fix, context: build, check: make test }
+---
+# plan
+Read this ticket and the code it's about, and write a short plan. List anything that's unclear. $ARGUMENTS
+
+# build
+Build the plan, with tests.
+
+# review
+Review the changes on this branch against the ticket and the plan. Don't edit files.
+
+# fix
+Fix what the review found, where you agree with it.
+```
+
+`/agent --continue` goes on after a pause, and `/agent --continue leave the API as it is` also passes on what you want to say. After a failure, it tries again from the step that failed. That still works after you restart Pi, as long as you're in the same conversation. When several agents are waiting, put the name of the one you mean first.
 
 ### One agent per item
 
@@ -117,6 +149,8 @@ The item goes where the prompt says `$ITEM`, or after the prompt when it doesn't
 ### Working in a copy
 
 Steps that run at the same time share your folder, so let only one of them edit files, or give them `worktree: true`. Each then works in its own copy of the repo, including your uncommitted changes, but without untracked and ignored files such as `node_modules`. What an agent changed ends up on a branch that its report names (`agent/...`), and the copy is removed. Your own files stay as they are, and merging a branch is up to you or a later step.
+
+On a step, `worktree` gives that step its own copy. At the top of the file, all steps share one copy, and everything they changed ends up on one branch.
 
 ## License
 

@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { fauxAssistantMessage, plain, startPi, theme, until } from "../../../test/harness.mts";
-import { parseSteps, runSteps } from "../extensions/steps.ts";
+import { parseSteps, type Progress, runSteps } from "../extensions/steps.ts";
 
 const extensions = ["packages/pi-custom-agents/extensions/custom-agents.ts"];
 
@@ -217,7 +217,7 @@ test("a step that fails ends the run, and the report says which one", async () =
 });
 
 /** Runs steps with stand-in agents that answer with answer(name), and keeps what each was started with */
-const play = async (steps: unknown, answer: (name: string) => string) => {
+const play = async (steps: unknown, answer: (name: string) => string, progress?: Progress) => {
 	const started: { name: string; prompt: string; session?: string }[] = [];
 	let running = 0;
 	let most = 0;
@@ -227,7 +227,7 @@ const play = async (steps: unknown, answer: (name: string) => string) => {
 		await new Promise((resolve) => setTimeout(resolve, 5));
 		running--;
 		return { id: `id-${name}`, text: answer(name), failed: answer(name) === "broke" };
-	});
+	}, progress);
 	return { started, most, result };
 };
 
@@ -240,19 +240,26 @@ test("a step with each runs once per item of a list, a few at a time, and one th
 	// Each gets its own item, and not the whole list
 	assert.deepEqual(started.slice(1, 4).map((s) => s.prompt), ["a.ts", "b.ts", "c.ts: the $& one"].map((item) => `Do look.\n\n${item}`));
 	assert.match(started[4].prompt, /Report from the look 1\/3 \(a\.ts\) step:\n\nlook 1\/3 ok\n\nReport from the look 2\/3 \(b\.ts\) step, which failed:/);
-	assert.equal(result.failed, false);
+	assert.equal(result.state, "done");
 	assert.equal(result.text, "merge ok\n\n1 of the 3 look agents failed.");
 });
 
+test("a pause still happens when a step beside it failed and then passed", async () => {
+	const steps = [{ parallel: [{ name: "b", pause: true }, "c"] }, "d"];
+	const { result } = await play(steps, (name) => (name === "c" ? "broke" : name));
+	const again = await play(steps, (name) => name, result.progress);
+	assert.deepEqual([again.started.map((s) => s.name), again.result.state], [["c"], "paused"]);
+});
+
 for (const [label, answer, ran, text, failed] of [
-	["is empty", "Nothing here.\n\n**NONE**", ["split", "merge"], "merge", false],
-	["is missing", "I looked at a.ts.", ["split"], "**split**\n\nI looked at a.ts.\n\n**look** (failed)\n\nIt didn't start: split didn't end with a list.", true],
-	["is too long", "- x\n".repeat(51), ["split"], `**split**\n\n${"- x\n".repeat(51)}\n\n**look** (failed)\n\nIt didn't start: split has 51 items, and 50 is the most.`, true],
+	["is empty", "Nothing here.\n\n**NONE**", ["split", "merge"], "merge", "done"],
+	["is missing", "I looked at a.ts.", ["split"], "**split**\n\nI looked at a.ts.\n\n**look** (failed)\n\nIt didn't start: split didn't end with a list.", "failed"],
+	["is too long", "- x\n".repeat(51), ["split"], `**split**\n\n${"- x\n".repeat(51)}\n\n**look** (failed)\n\nIt didn't start: split has 51 items, and 50 is the most.`, "failed"],
 ] as const) {
 	test(`a step with each starts no agents when its list ${label}`, async () => {
 		const { started, result } = await play(["split", { name: "look", each: "split" }, "merge"], (name) => (name === "split" ? answer : name));
 		assert.deepEqual(started.map((s) => s.name), ran);
-		assert.deepEqual([result.text, result.failed], [text, failed]);
+		assert.deepEqual([result.text, result.state], [text, failed]);
 	});
 }
 
@@ -269,29 +276,30 @@ test("tools limits what an agent can use, and settings that can't work are an er
 	await pi.dispose();
 });
 
-/** Makes a folder into a repo, and returns git for it */
-const initRepo = (cwd: string) => {
-	const git = (...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
+/** A session in a git repo, with git for it and a way to wait for the nth report */
+const startInRepo = async () => {
+	const pi = await startPi({ extensions });
+	const git = (...args: string[]) => execFileSync("git", args, { cwd: pi.cwd, encoding: "utf8" }).trim();
 	git("init", "-q");
 	git("config", "user.name", "t");
 	git("config", "user.email", "t@example.com");
-	return git;
+	git("commit", "-q", "--allow-empty", "-m", "first");
+	const report = async (n: number) => (await until(() => pi.session.messages.filter((m: any) => m.customType === "subagent")[n])) as any;
+	return { pi, git, report };
 };
 
 test("a step with worktree changes a copy of the repo, including uncommitted changes, and leaves them on a branch", async () => {
 	agent("try", "---\nsteps: [{ name: write, worktree: true, each: [one, two] }]\n---\n# write\nWrite $ITEM.txt.\nSay done.\n");
-	const pi = await startPi({ extensions });
-	const report = async (n: number) => (await until(() => pi.session.messages.filter((m: any) => m.customType === "subagent")[n]) as any).details;
-	await pi.command("/agent try");
-	assert.match((await report(0)).text, /git couldn't make a copy of the repo/);
+	// Outside a repo there's nothing to copy
+	assert.match((await run("/agent try")).message.details.text, /git couldn't make a copy of the repo/);
 
-	const git = initRepo(pi.cwd);
+	const { pi, git, report } = await startInRepo();
 	writeFileSync(join(pi.cwd, "a.txt"), "old");
 	git("add", ".");
-	git("commit", "-qm", "first");
+	git("commit", "-qm", "second");
 	writeFileSync(join(pi.cwd, "a.txt"), "uncommitted");
 	await pi.command("/agent try");
-	const { text, failed } = await report(1);
+	const { text, failed } = (await report(0)).details;
 	assert.equal(failed, false);
 	const branches = [...text.matchAll(/are on the branch (\S+):/g)].map((match) => match[1]);
 	assert.equal(branches.length, 2);
@@ -306,15 +314,101 @@ test("a step with worktree changes a copy of the repo, including uncommitted cha
 	await pi.dispose();
 });
 
-test("a reload stops running agents without an error, and saves what they changed", async (t) => {
+test("a run stops after a step with pause, and goes on from there with what the user says", async () => {
+	agent("ticket", "---\nworktree: true\nsteps: [{ name: plan, tools: read, pause: true }, { name: build, context: plan }, look]\n---\n# plan\nWrite plan.txt.\nSay the plan for $ARGUMENTS.\n# build\nWrite build.txt.\n# look\nLook.\n");
+	const { pi, git, report } = await startInRepo();
+	await pi.command("/agent --continue");
+	assert.equal(pi.ui.notes.at(-1)!.message, "No agent is waiting to continue");
+
+	await pi.command("/agent ticket T-1");
+	const first = await report(0);
+	assert.match(first.content, /^agent ticket T-1 paused for the user/);
+	assert.match(first.details.text, /^the plan for T-1\n\nIts changes are on the branch agent\/ticket-/);
+	assert.equal(git("worktree", "list").split("\n").length, 1);
+
+	await pi.command("/agent --continue leave out the docs");
+	const { text, sessions, failed, saved } = (await report(1)).details;
+	assert.deepEqual([failed, saved, sessions.map((s: any) => s.name)], [false, undefined, ["plan", "build", "look"]]);
+	const look = JSON.parse(text.split("\n\nIts changes")[0]).at(-1);
+	assert.match(look, /Report from the plan step:\n\nthe plan for T-1\n\nThe user read the reports so far and says:\n\nleave out the docs\n\nReport from the build step:/);
+	// build carried on in plan's session, in the same folder, where plan's file still was
+	const build = JSON.parse(look.split("Report from the build step:\n\n")[1].split("\n\nYou're working")[0]);
+	assert.equal(build[build.indexOf("--fork") + 1], sessions[0].id);
+	// but with all tools again, and not only plan's
+	assert.equal(build[build.indexOf("--tools") + 1], "read,bash,edit,write");
+	assert.equal(/in (\S+)\. Only/.exec(build.at(-1))![1], /in (\S+)\. Only/.exec(look)![1]);
+	const branch = /on the branch (\S+):/.exec(text)![1];
+	assert.equal(git("ls-tree", "--name-only", branch), "build.txt\nplan.txt");
+
+	await pi.command("/agent --continue");
+	assert.equal(pi.ui.notes.at(-1)!.message, "No agent is waiting to continue");
+	await pi.dispose();
+});
+
+test("a run that failed tries again from the step that failed, with the file as it is now", async () => {
+	const file = (b: string) => `---\nsteps: [a, { parallel: [b, c] }, d]\n---\n# a\nSay a.\n# b\n${b}\n# c\nSay c.\n# d\nD.\n`;
+	agent("flaky", file("Break."));
+	const { pi, report } = await startInRepo();
+	await pi.command("/agent flaky");
+	const first = (await report(0)).details;
+	assert.equal(first.failed, true);
+	assert.match(first.text, /^\*\*a\*\*\n\na\n\n\*\*c\*\*\n\nc\n\n\*\*b\*\* \(failed\)/);
+	agent("flaky", file("Say b."));
+	await pi.command("/agent --continue");
+	const second = (await report(1)).details;
+	assert.equal(second.failed, false);
+	assert.deepEqual(second.sessions.map((s: any) => s.name), ["a", "c", "b", "d"]);
+	await pi.dispose();
+});
+
+test("a step is done when its check passes, and otherwise carries on with the output, a few times at most", async () => {
+	agent("green", "---\ncheck: echo one more >> tries.txt; echo not yet; test $(wc -l < tries.txt) -ge 2\n---\nGo.\n");
+	agent("red", "---\ncheck: echo no; exit 3\n---\nGo.\n");
+	const { pi, report } = await startInRepo();
+	await pi.command("/agent green");
+	const green = (await report(0)).details;
+	assert.equal(green.failed, false);
+	assert.match(green.text, /has to pass before you're done, but it fails:\\n\\nnot yet\\n\(exit 1\)[^]*passes\.$/);
+	// The second round is in the same session
+	const args = JSON.parse(green.text.split("\n\n`echo")[0]);
+	assert.deepEqual([green.sessions.length, args[args.indexOf("--session-id") + 1]], [1, green.sessions[0].id]);
+	await pi.command("/agent red");
+	const red = (await report(1)).details;
+	assert.equal(red.failed, true);
+	assert.match(red.text, /still fails:\n\nno\n\(exit 3\)$/);
+	await pi.dispose();
+});
+
+test("skills puts a skill's instructions in the prompt, and a skill that doesn't exist is an error", async () => {
+	const dir = join(getAgentDir(), "skills", "tidy");
+	mkdirSync(dir, { recursive: true });
+	writeFileSync(join(dir, "SKILL.md"), "---\nname: tidy\ndescription: Tidies up\n---\nTidy with care.\n");
+	agent("cleaner", "---\nskills: tidy\n---\nClean.\n");
+	agent("lost", "---\nskills: [tidy, tydi]\n---\nClean.\n");
+	const prompt = JSON.parse((await run("/agent cleaner")).message.details.text).at(-1);
+	assert.equal(prompt, `Clean.\n\nFollow this skill for it:\n\n<skill name="tidy" location="${join(dir, "SKILL.md")}">\nReferences are relative to ${dir}.\n\nTidy with care.\n</skill>`);
+	const pi = await startPi({ extensions });
+	await pi.command("/agent lost");
+	assert.deepEqual(pi.ui.notes.at(-1), { message: "agent lost can't start: there's no skill called tydi", type: "error" });
+	// One that disappears during the run fails its step, without losing the report before it
+	agent("late", "---\nsteps: [a, { name: b, skills: tidy }]\n---\n# a\nSay a.\n# b\nB.\n");
+	await pi.command("/agent late");
+	renameSync(join(dir, "SKILL.md"), join(dir, "gone.md"));
+	const { text, failed } = ((await until(() => pi.session.messages.find((m: any) => m.customType === "subagent"))) as any).details;
+	assert.equal(failed, true);
+	assert.match(text, /^\*\*a\*\*\n\na\n\n\*\*b\*\* \(failed\)\n\nIt stopped with an error: ENOENT/);
+	await pi.dispose();
+});
+
+test("a reload stops running agents without an error, and they can go on after it", async (t) => {
 	const errors: unknown[] = [];
 	const onError = (error: unknown) => errors.push(error);
 	process.on("unhandledRejection", onError);
 	t.after(() => process.off("unhandledRejection", onError));
-	agent("slow", "---\nworktree: true\n---\nWrite half.txt.\n");
-	const pi = await startPi({ extensions });
-	const git = initRepo(pi.cwd);
-	git("commit", "-q", "--allow-empty", "-m", "first");
+	agent("slow", "---\nworktree: true\nsteps: [one, two]\n---\n# one\nWrite half.txt.\n# two\nWrite rest.txt.\n");
+	const { pi, git, report } = await startInRepo();
+	// A hook of the repo that fails doesn't keep the work from being saved
+	writeFileSync(join(pi.cwd, ".git", "hooks", "prepare-commit-msg"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
 	await pi.command("/agent slow");
 	await until(() => git("worktree", "list").split("\n").length === 2);
 	await new Promise((resolve) => setTimeout(resolve, 250));
@@ -323,6 +417,11 @@ test("a reload stops running agents without an error, and saves what they change
 	assert.match(git("branch", "--list", "agent/*"), /agent\/slow-/);
 	await new Promise((resolve) => setTimeout(resolve, 100));
 	assert.deepEqual(errors, []);
+	assert.match(pi.ui.notes.at(-1)!.message, /^agent slow was still working when Pi stopped\./);
+	await pi.command("/agent --continue");
+	const { text, failed } = (await report(0)).details;
+	assert.equal(failed, false);
+	assert.match(text, /half\.txt[^]*rest\.txt/);
 	await pi.dispose();
 });
 
@@ -338,6 +437,8 @@ for (const [steps, body, error] of [
 	["a", "# a\nA.", /steps needs a list/],
 	[["a", { name: "b", each: "c" }], "# a\nA.\n# b\nB.", /step b runs for each item of c, which isn't a step before it/],
 	[[{ name: "a", each: ["x"] }, { name: "b", context: "a" }], "# a\nA.\n# b\nB.", /step b can't continue from a, which runs more than once/],
+	[[{ name: "a", check: true }], "# a\nA.", /step a needs a command for check/],
+	[["a", { name: "b", pause: true }], "# a\nA.\n# b\nB.", /step b has pause, but no step comes after it/],
 	[[{ name: "a", max: 3 }], "# a\nA.", /step a needs a number of agents for max/],
 ] as const) {
 	test(`steps with a mistake say what's wrong: ${error.source}`, () => {
