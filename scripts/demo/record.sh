@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Records the README demos (assets/images/pi-*-{dark,light}.gif and .png) from the tapes in this folder.
-# Pass demo names (full, polish, background, model-pick, context-bar, checkpoints, next-prompt, away, heads-up, custom-agents, web-lookup, tasklist, goal-loop, memo) to record only those, and THEMES=dark or THEMES=light for one theme. Uses your pi login. Set PI_PREFIX to wrap pi in a sandbox, e.g. PI_PREFIX="nono run --profile pi --allow-cwd --allow $TMPDIR --".
+# Pass demo names (full, polish, background, model-pick, context-bar, checkpoints, next-prompt, away, heads-up, custom-agents, web-lookup, tasklist, goal-loop, memo, compress) to record only those, and THEMES=dark or THEMES=light for one theme. Uses your pi login. Set PI_PREFIX to wrap pi in a sandbox, e.g. PI_PREFIX="nono run --profile pi --allow-cwd --allow $TMPDIR --".
 set -euo pipefail
 
 cd "$(dirname "$0")/../.."
@@ -11,7 +11,7 @@ agent="${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}"
 provider="${DEMO_PROVIDER:-github-copilot}"
 model="${DEMO_MODEL:-claude-opus-5.5}"
 demos=("$@")
-[ $# -eq 0 ] && demos=(full polish background model-pick context-bar checkpoints next-prompt away heads-up custom-agents web-lookup tasklist goal-loop memo)
+[ $# -eq 0 ] && demos=(full polish background model-pick context-bar checkpoints next-prompt away heads-up custom-agents web-lookup tasklist goal-loop memo compress)
 
 root=$(mktemp -d)
 trap 'rm -rf "$root"' EXIT
@@ -22,7 +22,7 @@ root=$(cd "$root" && pwd -P)
 (cd packages/pi-polish && npm install --omit=peer --no-audit --no-fund --silent)
 cp -R packages "$root/packages"
 export PI_PREFIX="${PI_PREFIX:-}"
-export PI_FLAGS="--no-session --no-extensions -e $root/packages/pi-polish -e $root/packages/pi-background -e $root/packages/pi-model-pick -e $root/packages/pi-context-bar -e $root/packages/pi-checkpoints -e $root/packages/pi-next-prompt -e $root/packages/pi-away -e $root/packages/pi-heads-up -e $root/packages/pi-custom-agents -e $root/packages/pi-web-lookup -e $root/packages/pi-tasklist -e $root/packages/pi-goal-loop -e $root/packages/pi-memo"
+export PI_FLAGS="--no-session --no-extensions -e $root/packages/pi-polish -e $root/packages/pi-background -e $root/packages/pi-model-pick -e $root/packages/pi-context-bar -e $root/packages/pi-checkpoints -e $root/packages/pi-next-prompt -e $root/packages/pi-away -e $root/packages/pi-heads-up -e $root/packages/pi-custom-agents -e $root/packages/pi-web-lookup -e $root/packages/pi-tasklist -e $root/packages/pi-goal-loop -e $root/packages/pi-memo -e $root/packages/pi-compress"
 # VHS can't click, so the custom-agents demo runs pi through click.py, which clicks text the tape names
 export CLICK="uv run -q --with pyte python $PWD/scripts/demo/click.py"
 
@@ -35,8 +35,12 @@ for theme in ${THEMES:-dark light}; do for demo in "${demos[@]}"; do
   ln -s "$agent/auth.json" "$home/.pi/agent/auth.json"
   # Reuse pi's fd and rg so a fresh home doesn't download them on screen
   [ -d "$agent/bin" ] && ln -s "$agent/bin" "$home/.pi/agent/bin"
+  # The compress demo's threshold is 14k tokens, so the background summary starts right after its sweep's output. That's for
+  # a model with a 500k window, such as openai-codex/gpt-6.1-terra
+  extra=""
+  [ "$demo" = compress ] && extra=', "compaction": {"reserveTokens": 486000, "keepRecentTokens": 3000}'
   cat > "$home/.pi/agent/settings.json" <<EOF
-{"quietStartup": true, "theme": "$theme", "defaultProvider": "$provider", "defaultModel": "$model", "defaultThinkingLevel": "medium", "hideThinkingBlock": true}
+{"quietStartup": true, "theme": "$theme", "defaultProvider": "$provider", "defaultModel": "$model", "defaultThinkingLevel": "medium", "hideThinkingBlock": true$extra}
 EOF
   cat > "$home/.pi/agent/model-picker-state.json" <<EOF
 {"favorites": ["$provider/claude-sonnet-5.5", "$provider/claude-opus-5.5"], "recents": ["$provider/gpt-6.1-sol", "$provider/claude-haiku-5.5"]}
@@ -47,6 +51,11 @@ EOF
   if [ "$demo" = goal-loop ]; then
     cp -R scripts/demo/classifier "$home/classifier"
     git -C "$home/classifier" init -q && git -C "$home/classifier" add . && git -C "$home/classifier" -c user.name=demo -c user.email=demo@example.com commit -qm "Add classifier"
+  fi
+  # So does the compress demo, with a sweep that prints a lot
+  if [ "$demo" = compress ]; then
+    cp -R scripts/demo/sweep "$home/sweep"
+    git -C "$home/sweep" init -q && git -C "$home/sweep" add . && git -C "$home/sweep" -c user.name=demo -c user.email=demo@example.com commit -qm "Add sweep"
   fi
   git -C "$home/stats" init -q
   git -C "$home/stats" add .
