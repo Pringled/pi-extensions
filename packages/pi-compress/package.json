@@ -31,7 +31,8 @@
   "pi": {
     "extensions": [
       "./extensions/compress.ts"
-    ]
+    ],
+    "image": "https://raw.githubusercontent.com/Pringled/pi-extensions/main/assets/images/pi-compress-dark.gif"
   },
   "peerDependencies": {
     "@earendil-works/pi-ai": "*",
