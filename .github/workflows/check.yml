@@ -25,5 +25,6 @@ jobs:
         working-directory: packages/pi-polish
       - name: Typecheck
         run: npx tsc -p .
+      # The tests mostly wait on timers and jobs, so more files at once than there are cores is faster
       - name: Test
-        run: node --test --test-force-exit "packages/*/test/*.test.ts" "test/*.test.ts"
+        run: node --test --test-force-exit --test-concurrency=8 "packages/*/test/*.test.ts" "test/*.test.ts"
