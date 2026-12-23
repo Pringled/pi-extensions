@@ -4,16 +4,20 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { fauxAssistantMessage, plain, startPi, theme, until } from "../../../test/harness.mts";
+import { parseSteps } from "../extensions/steps.ts";
 
 const extensions = ["packages/pi-custom-agents/extensions/custom-agents.ts"];
 
-// Agents run the Pi that's running, which in tests is this stand-in: it reads a file, then answers with the arguments it got
+// Agents run the Pi that's running, which in tests is this stand-in: it reads a file, then answers with its arguments and prompt
 const fake = join(getAgentDir(), "fake-pi.mjs");
 writeFileSync(
 	fake,
-	`const say = (event) => console.log(JSON.stringify(event));
+	`let prompt = "";
+for await (const chunk of process.stdin) prompt += chunk;
+if (prompt.includes("Break.")) process.exit(1);
+const say = (event) => console.log(JSON.stringify(event));
 say({ type: "tool_execution_start", toolName: "read", args: { path: "src/auth.ts" } });
-setTimeout(() => say({ type: "message_end", message: { role: "assistant", content: [{ type: "text", text: JSON.stringify(process.argv.slice(2)) }] } }), 400);
+setTimeout(() => say({ type: "message_end", message: { role: "assistant", content: [{ type: "text", text: JSON.stringify([...process.argv.slice(2), prompt]) }] } }), 400);
 `,
 );
 process.argv[1] = fake;
@@ -110,3 +114,115 @@ test("Pi only gets the agent tool in runs a command or prompt template started",
 	assert.deepEqual(offered, [false, true, false, true]);
 	await pi.dispose();
 });
+
+test("a template keeps the agent tool when Pi retries after an error", async () => {
+	const offered: boolean[] = [];
+	const reply = (...message: Parameters<typeof fauxAssistantMessage>) => () => {
+		offered.push(pi.session.getActiveToolNames().includes("agent"));
+		return fauxAssistantMessage(...message);
+	};
+	const pi = await startPi({
+		extensions,
+		settings: { retry: { enabled: true, maxRetries: 2, baseDelayMs: 1 } },
+		replies: [reply("", { stopReason: "error", errorMessage: "overloaded_error" }), reply("ok"), reply("ok")],
+	});
+	await pi.session.prompt("/review the branch");
+	await pi.session.prompt("hello");
+	assert.deepEqual(offered, [true, true, false]);
+	await pi.dispose();
+});
+
+const agent = (name: string, text: string) => {
+	writeFileSync(join(getAgentDir(), "agents", `${name}.md`), text);
+};
+const run = async (line: string) => {
+	const pi = await startPi({ extensions });
+	const lines = new Set<string>();
+	await pi.command(line);
+	const message: any = await until(() => {
+		for (const shown of pi.ui.widget("subagents") ?? []) lines.add(shown.replace(/ · \d:\d\d$/, ""));
+		return pi.session.messages.find((m: any) => m.customType === "subagent");
+	});
+	const rows = plain(pi.runner.getMessageRenderer("subagent")!(message, { expanded: true } as any, theme)!.render(200));
+	await pi.dispose();
+	return { lines: [...lines], message, rows };
+};
+
+test("an agent's steps run in order or side by side, get the reports before them, and can continue from a step's session", async () => {
+	agent("design", "---\nmodel: openai/other\n---\nCheck the design.\n");
+	agent(
+		"suite",
+		`---
+model: openai/gpt-5
+steps:
+  - read
+  - parallel:
+      - { name: bugs, context: read }
+      - design
+  - { name: verify, model: openai/big }
+---
+Never edit files.
+
+# read
+Read $ARGUMENTS.
+
+# bugs
+Look for bugs.
+
+# verify
+Check it:
+\`\`\`\`md
+\`\`\`sh
+# not a section
+\`\`\`
+# nor this
+\`\`\`\`
+`,
+	);
+	const { lines, message, rows } = await run("/agent suite the $& diff");
+	assert.deepEqual(lines, ["▸ agent suite the $& diff · read", "▸ agent suite the $& diff · bugs, design", "▸ agent suite the $& diff · verify"]);
+
+	const { sessions, text } = message.details;
+	assert.deepEqual(sessions.map((s: any) => s.name), ["read", "bugs", "design", "verify"]);
+	assert.deepEqual(rows.slice(-4), sessions.map((s: any) => `    pi --session ${s.id} · ${s.name}`));
+
+	// The last report holds the arguments of its own Pi, and in its prompt those of the steps before it
+	const verify = JSON.parse(text);
+	const option = (args: string[], name: string) => (args.includes(name) ? args[args.indexOf(name) + 1] : undefined);
+	const prompt: string = verify.at(-1);
+	assert.ok(prompt.startsWith("Never edit files.\n\nCheck it:\n````md\n```sh\n# not a section\n```\n# nor this\n````\n\nthe $& diff\n\nReport from the read step:\n\n"));
+	const [read, bugs, design] = prompt.split(/Report from the \w+ step:\n\n(?=\[)/).slice(1).map((report) => JSON.parse(report));
+	assert.equal(option(verify, "--model"), "openai/big");
+	assert.equal(option(read, "--model"), "openai/gpt-5");
+	assert.equal(read.at(-1), "Never edit files.\n\nRead the $& diff.");
+	// bugs carries on from read's session, which holds its report; design starts fresh, so it's given the report
+	assert.equal(option(bugs, "--fork"), sessions[0].id);
+	assert.equal(bugs.at(-1), "Never edit files.\n\nLook for bugs.\n\nthe $& diff");
+	assert.equal(option(design, "--fork"), undefined);
+	assert.equal(option(design, "--model"), "openai/other");
+	assert.match(design.at(-1), /^Never edit files\.\n\nCheck the design\.\n\nthe \$& diff\n\nReport from the read step:/);
+});
+
+test("a step that fails ends the run, and the report says which one", async () => {
+	agent("broken-step", "---\nsteps: [{ parallel: [fine, bad] }, never]\n---\n# fine\nWork.\n\n# bad\nBreak.\n\n# never\nNot reached.\n");
+	const { message } = await run("/agent broken-step");
+	assert.equal(message.details.failed, true);
+	assert.match(message.details.text, /^\*\*fine\*\*\n\n\[[^]*\*\*bad\*\* \(failed\)\n\nThe agent failed \(exit 1\)/);
+	assert.deepEqual(message.details.sessions.map((s: any) => s.name), ["fine", "bad"]);
+});
+
+for (const [steps, body, error] of [
+	[["bugs"], "", /step bugs needs a "# bugs" section/],
+	[["bugs"], "# bugs\nLook.\n# design\nCheck.", /no step uses its "# design" section/],
+	[["bugs"], "# bugs\nLook.\n# bugs\nAgain.", /two "# bugs" sections/],
+	[[{ name: "bugs", modle: "x" }], "# bugs\nLook.", /step bugs has an unknown setting: modle/],
+	[[{ parallel: ["a", { name: "b", context: "a" }] }], "# a\nA.\n# b\nB.", /step b continues from a, which isn't a step before it/],
+	[["a", "a"], "# a\nA.", /two steps called a/],
+	[[{ parallel: [] }], "", /parallel needs a list/],
+	[[{ parallel: ["a"], model: "x" }], "# a\nA.", /parallel takes no other settings/],
+	["a", "# a\nA.", /steps needs a list/],
+] as const) {
+	test(`steps with a mistake say what's wrong: ${error.source}`, () => {
+		assert.throws(() => parseSteps(steps, body, () => undefined), error);
+	});
+}

@@ -5,6 +5,7 @@ import { basename, join } from "node:path";
 import { type ExtensionAPI, type ExtensionContext, getAgentDir, getMarkdownTheme, parseFrontmatter } from "@earendil-works/pi-coding-agent";
 import { Key, Markdown, matchesKey, type TuiMouseEvent, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
+import { parseSteps, runSteps, type Step } from "./steps.ts";
 
 // Pi puts a line at the bottom of the stack above the input each time it's set, so setting one sets the lines that
 // belong below it again. The same order in every pi-extensions extension that shows a line, so each still works alone
@@ -28,6 +29,8 @@ interface Agent {
 	/** "fork" starts the agent from a copy of this conversation instead of from scratch */
 	context?: string;
 	prompt: string;
+	/** The agents to run one after another or at the same time, when the file has steps */
+	steps?: Step[][];
 	/** Why its file can't be used, such as frontmatter that isn't valid YAML */
 	error?: string;
 }
@@ -38,11 +41,18 @@ interface Run {
 	controller: AbortController;
 	/** What the agent did so far, a line per tool call or reply */
 	activity: string[];
+	/** The steps running now, for an agent with steps */
+	steps: string[];
 	/** Closes its view when it's open */
 	close?: () => void;
 }
 
-// Each agent is a markdown file in ~/.pi/agent/agents: the body is its prompt and the frontmatter can set a description and model
+// Each agent is a markdown file in ~/.pi/agent/agents: the body is its prompt, or its steps' prompts, and the
+// frontmatter can set a description, model, context and steps
+function readAgent(name: string) {
+	const { frontmatter, body } = parseFrontmatter<{ description?: string; model?: string; context?: string; steps?: unknown }>(readFileSync(join(getAgentDir(), "agents", `${name}.md`), "utf8"));
+	return { ...frontmatter, prompt: body.trim() };
+}
 function agents(): Agent[] {
 	const dir = join(getAgentDir(), "agents");
 	let files: string[];
@@ -54,8 +64,21 @@ function agents(): Agent[] {
 	return files.map((file) => {
 		const name = basename(file, ".md");
 		try {
-			const { frontmatter, body } = parseFrontmatter<{ description?: string; model?: string; context?: string }>(readFileSync(join(dir, file), "utf8"));
-			return { name, description: frontmatter.description, model: frontmatter.model, context: frontmatter.context, prompt: body.trim() };
+			const { description, model, context, prompt, steps } = readAgent(name);
+			// A step can be another agent's file, as long as that has no steps of its own
+			const other = (step: string) => {
+				if (!files.includes(`${step}.md`)) return undefined;
+				let agent: ReturnType<typeof readAgent>;
+				try {
+					agent = readAgent(step);
+				} catch (error) {
+					// Or what's wrong would be reported as being in this file
+					throw new Error(`step ${step}, from ${step}.md: ${(error as Error).message}`);
+				}
+				if (agent.steps) throw new Error(`step ${step} is an agent with steps of its own`);
+				return agent;
+			};
+			return { name, description, model, context, prompt, steps: steps === undefined ? undefined : parseSteps(steps, prompt, other) };
 		} catch (error) {
 			// A broken file still shows, with what's wrong, instead of breaking the other agents
 			const message = `${file} can't be read: ${String((error as Error).message ?? error).split("\n")[0]}`;
@@ -64,9 +87,9 @@ function agents(): Agent[] {
 	});
 }
 
-// Arguments go where the prompt says $ARGUMENTS, or after it
+// Arguments go where the prompt says $ARGUMENTS, or after it. The function keeps a $& in them as it is
 const fill = (prompt: string, args: string) =>
-	prompt.includes("$ARGUMENTS") ? prompt.replaceAll("$ARGUMENTS", args) : args ? `${prompt}\n\n${args}` : prompt;
+	prompt.includes("$ARGUMENTS") ? prompt.replaceAll("$ARGUMENTS", () => args) : args ? `${prompt}\n\n${args}` : prompt;
 
 // A tool call as one line: the command, path or pattern it was given
 const call = (name: string, args: any) => {
@@ -107,7 +130,8 @@ export default function (pi: ExtensionAPI) {
 			redraw = () => tui.requestRender();
 			// The agent on each rendered row, or "fold" for the "N agents" line
 			let rows: (Run | "fold")[] = [];
-			const row = (run: Run, lead: string, width: number) => truncateToWidth(lead + theme.fg("toolTitle", run.label) + theme.fg("dim", ` · ${elapsed(run)}`), width);
+			// join("") is empty for an agent without steps, which runs as one step without a name
+			const row = (run: Run, lead: string, width: number) => truncateToWidth(lead + theme.fg("toolTitle", run.label) + theme.fg("dim", `${run.steps.join("") ? ` · ${run.steps.join(", ")}` : ""} · ${elapsed(run)}`), width);
 			return {
 				invalidate() {},
 				// Clicking an agent's line shows what it's doing
@@ -177,45 +201,14 @@ export default function (pi: ExtensionAPI) {
 			};
 		});
 
-	// A fresh Pi, the same one that's running, without this conversation. Its session is saved, so you can open it
-	// afterwards and carry on there. Its JSON events show what it's doing meanwhile, and its last reply is the report
-	async function run(ctx: ExtensionContext, label: string, prompt: string, model: string | undefined, signal?: AbortSignal, fork?: string) {
-		const id = randomUUID();
-		const entry: Run = { label, started: Date.now(), controller: new AbortController(), activity: [] };
+	// Shows a line above the input for as long as the work takes
+	async function track<T>(label: string, work: (entry: Run) => Promise<T>, signal?: AbortSignal) {
+		const entry: Run = { label, started: Date.now(), controller: new AbortController(), activity: [], steps: [] };
 		signal?.addEventListener("abort", () => entry.controller.abort());
 		runs.add(entry);
 		changed();
 		try {
-			const args = ["--mode", "json", "--session-id", id, "--name", label, ...(model ? ["--model", model] : []), ...(fork ? ["--fork", fork] : []), prompt];
-			const child = spawn(process.execPath, [...self, ...args], { cwd: ctx.cwd, signal: entry.controller.signal, timeout: TIMEOUT_MS, stdio: ["ignore", "pipe", "pipe"] });
-			let report = "";
-			let error = "";
-			let stderr = "";
-			let pending = "";
-			child.stdout.setEncoding("utf8").on("data", (chunk: string) => {
-				const lines = (pending + chunk).split("\n");
-				pending = lines.pop()!;
-				for (const line of lines) {
-					let event: any;
-					try {
-						event = JSON.parse(line);
-					} catch {
-						continue;
-					}
-					if (event.type === "tool_execution_start") entry.activity.push(call(event.toolName, event.args));
-					if (event.type === "message_end" && event.message?.role === "assistant") {
-						const text = (event.message.content ?? []).filter((part: any) => part.type === "text").map((part: any) => part.text).join("\n").trim();
-						if (text) entry.activity.push(text.split("\n")[0]);
-						report = text || report;
-						error = event.message.stopReason === "error" ? (event.message.errorMessage ?? "error") : "";
-					}
-				}
-			});
-			child.stderr.setEncoding("utf8").on("data", (chunk: string) => (stderr += chunk));
-			const code = await new Promise<number | null>((resolve) => child.on("close", resolve).on("error", () => resolve(null)));
-			const failed = code !== 0 || !report || !!error;
-			const text = failed ? `The agent failed (exit ${code}${entry.controller.signal.aborted ? ", stopped" : ""}): ${(error || stderr || report).trim().slice(-800)}` : report;
-			return { id, text, failed, time: elapsed(entry) };
+			return { ...(await work(entry)), time: elapsed(entry) };
 		} finally {
 			runs.delete(entry);
 			entry.close?.();
@@ -223,17 +216,57 @@ export default function (pi: ExtensionAPI) {
 		}
 	}
 
+	// A fresh Pi, the same one that's running, without this conversation. Its session is saved, so you can open it
+	// afterwards and carry on there. Its JSON events show what it's doing meanwhile, and its last reply is the report
+	async function run(ctx: ExtensionContext, entry: Run, prompt: string, model: string | undefined, fork?: string, step?: string) {
+		const id = randomUUID();
+		const log = (line: string) => entry.activity.push(step ? `${step}: ${line}` : line);
+		const args = ["--mode", "json", "--session-id", id, "--name", step ? `${entry.label} · ${step}` : entry.label, ...(model ? ["--model", model] : []), ...(fork ? ["--fork", fork] : [])];
+		const child = spawn(process.execPath, [...self, ...args], { cwd: ctx.cwd, signal: entry.controller.signal, timeout: TIMEOUT_MS, stdio: ["pipe", "pipe", "pipe"] });
+		// Not as an argument, since Windows allows 32k characters of those and the reports of earlier steps can be longer.
+		// Writing to a Pi that failed to start is an error of its own, which the exit code already covers
+		child.stdin.on("error", () => {}).end(prompt);
+		let report = "";
+		let error = "";
+		let stderr = "";
+		let pending = "";
+		child.stdout.setEncoding("utf8").on("data", (chunk: string) => {
+			const lines = (pending + chunk).split("\n");
+			pending = lines.pop()!;
+			for (const line of lines) {
+				let event: any;
+				try {
+					event = JSON.parse(line);
+				} catch {
+					continue;
+				}
+				if (event.type === "tool_execution_start") log(call(event.toolName, event.args));
+				if (event.type === "message_end" && event.message?.role === "assistant") {
+					const text = (event.message.content ?? []).filter((part: any) => part.type === "text").map((part: any) => part.text).join("\n").trim();
+					if (text) log(text.split("\n")[0]);
+					report = text || report;
+					error = event.message.stopReason === "error" ? (event.message.errorMessage ?? "error") : "";
+				}
+			}
+		});
+		child.stderr.setEncoding("utf8").on("data", (chunk: string) => (stderr += chunk));
+		const code = await new Promise<number | null>((resolve) => child.on("close", resolve).on("error", () => resolve(null)));
+		const failed = code !== 0 || !report || !!error;
+		const text = failed ? `The agent failed (exit ${code}${entry.controller.signal.aborted ? ", stopped" : ""}): ${(error || stderr || report).trim().slice(-800)}` : report;
+		return { id, text, failed };
+	}
+
 	// A report as a row like pi-polish's tool rows, with the text under it as markdown
 	pi.registerMessageRenderer("subagent", (message, { expanded }, theme) => {
-		const d = message.details as { id: string; label: string; text: string; failed: boolean; time: string };
+		const d = message.details as { id?: string; sessions?: { name?: string; id: string }[]; label: string; text: string; failed: boolean; time: string };
 		const text = new Markdown(d.text, 0, 0, getMarkdownTheme());
 		return {
 			invalidate() {},
 			render: (width: number) => [
 				truncateToWidth(theme.fg(d.failed ? "error" : "success", "● ") + theme.fg("toolTitle", d.label) + theme.fg("dim", ` · ${d.failed ? "failed" : "done"} in ${d.time}`), width),
 				...text.render(Math.max(10, width - 4)).map((line, i) => (i === 0 ? theme.fg("dim", "  └ ") : "    ") + line),
-				// The command that opens its session, shown with ctrl+o
-				...(expanded ? [theme.fg("dim", `    pi --session ${d.id}`)] : []),
+				// The commands that open its sessions, shown with ctrl+o. Reports from before agents had steps have one id
+				...(expanded ? (d.sessions ?? [{ id: d.id, name: undefined }]).map(({ name, id }) => theme.fg("dim", `    pi --session ${id}${name ? ` · ${name}` : ""}`)) : []),
 			],
 		};
 	});
@@ -262,17 +295,28 @@ export default function (pi: ExtensionAPI) {
 			if (agent?.error) return ctx.ui.notify(agent.error, "error");
 			const current = ctx.model && `${ctx.model.provider}/${ctx.model.id}`;
 			const label = agent ? named(args) : prompted(args);
-			const prompt = agent ? fill(agent.prompt, rest.join(" ")) : args.trim();
-			forked ||= agent?.context === "fork";
-			const fork = forked ? ctx.sessionManager.getSessionFile() : undefined;
-			if (forked && !fork) return ctx.ui.notify(`${label} starts from this conversation, which isn't saved`, "warning");
-			void run(ctx, label, prompt, model ?? agent?.model ?? current, undefined, fork).then(({ id, text, failed, time }) =>
+			// A plain prompt or an agent without steps runs as one step without a name
+			const input = rest.join(" ");
+			const groups = agent?.steps?.map((group) => group.map((step) => ({ ...step, prompt: fill(step.prompt, input) }))) ?? [[{ name: "", prompt: agent ? fill(agent.prompt, input) : args.trim() } as Step]];
+			const saved = ctx.sessionManager.getSessionFile();
+			// What a step doesn't set comes from the file it's in
+			const contextOf = (step?: string) => step ?? (forked ? "fork" : agent?.context);
+			if (!saved && groups.flat().some((step) => contextOf(step.context) === "fork")) return ctx.ui.notify(`${label} starts from this conversation, which isn't saved`, "warning");
+			const work = (entry: Run) =>
+				runSteps(groups, async (step, reports, session) => {
+					entry.steps.push(step.name);
+					const from = session ?? (contextOf(step.context) === "fork" ? saved : undefined);
+					const result = await run(ctx, entry, [step.prompt, reports].filter(Boolean).join("\n\n"), model ?? step.model ?? agent?.model ?? current, from, step.name);
+					entry.steps.splice(entry.steps.indexOf(step.name), 1);
+					return result;
+				});
+			void track(label, work).then(({ text, failed, sessions, time }) =>
 				pi.sendMessage(
 					{
 						customType: "subagent",
 						display: true,
-						content: `${label} ${failed ? "failed" : "finished. Check its report where it matters, then tell the user what you agree with and what you'd suggest doing"}:\n\n${text}\n\n(the user can open its session with pi --session ${id})`,
-						details: { id, label, text, failed, time },
+						content: `${label} ${failed ? "failed" : "finished. Check its report where it matters, then tell the user what you agree with and what you'd suggest doing"}:\n\n${text}\n\n(the user can open its session${sessions.length > 1 ? "s" : ""} with ${sessions.map(({ name, id }) => `pi --session ${id}${name ? ` for ${name}` : ""}`).join(", ")})`,
+						details: { sessions, label, text, failed, time },
 					},
 					// Pi answers the report even when it was idle, so the report doesn't wait for the next prompt
 					{ deliverAs: "steer", triggerTurn: true },
@@ -298,7 +342,8 @@ export default function (pi: ExtensionAPI) {
 		setTool(armed);
 		armed = false;
 	});
-	pi.on("agent_end", () => setTool(false));
+	// Not at agent_end, which also comes before Pi retries after an error
+	pi.on("agent_settled", () => setTool(false));
 
 	pi.registerTool({
 		name: "agent",
@@ -312,7 +357,7 @@ export default function (pi: ExtensionAPI) {
 			model: Type.Optional(Type.String({ description: "provider/model, with an optional :thinking level; defaults to Pi's default model" })),
 		}),
 		async execute(_id, params, signal, _onUpdate, ctx) {
-			const { id, text } = await run(ctx, prompted(params.prompt), params.prompt, params.model, signal);
+			const { id, text } = await track(prompted(params.prompt), (entry) => run(ctx, entry, params.prompt, params.model), signal);
 			return { content: [{ type: "text", text: `${text}\n\n(session: pi --session ${id})` }], details: { id } };
 		},
 	});
