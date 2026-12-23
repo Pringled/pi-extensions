@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { getMarkdownTheme } from "@earendil-works/pi-coding-agent";
-import { Markdown } from "@earendil-works/pi-tui";
+import { getCapabilities, getOsc8LinkAtColumn, Markdown, setCapabilities } from "@earendil-works/pi-tui";
 import { plain, startPi } from "../../../test/harness.mts";
 
 const TABLE = "| Model | Mean score | Notes |\n|---|---|---|\n| blink-8M | 46.71 | fast |\n| potion-base-32M | 40.35 | a larger static model |";
@@ -39,6 +39,23 @@ for (const [width, expected] of [
 		await pi.dispose();
 	});
 }
+
+test("a hyphenated URL stays hidden and clickable across wrapped table rows", async (t) => {
+	const pi = await startPi({ extensions: ["packages/pi-polish/extensions/markdown.ts"] });
+	t.after(() => pi.dispose());
+	const caps = getCapabilities();
+	t.after(() => setCapabilities(caps));
+	setCapabilities({ ...caps, hyperlinks: true });
+	const url = "https://example.org/long-project-name/another-long-name";
+	const md = new Markdown(`| Project |\n|---|\n| [model-with-dashes](${url}) |`, 0, 0, getMarkdownTheme());
+	assert.deepEqual(plain(md.render(60)).slice(3, -1), ["│ model-with-dashes │"]);
+	const rows = md.render(14).slice(3, -1);
+	assert.deepEqual(plain(rows), ["│ model-     │", "│ with-      │", "│ dashes     │"]);
+	for (const row of rows) {
+		assert.equal(getOsc8LinkAtColumn(row, 2), url);
+		assert.ok(!getOsc8LinkAtColumn(row, 13));
+	}
+});
 
 test("a table too wide to fit keeps Pi's own fallback, a missing number still aligns right; ### headings lose their hashes and code its fences", async () => {
 	const pi = await startPi({ extensions: ["packages/pi-polish/extensions/markdown.ts"] });

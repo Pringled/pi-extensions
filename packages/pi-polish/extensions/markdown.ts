@@ -1,5 +1,5 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { Markdown, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
+import { Markdown, stripTerminalSequences, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 
 const patched = Symbol.for("pi-polish.markdown");
 // The UI theme, kept globally: after /reload the prototype is already patched by the first load, which reads it from here
@@ -8,10 +8,10 @@ const uiTheme = Symbol.for("pi-polish.markdownTheme");
 const NUMBER = /^[-+]?[$€£]?\d[\d,.]*\s?(%|[kKMBx]|ms|s)?$/;
 // A cell that stands for a missing value, which doesn't stop a column of numbers aligning right
 const MISSING = /^([-–—?]|n\/?a|none|null|nan)$/i;
-const plain = (s: string) => s.replace(/\x1b\[[0-9;]*m/g, "").trim();
-// Text breaks after spaces and hyphens, so blink-8M wraps as blink- / 8M
-const pieces = (s: string) => s.split(/(?<=[ -])/);
-const longestWord = (s: string) => Math.max(0, ...pieces(plain(s)).map((p) => p.trimEnd().length));
+const plain = (s: string) => stripTerminalSequences(s).trim();
+// Text breaks after spaces and hyphens, so blink-8M wraps as blink- / 8M, but never inside a link's hidden URL
+const pieces = (s: string) => s.match(/(?:\x1b\]8;.*?(?:\x07|\x1b\\)|[^ -])+[ -]?|[ -]/g) ?? [];
+const longestWord = (s: string) => Math.max(0, ...pieces(plain(s)).map((p) => visibleWidth(p.trimEnd())));
 
 function wrap(text: string, width: number): string[] {
 	const lines: string[] = [];
@@ -24,8 +24,10 @@ function wrap(text: string, width: number): string[] {
 		line += piece;
 	}
 	lines.push(line.trimEnd());
-	// A word longer than the column breaks inside it
-	return lines.flatMap((l) => (visibleWidth(l) > width ? wrapTextWithAnsi(l, width) : [l]));
+	// A column's width of spaces makes Pi break right there, closing links and reopening them on the next line. A word longer
+	// than the column breaks inside it, and Pi may leave an empty line before one
+	const wrapped = wrapTextWithAnsi(lines.join(" ".repeat(width)), width).filter((l) => visibleWidth(l) > 0);
+	return wrapped.length ? wrapped : [""];
 }
 
 /**
