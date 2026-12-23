@@ -8,15 +8,12 @@ const uiTheme = Symbol.for("pi-polish.markdownTheme");
 const NUMBER = /^[-+]?[$€£]?\d[\d,.]*\s?(%|[kKMBx]|ms|s)?$/;
 // A cell that stands for a missing value, which doesn't stop a column of numbers aligning right
 const MISSING = /^([-–—?]|n\/?a|none|null|nan)$/i;
-// Measure only the label, never the OSC 8 URL or terminal styling.
 const plain = (s: string) => stripTerminalSequences(s).trim();
-// Text breaks after spaces and hyphens, so blink-8M wraps as blink- / 8M
-const pieces = (s: string) => s.split(/(?<=[ -])/);
+// Text breaks after spaces and hyphens, so blink-8M wraps as blink- / 8M, but never inside a link's hidden URL
+const pieces = (s: string) => s.match(/(?:\x1b\]8;.*?(?:\x07|\x1b\\)|[^ -])+[ -]?|[ -]/g) ?? [];
 const longestWord = (s: string) => Math.max(0, ...pieces(plain(s)).map((p) => visibleWidth(p.trimEnd())));
 
 function wrap(text: string, width: number): string[] {
-	// Pi closes and reopens OSC 8 links across lines. Never split inside a URL.
-	if (text.includes("\x1b]8;")) return wrapTextWithAnsi(text, Math.max(1, width));
 	const lines: string[] = [];
 	let line = "";
 	for (const piece of pieces(text)) {
@@ -27,8 +24,10 @@ function wrap(text: string, width: number): string[] {
 		line += piece;
 	}
 	lines.push(line.trimEnd());
-	// A word longer than the column breaks inside it
-	return lines.flatMap((l) => (visibleWidth(l) > width ? wrapTextWithAnsi(l, width) : [l]));
+	// A column's width of spaces makes Pi break right there, closing links and reopening them on the next line. A word longer
+	// than the column breaks inside it, and Pi may leave an empty line before one
+	const wrapped = wrapTextWithAnsi(lines.join(" ".repeat(width)), width).filter((l) => visibleWidth(l) > 0);
+	return wrapped.length ? wrapped : [""];
 }
 
 /**

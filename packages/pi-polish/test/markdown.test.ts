@@ -50,7 +50,7 @@ test("a hyphenated URL stays hidden and clickable across wrapped table rows", as
 	const md = new Markdown(`| Project |\n|---|\n| [model-with-dashes](${url}) |`, 0, 0, getMarkdownTheme());
 	assert.deepEqual(plain(md.render(60)).slice(3, -1), ["│ model-with-dashes │"]);
 	const rows = md.render(14).slice(3, -1);
-	assert.deepEqual(plain(rows), ["│ model-with │", "│ -dashes    │"]);
+	assert.deepEqual(plain(rows), ["│ model-     │", "│ with-      │", "│ dashes     │"]);
 	for (const row of rows) {
 		assert.equal(getOsc8LinkAtColumn(row, 2), url);
 		assert.ok(!getOsc8LinkAtColumn(row, 13));
