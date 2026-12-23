@@ -42,6 +42,7 @@ A set of extensions that make [Pi](https://pi.dev) nicer to use. They're minimal
 | [`pi-web-lookup`](packages/pi-web-lookup) | Look things up on the web with no search API key, reading pages as markdown. | [![npm](https://img.shields.io/npm/v/pi-web-lookup)](https://www.npmjs.com/package/pi-web-lookup) |
 | [`pi-tasklist`](packages/pi-tasklist) | A task list that stays up to date in long runs, even after compaction. | [![npm](https://img.shields.io/npm/v/pi-tasklist)](https://www.npmjs.com/package/pi-tasklist) |
 | [`pi-memo`](packages/pi-memo) | Extremely simple agentic memory that lets Pi remember your corrections and preferences between sessions. | [![npm](https://img.shields.io/npm/v/pi-memo)](https://www.npmjs.com/package/pi-memo) |
+| [`pi-compress`](packages/pi-compress) | Compaction without the wait, with a summary that keeps more and a tool to look up the rest. | [![npm](https://img.shields.io/npm/v/pi-compress)](https://www.npmjs.com/package/pi-compress) |
 | [`pi-goal-loop`](packages/pi-goal-loop) | Keep Pi working until a goal is met, checked after every turn. | [![npm](https://img.shields.io/npm/v/pi-goal-loop)](https://www.npmjs.com/package/pi-goal-loop) |
 | [`pi-model-pick`](packages/pi-model-pick) | A model picker with favorite and recent models first. | [![npm](https://img.shields.io/npm/v/pi-model-pick)](https://www.npmjs.com/package/pi-model-pick) |
 | [`pi-checkpoints`](packages/pi-checkpoints) | Rewind the files Pi edited along with the conversation. | [![npm](https://img.shields.io/npm/v/pi-checkpoints)](https://www.npmjs.com/package/pi-checkpoints) |
@@ -157,6 +158,7 @@ pi install npm:pi-next-prompt
 pi install npm:pi-away
 pi install npm:pi-heads-up
 pi install npm:pi-memo
+pi install npm:pi-compress
 ```
 
 ## Author
