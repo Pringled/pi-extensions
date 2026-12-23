@@ -47,35 +47,35 @@ What you type after the agent's name goes where the prompt says `$ARGUMENTS`, or
 
 ### Steps
 
-With `steps`, one file can run several agents, one after another or at the same time. This one lets a cheaper model read the code and look for problems, and a stronger one check what it found:
+With `steps`, one file can run several agents, one after another or at the same time. This one goes through a fixed routine to fix a bug:
 
 ```markdown
 ---
-description: Review this branch, then check the findings
-model: openai-codex/gpt-6-luna
+description: Fix a bug, starting from a failing test
 steps:
-  - read
-  - parallel:
-      - { name: bugs, context: read }
-      - { name: design, context: read }
-  - { name: verify, model: openai-codex/gpt-6.1-sol }
+  - reproduce
+  - { name: fix, context: reproduce }
+  - { name: check, model: openai-codex/gpt-6.1-sol }
 ---
-Only read, never edit files.
+# reproduce
+Write a test that fails because of this bug, and don't fix it yet: $ARGUMENTS
 
-# read
-Read the diff of this branch against main and the code around it. $ARGUMENTS
+# fix
+Fix the bug, and run the tests.
 
-# bugs
-Look for real bugs.
-
-# design
-Check whether the branch fits the codebase.
-
-# verify
-Check every finding and drop the ones that don't hold up.
+# check
+Look at the uncommitted changes with fresh eyes. Is the cause fixed, and does anything else break? Don't edit files.
 ```
 
-Each step has a `# name` section with its prompt, and the text above the first section goes to every step. Steps under `parallel` run at the same time, the others wait for the one before them. Every step gets the reports of the steps before it, and only the last report ends up in your chat.
+Each step has a `# name` section with its prompt, and any text above the first section goes to every step. Every step gets the reports of the steps before it, and only the last report ends up in your chat.
+
+Steps wait for the one before them. To run some at the same time, put them under `parallel`:
+
+```yaml
+steps:
+  - parallel: [bugs, design]
+  - summary
+```
 
 A step is just a name, or a name with settings:
 
@@ -83,12 +83,12 @@ A step is just a name, or a name with settings:
 |---|---|
 | `name` | The section with its prompt. Without that section, the step runs the agent file with this name |
 | `model` | The model for this step, instead of the one at the top |
-| `context` | The name of an earlier step continues from that step's session, so `bugs` and `design` above don't have to read the code again. `fork` starts from your conversation |
+| `context` | The name of an earlier step continues from that step's session, so `fix` above already knows what `reproduce` found out. `fork` starts from your conversation |
 | `tools`, `worktree` | The same as for an agent, for this step only |
 | `each` | Runs the step once for every item in an earlier step's list, see below |
 | `max` | How many of those run at the same time, 4 by default |
 
-If a step fails, the ones after it don't run.
+If a step fails, the ones after it don't run, and you get every report so far.
 
 ### One agent per item
 
@@ -113,35 +113,6 @@ Check every reported bug and drop the ones that don't hold up.
 ```
 
 The item goes where the prompt says `$ITEM`, or after the prompt when it doesn't. You can also give the items yourself, for example `each: [security, speed, tests]`. A list can have at most 50 items, and every item is an agent of its own, so say in the prompt how many you want at most. When some of them fail, the rest carry on.
-
-### Discussions
-
-Steps under `discuss` answer the same question, read what the others said and respond to it, for as many `rounds` as you like (2 by default, 10 at most):
-
-```markdown
----
-description: Let three agents argue about a decision
-tools: read, grep, find
-steps:
-  - { discuss: [user, engineer, skeptic], rounds: 3 }
-  - decide
----
-The question: $ARGUMENTS
-
-# user
-You use this every day.
-
-# engineer
-You have to build and maintain it.
-
-# skeptic
-You look for what the others miss.
-
-# decide
-Answer the question, using what the others said.
-```
-
-Give each its own `model` to have different models discuss something. The next step gets everyone's final view.
 
 ### Working in a copy
 

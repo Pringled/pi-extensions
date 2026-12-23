@@ -5,7 +5,7 @@ import { basename, join } from "node:path";
 import { type ExtensionAPI, type ExtensionContext, getAgentDir, getMarkdownTheme, parseFrontmatter } from "@earendil-works/pi-coding-agent";
 import { Key, Markdown, matchesKey, type TuiMouseEvent, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
-import { type Group, parseSteps, runSteps, type Step, toolList } from "./steps.ts";
+import { parseSteps, runSteps, type Step, toolList } from "./steps.ts";
 import { openWorktree } from "./worktree.ts";
 
 // Pi puts a line at the bottom of the stack above the input each time it's set, so setting one sets the lines that
@@ -33,7 +33,7 @@ interface Agent extends Pick<Step, "tools" | "worktree"> {
 	context?: string;
 	prompt: string;
 	/** The agents to run one after another or at the same time, when the file has steps */
-	steps?: Group[];
+	steps?: Step[][];
 	/** Why its file can't be used, such as frontmatter that isn't valid YAML */
 	error?: string;
 }
@@ -83,10 +83,7 @@ function agents(): Agent[] {
 				if (agent.steps) throw new Error(`step ${step} is an agent with steps of its own`);
 				return agent;
 			};
-			const groups = steps === undefined ? undefined : parseSteps(steps, prompt, other);
-			// Each round continues a session, which belongs to the folder it started in
-			if (worktree && groups?.some((group) => group.rounds)) throw new Error("worktree doesn't work with a discussion, so set it on the other steps");
-			return { name, description, model, context, tools, worktree, prompt, steps: groups };
+			return { name, description, model, context, tools, worktree, prompt, steps: steps === undefined ? undefined : parseSteps(steps, prompt, other) };
 		} catch (error) {
 			// A broken file still shows, with what's wrong, instead of breaking the other agents
 			const message = `${file} can't be read: ${String((error as Error).message ?? error).split("\n")[0]}`;
@@ -229,9 +226,9 @@ export default function (pi: ExtensionAPI) {
 
 	// A fresh Pi, the same one that's running, without this conversation. Its session is saved, so you can open it
 	// afterwards and carry on there. Its JSON events show what it's doing meanwhile, and its last reply is the report
-	async function run(entry: Run, prompt: string, options: { cwd: string; model?: string; fork?: string; resume?: string; step?: string; tools?: string; approve?: boolean }) {
-		const { cwd, model, fork, resume, step, tools, approve } = options;
-		const id = resume ?? randomUUID();
+	async function run(entry: Run, prompt: string, options: { cwd: string; model?: string; fork?: string; step?: string; tools?: string; approve?: boolean }) {
+		const { cwd, model, fork, step, tools, approve } = options;
+		const id = randomUUID();
 		const log = (line: string) => entry.activity.push(step ? `${step}: ${line}` : line);
 		const args = ["--mode", "json", "--session-id", id, "--name", step ? `${entry.label} · ${step}` : entry.label, ...(model ? ["--model", model] : []), ...(fork ? ["--fork", fork] : []), ...(tools ? ["--tools", tools] : tools === "" ? ["--no-tools"] : []), ...(approve ? ["--approve"] : [])];
 		const child = spawn(process.execPath, [...self, ...args], { cwd, signal: entry.controller.signal, timeout: TIMEOUT_MS, stdio: ["pipe", "pipe", "pipe"] });
@@ -309,8 +306,8 @@ export default function (pi: ExtensionAPI) {
 			const label = agent ? named(args) : prompted(args);
 			// A plain prompt or an agent without steps runs as one step without a name
 			const input = rest.join(" ");
-			const groups: Group[] = agent?.steps?.map((group) => ({ ...group, steps: group.steps.map((step) => ({ ...step, prompt: fill(step.prompt, input) })) })) ?? [{ steps: [{ name: "", prompt: agent ? fill(agent.prompt, input) : args.trim() }] }];
-			const all: Step[] = groups.flatMap((group) => group.steps);
+			const groups: Step[][] = agent?.steps?.map((group) => group.map((step) => ({ ...step, prompt: fill(step.prompt, input) }))) ?? [[{ name: "", prompt: agent ? fill(agent.prompt, input) : args.trim() }]];
+			const all = groups.flat();
 			const saved = ctx.sessionManager.getSessionFile();
 			// What a step doesn't set comes from the file it's in
 			const contextOf = (step?: string) => step ?? (forked ? "fork" : agent?.context);
@@ -320,7 +317,7 @@ export default function (pi: ExtensionAPI) {
 			const typo = all.flatMap((step) => (step.tools ?? agent?.tools)?.split(",") ?? []).filter(Boolean).find((tool) => !/[*]|^[+-]?mcp__/.test(tool) && !known.has(tool.replace(/^[+-]/, "")));
 			if (typo) return ctx.ui.notify(`${label} can't start: there's no tool called ${typo}`, "error");
 
-			const start = async (entry: Run, step: Step, name: string, prompt: string, session: { fork?: string; resume?: string } = {}) => {
+			const start = async (entry: Run, step: Step, name: string, prompt: string, session?: string) => {
 				if (entry.controller.signal.aborted) return { id: "", text: "It was stopped before it started.", failed: true };
 				let copy: Awaited<ReturnType<typeof openWorktree>> | undefined;
 				if (step.worktree ?? agent?.worktree) {
@@ -334,8 +331,7 @@ export default function (pi: ExtensionAPI) {
 				const result = await run(entry, prompt, {
 					cwd: copy?.cwd ?? ctx.cwd,
 					model: model ?? step.model ?? agent?.model ?? current,
-					fork: session.fork ?? (!session.resume && contextOf(step.context) === "fork" ? saved : undefined),
-					resume: session.resume,
+					fork: session ?? (contextOf(step.context) === "fork" ? saved : undefined),
 					step: name,
 					tools: step.tools ?? agent?.tools,
 					// The copy is a new folder to Pi, but it's the same project

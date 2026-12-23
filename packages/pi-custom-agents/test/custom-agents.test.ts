@@ -218,7 +218,7 @@ test("a step that fails ends the run, and the report says which one", async () =
 
 /** Runs steps with stand-in agents that answer with answer(name), and keeps what each was started with */
 const play = async (steps: unknown, answer: (name: string) => string) => {
-	const started: { name: string; prompt: string; session?: { fork?: string; resume?: string } }[] = [];
+	const started: { name: string; prompt: string; session?: string }[] = [];
 	let running = 0;
 	let most = 0;
 	const result = await runSteps(parseSteps(steps, "", (name) => ({ prompt: `Do ${name}.` })), async (step, name, prompt, session) => {
@@ -246,8 +246,8 @@ test("a step with each runs once per item of a list, a few at a time, and one th
 
 for (const [label, answer, ran, text, failed] of [
 	["is empty", "Nothing here.\n\n**NONE**", ["split", "merge"], "merge", false],
-	["is missing", "I looked at a.ts.", ["split"], "**look** (failed)\n\nIt didn't start: split didn't end with a list.", true],
-	["is too long", "- x\n".repeat(51), ["split"], "**look** (failed)\n\nIt didn't start: split has 51 items, and 50 is the most.", true],
+	["is missing", "I looked at a.ts.", ["split"], "**split**\n\nI looked at a.ts.\n\n**look** (failed)\n\nIt didn't start: split didn't end with a list.", true],
+	["is too long", "- x\n".repeat(51), ["split"], `**split**\n\n${"- x\n".repeat(51)}\n\n**look** (failed)\n\nIt didn't start: split has 51 items, and 50 is the most.`, true],
 ] as const) {
 	test(`a step with each starts no agents when its list ${label}`, async () => {
 		const { started, result } = await play(["split", { name: "look", each: "split" }, "merge"], (name) => (name === "split" ? answer : name));
@@ -256,16 +256,6 @@ for (const [label, answer, ran, text, failed] of [
 	});
 }
 
-test("steps that discuss see what the others said each round, in their own session, and the next step gets their final views", async () => {
-	const { started, result } = await play([{ discuss: ["pro", "con"], rounds: 2 }, "decide"], (name) => `${name} view`);
-	assert.deepEqual(started.map((s) => s.name), ["pro 1/2", "con 1/2", "pro 2/2", "con 2/2", "decide"]);
-	assert.match(started[0].prompt, /^Do pro\.\n\nYou're pro in a discussion of 2 rounds with con\./);
-	assert.match(started[2].prompt, /^con said:\n\ncon 1\/2 view\n\nThis is the last round/);
-	assert.deepEqual(started[2].session, { resume: "id-pro 1/2" });
-	assert.equal(started[4].prompt, "Do decide.\n\nReport from the pro step:\n\npro 2/2 view\n\nReport from the con step:\n\ncon 2/2 view");
-	assert.equal(result.text, "decide view");
-});
-
 test("tools limits what an agent can use, and settings that can't work are an error", async () => {
 	agent("reader", "---\ntools: [read, bash]\n---\nRead.\n");
 	agent("typo", "---\ntools: raed\n---\nRead.\n");
@@ -273,10 +263,7 @@ test("tools limits what an agent can use, and settings that can't work are an er
 	assert.equal(args[args.indexOf("--tools") + 1], "read,bash");
 	agent("thinker", "---\ntools: []\n---\nThink.\n");
 	assert.ok(JSON.parse((await run("/agent thinker")).message.details.text).includes("--no-tools"));
-	agent("talk", "---\nworktree: true\nsteps: [{ discuss: [a, b] }]\n---\n# a\nA.\n# b\nB.\n");
 	const pi = await startPi({ extensions });
-	await pi.command("/agent talk");
-	assert.match(pi.ui.notes.at(-1)!.message, /worktree doesn't work with a discussion/);
 	await pi.command("/agent typo");
 	assert.deepEqual(pi.ui.notes.at(-1), { message: "agent typo can't start: there's no tool called raed", type: "error" });
 	await pi.dispose();
@@ -352,9 +339,6 @@ for (const [steps, body, error] of [
 	[["a", { name: "b", each: "c" }], "# a\nA.\n# b\nB.", /step b runs for each item of c, which isn't a step before it/],
 	[[{ name: "a", each: ["x"] }, { name: "b", context: "a" }], "# a\nA.\n# b\nB.", /step b can't continue from a, which runs more than once/],
 	[[{ name: "a", max: 3 }], "# a\nA.", /step a needs a number of agents for max/],
-	[[{ discuss: ["a"] }], "# a\nA.", /discuss needs at least two steps/],
-	[[{ discuss: ["a", "b"], rounds: 99 }], "# a\nA.\n# b\nB.", /rounds needs a number from 1 to 10/],
-	[[{ discuss: ["a", { name: "b", worktree: true }] }], "# a\nA.\n# b\nB.", /step b is in a discussion/],
 ] as const) {
 	test(`steps with a mistake say what's wrong: ${error.source}`, () => {
 		assert.throws(() => parseSteps(steps, body, () => undefined), error);
