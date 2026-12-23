@@ -1,3 +1,5 @@
+# The README's GIFs play the part before /compact at 2x, done after recording with C as the second /compact is typed at:
+# ffmpeg -i in.gif -filter_complex "setpts='if(lt(T,C),PTS/2,PTS-C/2/TB)',fps=25,split[a][b];[a]palettegen[p];[b][p]paletteuse=dither=none" out.gif
 Output "assets/images/pi-compress-dark.gif"
 
 Source "scripts/demo/style-dark.tape"
