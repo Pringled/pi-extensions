@@ -5,7 +5,8 @@ import { basename, join } from "node:path";
 import { type ExtensionAPI, type ExtensionContext, getAgentDir, getMarkdownTheme, parseFrontmatter } from "@earendil-works/pi-coding-agent";
 import { Key, Markdown, matchesKey, type TuiMouseEvent, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
-import { parseSteps, runSteps, type Step } from "./steps.ts";
+import { type Group, parseSteps, runSteps, type Step, toolList } from "./steps.ts";
+import { openWorktree } from "./worktree.ts";
 
 // Pi puts a line at the bottom of the stack above the input each time it's set, so setting one sets the lines that
 // belong below it again. The same order in every pi-extensions extension that shows a line, so each still works alone
@@ -21,8 +22,10 @@ function setWidgetInOrder(ui: { setWidget(key: string, content: any): void }, ke
 }
 
 const TIMEOUT_MS = 60 * 60_000;
+// How long quitting waits for agents to stop and for their changes to be saved
+const STOP_MS = 10_000;
 
-interface Agent {
+interface Agent extends Pick<Step, "tools" | "worktree"> {
 	name: string;
 	description?: string;
 	model?: string;
@@ -30,7 +33,7 @@ interface Agent {
 	context?: string;
 	prompt: string;
 	/** The agents to run one after another or at the same time, when the file has steps */
-	steps?: Step[][];
+	steps?: Group[];
 	/** Why its file can't be used, such as frontmatter that isn't valid YAML */
 	error?: string;
 }
@@ -43,6 +46,8 @@ interface Run {
 	activity: string[];
 	/** The steps running now, for an agent with steps */
 	steps: string[];
+	/** Its work, which ends once what it changed is saved */
+	done?: Promise<unknown>;
 	/** Closes its view when it's open */
 	close?: () => void;
 }
@@ -50,8 +55,8 @@ interface Run {
 // Each agent is a markdown file in ~/.pi/agent/agents: the body is its prompt, or its steps' prompts, and the
 // frontmatter can set a description, model, context and steps
 function readAgent(name: string) {
-	const { frontmatter, body } = parseFrontmatter<{ description?: string; model?: string; context?: string; steps?: unknown }>(readFileSync(join(getAgentDir(), "agents", `${name}.md`), "utf8"));
-	return { ...frontmatter, prompt: body.trim() };
+	const { frontmatter, body } = parseFrontmatter<{ description?: string; model?: string; context?: string; tools?: unknown; worktree?: boolean; steps?: unknown }>(readFileSync(join(getAgentDir(), "agents", `${name}.md`), "utf8"));
+	return { ...frontmatter, tools: toolList(frontmatter.tools), prompt: body.trim() };
 }
 function agents(): Agent[] {
 	const dir = join(getAgentDir(), "agents");
@@ -64,7 +69,7 @@ function agents(): Agent[] {
 	return files.map((file) => {
 		const name = basename(file, ".md");
 		try {
-			const { description, model, context, prompt, steps } = readAgent(name);
+			const { description, model, context, tools, worktree, prompt, steps } = readAgent(name);
 			// A step can be another agent's file, as long as that has no steps of its own
 			const other = (step: string) => {
 				if (!files.includes(`${step}.md`)) return undefined;
@@ -78,7 +83,10 @@ function agents(): Agent[] {
 				if (agent.steps) throw new Error(`step ${step} is an agent with steps of its own`);
 				return agent;
 			};
-			return { name, description, model, context, prompt, steps: steps === undefined ? undefined : parseSteps(steps, prompt, other) };
+			const groups = steps === undefined ? undefined : parseSteps(steps, prompt, other);
+			// Each round continues a session, which belongs to the folder it started in
+			if (worktree && groups?.some((group) => group.rounds)) throw new Error("worktree doesn't work with a discussion, so set it on the other steps");
+			return { name, description, model, context, tools, worktree, prompt, steps: groups };
 		} catch (error) {
 			// A broken file still shows, with what's wrong, instead of breaking the other agents
 			const message = `${file} can't be read: ${String((error as Error).message ?? error).split("\n")[0]}`;
@@ -117,6 +125,7 @@ const elapsed = (run: Run) => {
 
 export default function (pi: ExtensionAPI) {
 	const runs = new Set<Run>();
+	let stopped = false;
 	let redraw = () => {};
 	let ticker: ReturnType<typeof setInterval> | undefined;
 
@@ -208,7 +217,9 @@ export default function (pi: ExtensionAPI) {
 		runs.add(entry);
 		changed();
 		try {
-			return { ...(await work(entry)), time: elapsed(entry) };
+			const done = work(entry);
+			entry.done = done;
+			return { ...(await done), time: elapsed(entry) };
 		} finally {
 			runs.delete(entry);
 			entry.close?.();
@@ -218,11 +229,12 @@ export default function (pi: ExtensionAPI) {
 
 	// A fresh Pi, the same one that's running, without this conversation. Its session is saved, so you can open it
 	// afterwards and carry on there. Its JSON events show what it's doing meanwhile, and its last reply is the report
-	async function run(ctx: ExtensionContext, entry: Run, prompt: string, model: string | undefined, fork?: string, step?: string) {
-		const id = randomUUID();
+	async function run(entry: Run, prompt: string, options: { cwd: string; model?: string; fork?: string; resume?: string; step?: string; tools?: string; approve?: boolean }) {
+		const { cwd, model, fork, resume, step, tools, approve } = options;
+		const id = resume ?? randomUUID();
 		const log = (line: string) => entry.activity.push(step ? `${step}: ${line}` : line);
-		const args = ["--mode", "json", "--session-id", id, "--name", step ? `${entry.label} · ${step}` : entry.label, ...(model ? ["--model", model] : []), ...(fork ? ["--fork", fork] : [])];
-		const child = spawn(process.execPath, [...self, ...args], { cwd: ctx.cwd, signal: entry.controller.signal, timeout: TIMEOUT_MS, stdio: ["pipe", "pipe", "pipe"] });
+		const args = ["--mode", "json", "--session-id", id, "--name", step ? `${entry.label} · ${step}` : entry.label, ...(model ? ["--model", model] : []), ...(fork ? ["--fork", fork] : []), ...(tools ? ["--tools", tools] : tools === "" ? ["--no-tools"] : []), ...(approve ? ["--approve"] : [])];
+		const child = spawn(process.execPath, [...self, ...args], { cwd, signal: entry.controller.signal, timeout: TIMEOUT_MS, stdio: ["pipe", "pipe", "pipe"] });
 		// Not as an argument, since Windows allows 32k characters of those and the reports of earlier steps can be longer.
 		// Writing to a Pi that failed to start is an error of its own, which the exit code already covers
 		child.stdin.on("error", () => {}).end(prompt);
@@ -297,31 +309,63 @@ export default function (pi: ExtensionAPI) {
 			const label = agent ? named(args) : prompted(args);
 			// A plain prompt or an agent without steps runs as one step without a name
 			const input = rest.join(" ");
-			const groups = agent?.steps?.map((group) => group.map((step) => ({ ...step, prompt: fill(step.prompt, input) }))) ?? [[{ name: "", prompt: agent ? fill(agent.prompt, input) : args.trim() } as Step]];
+			const groups: Group[] = agent?.steps?.map((group) => ({ ...group, steps: group.steps.map((step) => ({ ...step, prompt: fill(step.prompt, input) })) })) ?? [{ steps: [{ name: "", prompt: agent ? fill(agent.prompt, input) : args.trim() }] }];
+			const all: Step[] = groups.flatMap((group) => group.steps);
 			const saved = ctx.sessionManager.getSessionFile();
 			// What a step doesn't set comes from the file it's in
 			const contextOf = (step?: string) => step ?? (forked ? "fork" : agent?.context);
-			if (!saved && groups.flat().some((step) => contextOf(step.context) === "fork")) return ctx.ui.notify(`${label} starts from this conversation, which isn't saved`, "warning");
+			if (!saved && all.some((step) => contextOf(step.context) === "fork")) return ctx.ui.notify(`${label} starts from this conversation, which isn't saved`, "warning");
+			// Pi leaves out a tool it doesn't know without a word, so a typo would give an agent without tools
+			const known = new Set(pi.getAllTools().map((tool) => tool.name));
+			const typo = all.flatMap((step) => (step.tools ?? agent?.tools)?.split(",") ?? []).filter(Boolean).find((tool) => !/[*]|^[+-]?mcp__/.test(tool) && !known.has(tool.replace(/^[+-]/, "")));
+			if (typo) return ctx.ui.notify(`${label} can't start: there's no tool called ${typo}`, "error");
+
+			const start = async (entry: Run, step: Step, name: string, prompt: string, session: { fork?: string; resume?: string } = {}) => {
+				if (entry.controller.signal.aborted) return { id: "", text: "It was stopped before it started.", failed: true };
+				let copy: Awaited<ReturnType<typeof openWorktree>> | undefined;
+				if (step.worktree ?? agent?.worktree) {
+					try {
+						copy = await openWorktree(ctx.cwd);
+					} catch (error) {
+						return { id: "", text: `It didn't start, since git couldn't make a copy of the repo: ${(error as Error).message.trim()}`, failed: true };
+					}
+					prompt += `\n\nYou're working in your own copy of the repo, in ${copy.cwd}. Only change files there, also when something above mentions them in ${ctx.cwd}. Your changes are saved for you when you're done, so don't commit or push them.`;
+				}
+				const result = await run(entry, prompt, {
+					cwd: copy?.cwd ?? ctx.cwd,
+					model: model ?? step.model ?? agent?.model ?? current,
+					fork: session.fork ?? (!session.resume && contextOf(step.context) === "fork" ? saved : undefined),
+					resume: session.resume,
+					step: name,
+					tools: step.tools ?? agent?.tools,
+					// The copy is a new folder to Pi, but it's the same project
+					approve: !!copy && ctx.isProjectTrusted(),
+				});
+				if (!copy) return result;
+				const branch = `agent/${[agent?.name, name, result.id.slice(0, 8)].filter(Boolean).join("-").replace(/[^\w-]+/g, "-")}`;
+				return { ...result, text: `${result.text}\n\n${await copy.close(branch)}` };
+			};
 			const work = (entry: Run) =>
-				runSteps(groups, async (step, reports, session) => {
-					entry.steps.push(step.name);
-					const from = session ?? (contextOf(step.context) === "fork" ? saved : undefined);
-					const result = await run(ctx, entry, [step.prompt, reports].filter(Boolean).join("\n\n"), model ?? step.model ?? agent?.model ?? current, from, step.name);
-					entry.steps.splice(entry.steps.indexOf(step.name), 1);
+				runSteps(groups, async (step, name, prompt, session) => {
+					entry.steps.push(name);
+					const result = await start(entry, step, name, prompt, session);
+					entry.steps.splice(entry.steps.indexOf(name), 1);
 					return result;
 				});
-			void track(label, work).then(({ text, failed, sessions, time }) =>
+			void track(label, work).then(({ text, failed, sessions, time }) => {
+				// After a reload there's a new copy of this extension, and Pi no longer takes messages from this one
+				if (stopped) return;
 				pi.sendMessage(
 					{
 						customType: "subagent",
 						display: true,
-						content: `${label} ${failed ? "failed" : "finished. Check its report where it matters, then tell the user what you agree with and what you'd suggest doing"}:\n\n${text}\n\n(the user can open its session${sessions.length > 1 ? "s" : ""} with ${sessions.map(({ name, id }) => `pi --session ${id}${name ? ` for ${name}` : ""}`).join(", ")})`,
+						content: `${label} ${failed ? "failed" : "finished. Check its report where it matters, then tell the user what you agree with and what you'd suggest doing"}:\n\n${text}${sessions.length ? `\n\n(the user can open its session${sessions.length > 1 ? "s" : ""} with ${sessions.map(({ name, id }) => `pi --session ${id}${name ? ` for ${name}` : ""}`).join(", ")})` : ""}`,
 						details: { sessions, label, text, failed, time },
 					},
 					// Pi answers the report even when it was idle, so the report doesn't wait for the next prompt
 					{ deliverAs: "steer", triggerTurn: true },
-				),
-			);
+				);
+			});
 		},
 	});
 
@@ -357,13 +401,16 @@ export default function (pi: ExtensionAPI) {
 			model: Type.Optional(Type.String({ description: "provider/model, with an optional :thinking level; defaults to Pi's default model" })),
 		}),
 		async execute(_id, params, signal, _onUpdate, ctx) {
-			const { id, text } = await track(prompted(params.prompt), (entry) => run(ctx, entry, params.prompt, params.model), signal);
+			const { id, text } = await track(prompted(params.prompt), (entry) => run(entry, params.prompt, { cwd: ctx.cwd, model: params.model }), signal);
 			return { content: [{ type: "text", text: `${text}\n\n(session: pi --session ${id})` }], details: { id } };
 		},
 	});
 
-	pi.on("session_shutdown", () => {
+	pi.on("session_shutdown", async () => {
+		stopped = true;
 		for (const run of runs) run.controller.abort();
 		clearInterval(ticker);
+		// Quitting and reloading wait for them to stop, which includes saving what they changed
+		if (runs.size) await Promise.race([Promise.allSettled([...runs].map((run) => run.done)), new Promise((resolve) => setTimeout(resolve, STOP_MS).unref())]);
 	});
 }

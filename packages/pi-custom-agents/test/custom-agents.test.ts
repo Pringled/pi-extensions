@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { fauxAssistantMessage, plain, startPi, theme, until } from "../../../test/harness.mts";
-import { parseSteps } from "../extensions/steps.ts";
+import { parseSteps, runSteps } from "../extensions/steps.ts";
 
 const extensions = ["packages/pi-custom-agents/extensions/custom-agents.ts"];
 
@@ -12,12 +13,16 @@ const extensions = ["packages/pi-custom-agents/extensions/custom-agents.ts"];
 const fake = join(getAgentDir(), "fake-pi.mjs");
 writeFileSync(
 	fake,
-	`let prompt = "";
+	`import { writeFileSync } from "node:fs";
+let prompt = "";
 for await (const chunk of process.stdin) prompt += chunk;
-if (prompt.includes("Break.")) process.exit(1);
 const say = (event) => console.log(JSON.stringify(event));
+if (prompt.includes("Break.")) process.exit(1);
+const file = /^Write (.+)\\.$/m.exec(prompt);
+if (file) writeFileSync(file[1], "new");
+const text = /^Say ([^]+?)\\.$/m.exec(prompt)?.[1] ?? JSON.stringify([...process.argv.slice(2), prompt]);
 say({ type: "tool_execution_start", toolName: "read", args: { path: "src/auth.ts" } });
-setTimeout(() => say({ type: "message_end", message: { role: "assistant", content: [{ type: "text", text: JSON.stringify([...process.argv.slice(2), prompt]) }] } }), 400);
+setTimeout(() => say({ type: "message_end", message: { role: "assistant", content: [{ type: "text", text }] } }), 400);
 `,
 );
 process.argv[1] = fake;
@@ -211,6 +216,129 @@ test("a step that fails ends the run, and the report says which one", async () =
 	assert.deepEqual(message.details.sessions.map((s: any) => s.name), ["fine", "bad"]);
 });
 
+/** Runs steps with stand-in agents that answer with answer(name), and keeps what each was started with */
+const play = async (steps: unknown, answer: (name: string) => string) => {
+	const started: { name: string; prompt: string; session?: { fork?: string; resume?: string } }[] = [];
+	let running = 0;
+	let most = 0;
+	const result = await runSteps(parseSteps(steps, "", (name) => ({ prompt: `Do ${name}.` })), async (step, name, prompt, session) => {
+		started.push({ name, prompt, session });
+		most = Math.max(most, ++running);
+		await new Promise((resolve) => setTimeout(resolve, 5));
+		running--;
+		return { id: `id-${name}`, text: answer(name), failed: answer(name) === "broke" };
+	});
+	return { started, most, result };
+};
+
+test("a step with each runs once per item of a list, a few at a time, and one that fails doesn't stop the rest", async () => {
+	const list = "I found these:\n- `a.ts`\n- b.ts\n\n* c.ts: the $& one\n";
+	const { started, most, result } = await play(["split", { name: "look", each: "split", max: 2 }, "merge"], (name) => (name === "split" ? list : name === "look 2/3" ? "broke" : `${name} ok`));
+	assert.deepEqual(started.map((s) => s.name), ["split", "look 1/3", "look 2/3", "look 3/3", "merge"]);
+	assert.equal(most, 2);
+	assert.match(started[0].prompt, /^Do split\.\n\nAnother agent runs for each item you list\./);
+	// Each gets its own item, and not the whole list
+	assert.deepEqual(started.slice(1, 4).map((s) => s.prompt), ["a.ts", "b.ts", "c.ts: the $& one"].map((item) => `Do look.\n\n${item}`));
+	assert.match(started[4].prompt, /Report from the look 1\/3 \(a\.ts\) step:\n\nlook 1\/3 ok\n\nReport from the look 2\/3 \(b\.ts\) step, which failed:/);
+	assert.equal(result.failed, false);
+	assert.equal(result.text, "merge ok\n\n1 of the 3 look agents failed.");
+});
+
+for (const [label, answer, ran, text, failed] of [
+	["is empty", "Nothing here.\n\n**NONE**", ["split", "merge"], "merge", false],
+	["is missing", "I looked at a.ts.", ["split"], "**look** (failed)\n\nIt didn't start: split didn't end with a list.", true],
+	["is too long", "- x\n".repeat(51), ["split"], "**look** (failed)\n\nIt didn't start: split has 51 items, and 50 is the most.", true],
+] as const) {
+	test(`a step with each starts no agents when its list ${label}`, async () => {
+		const { started, result } = await play(["split", { name: "look", each: "split" }, "merge"], (name) => (name === "split" ? answer : name));
+		assert.deepEqual(started.map((s) => s.name), ran);
+		assert.deepEqual([result.text, result.failed], [text, failed]);
+	});
+}
+
+test("steps that discuss see what the others said each round, in their own session, and the next step gets their final views", async () => {
+	const { started, result } = await play([{ discuss: ["pro", "con"], rounds: 2 }, "decide"], (name) => `${name} view`);
+	assert.deepEqual(started.map((s) => s.name), ["pro 1/2", "con 1/2", "pro 2/2", "con 2/2", "decide"]);
+	assert.match(started[0].prompt, /^Do pro\.\n\nYou're pro in a discussion of 2 rounds with con\./);
+	assert.match(started[2].prompt, /^con said:\n\ncon 1\/2 view\n\nThis is the last round/);
+	assert.deepEqual(started[2].session, { resume: "id-pro 1/2" });
+	assert.equal(started[4].prompt, "Do decide.\n\nReport from the pro step:\n\npro 2/2 view\n\nReport from the con step:\n\ncon 2/2 view");
+	assert.equal(result.text, "decide view");
+});
+
+test("tools limits what an agent can use, and settings that can't work are an error", async () => {
+	agent("reader", "---\ntools: [read, bash]\n---\nRead.\n");
+	agent("typo", "---\ntools: raed\n---\nRead.\n");
+	const args = JSON.parse((await run("/agent reader")).message.details.text);
+	assert.equal(args[args.indexOf("--tools") + 1], "read,bash");
+	agent("thinker", "---\ntools: []\n---\nThink.\n");
+	assert.ok(JSON.parse((await run("/agent thinker")).message.details.text).includes("--no-tools"));
+	agent("talk", "---\nworktree: true\nsteps: [{ discuss: [a, b] }]\n---\n# a\nA.\n# b\nB.\n");
+	const pi = await startPi({ extensions });
+	await pi.command("/agent talk");
+	assert.match(pi.ui.notes.at(-1)!.message, /worktree doesn't work with a discussion/);
+	await pi.command("/agent typo");
+	assert.deepEqual(pi.ui.notes.at(-1), { message: "agent typo can't start: there's no tool called raed", type: "error" });
+	await pi.dispose();
+});
+
+/** Makes a folder into a repo, and returns git for it */
+const initRepo = (cwd: string) => {
+	const git = (...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
+	git("init", "-q");
+	git("config", "user.name", "t");
+	git("config", "user.email", "t@example.com");
+	return git;
+};
+
+test("a step with worktree changes a copy of the repo, including uncommitted changes, and leaves them on a branch", async () => {
+	agent("try", "---\nsteps: [{ name: write, worktree: true, each: [one, two] }]\n---\n# write\nWrite $ITEM.txt.\nSay done.\n");
+	const pi = await startPi({ extensions });
+	const report = async (n: number) => (await until(() => pi.session.messages.filter((m: any) => m.customType === "subagent")[n]) as any).details;
+	await pi.command("/agent try");
+	assert.match((await report(0)).text, /git couldn't make a copy of the repo/);
+
+	const git = initRepo(pi.cwd);
+	writeFileSync(join(pi.cwd, "a.txt"), "old");
+	git("add", ".");
+	git("commit", "-qm", "first");
+	writeFileSync(join(pi.cwd, "a.txt"), "uncommitted");
+	await pi.command("/agent try");
+	const { text, failed } = await report(1);
+	assert.equal(failed, false);
+	const branches = [...text.matchAll(/are on the branch (\S+):/g)].map((match) => match[1]);
+	assert.equal(branches.length, 2);
+	assert.match(branches[0], /^agent\/try-write-1-2-[0-9a-f]{8}$/);
+	assert.equal(git("diff", "--name-only", `${branches[0]}~1`, branches[0]), "one.txt");
+	assert.equal(git("show", `${branches[0]}:a.txt`), "uncommitted");
+	// Your own files, stashes and worktrees are as they were
+	assert.equal(git("status", "--porcelain"), "M a.txt");
+	assert.equal(readFileSync(join(pi.cwd, "a.txt"), "utf8"), "uncommitted");
+	assert.equal(git("stash", "list"), "");
+	assert.equal(git("worktree", "list").split("\n").length, 1);
+	await pi.dispose();
+});
+
+test("a reload stops running agents without an error, and saves what they changed", async (t) => {
+	const errors: unknown[] = [];
+	const onError = (error: unknown) => errors.push(error);
+	process.on("unhandledRejection", onError);
+	t.after(() => process.off("unhandledRejection", onError));
+	agent("slow", "---\nworktree: true\n---\nWrite half.txt.\n");
+	const pi = await startPi({ extensions });
+	const git = initRepo(pi.cwd);
+	git("commit", "-q", "--allow-empty", "-m", "first");
+	await pi.command("/agent slow");
+	await until(() => git("worktree", "list").split("\n").length === 2);
+	await new Promise((resolve) => setTimeout(resolve, 250));
+	await pi.session.reload();
+	assert.equal(git("worktree", "list").split("\n").length, 1);
+	assert.match(git("branch", "--list", "agent/*"), /agent\/slow-/);
+	await new Promise((resolve) => setTimeout(resolve, 100));
+	assert.deepEqual(errors, []);
+	await pi.dispose();
+});
+
 for (const [steps, body, error] of [
 	[["bugs"], "", /step bugs needs a "# bugs" section/],
 	[["bugs"], "# bugs\nLook.\n# design\nCheck.", /no step uses its "# design" section/],
@@ -221,6 +349,12 @@ for (const [steps, body, error] of [
 	[[{ parallel: [] }], "", /parallel needs a list/],
 	[[{ parallel: ["a"], model: "x" }], "# a\nA.", /parallel takes no other settings/],
 	["a", "# a\nA.", /steps needs a list/],
+	[["a", { name: "b", each: "c" }], "# a\nA.\n# b\nB.", /step b runs for each item of c, which isn't a step before it/],
+	[[{ name: "a", each: ["x"] }, { name: "b", context: "a" }], "# a\nA.\n# b\nB.", /step b can't continue from a, which runs more than once/],
+	[[{ name: "a", max: 3 }], "# a\nA.", /step a needs a number of agents for max/],
+	[[{ discuss: ["a"] }], "# a\nA.", /discuss needs at least two steps/],
+	[[{ discuss: ["a", "b"], rounds: 99 }], "# a\nA.\n# b\nB.", /rounds needs a number from 1 to 10/],
+	[[{ discuss: ["a", { name: "b", worktree: true }] }], "# a\nA.\n# b\nB.", /step b is in a discussion/],
 ] as const) {
 	test(`steps with a mistake say what's wrong: ${error.source}`, () => {
 		assert.throws(() => parseSteps(steps, body, () => undefined), error);
