@@ -123,7 +123,7 @@ Fix what the review found, where you agree with it.
 
 ### Working in a copy
 
-Steps that run at the same time share your folder, so let only one of them edit files, or give them `worktree: true`. Each then works in its own copy of the repo, including your uncommitted changes, but without untracked and ignored files such as `node_modules`. What an agent changed ends up on a branch that its report names (`agent/...`), and the copy is removed. Your own files stay as they are, and merging a branch is up to you or a later step.
+Steps that run at the same time share your folder, so let only one of them edit files, or give them `worktree: true`. Each then works in its own copy of the repo, including your uncommitted changes and new files, but without the ones git ignores, such as `node_modules`. What an agent changed ends up on a branch that its report names (`agent/...`), and the copy is removed. Your own files stay as they are, and merging a branch is up to you or a later step.
 
 On a step, `worktree` gives that step its own copy. At the top of the file, all steps share one copy, and everything they changed ends up on one branch.
 

@@ -271,9 +271,10 @@ test("a step with worktree changes a copy of the repo, including uncommitted cha
 
 	const { pi, git, report } = await startInRepo();
 	writeFileSync(join(pi.cwd, "a.txt"), "old");
+	writeFileSync(join(pi.cwd, ".gitignore"), "ignored.txt");
 	git("add", ".");
 	git("commit", "-qm", "second");
-	writeFileSync(join(pi.cwd, "a.txt"), "uncommitted");
+	for (const file of ["a.txt", "new.txt", "ignored.txt"]) writeFileSync(join(pi.cwd, file), "uncommitted");
 	await pi.command("/agent try");
 	const { text, failed } = (await report(0)).details;
 	assert.equal(failed, false);
@@ -282,15 +283,16 @@ test("a step with worktree changes a copy of the repo, including uncommitted cha
 	assert.match(branches[0], /^agent\/try-one-[0-9a-f]{8}$/);
 	assert.equal(git("diff", "--name-only", `${branches[0]}~1`, branches[0]), "one.txt");
 	assert.equal(git("show", `${branches[0]}:a.txt`), "uncommitted");
+	assert.equal(git("ls-tree", "--name-only", branches[0]), ".gitignore\na.txt\nnew.txt\none.txt");
 	// Your own files, stashes and worktrees are as they were
-	assert.equal(git("status", "--porcelain"), "M a.txt");
+	assert.equal(git("status", "--porcelain"), "M a.txt\n?? new.txt");
 	assert.equal(readFileSync(join(pi.cwd, "a.txt"), "utf8"), "uncommitted");
 	assert.equal(git("stash", "list"), "");
 	assert.equal(git("worktree", "list").split("\n").length, 1);
 	// Git would refuse a merge here, since the branch has your uncommitted changes too
 	git("cherry-pick", /git cherry-pick (\S+)/.exec(text)![1]);
 	assert.equal(git("show", "--name-only", "--format="), "one.txt");
-	assert.equal(git("status", "--porcelain"), "M a.txt");
+	assert.equal(git("status", "--porcelain"), "M a.txt\n?? new.txt");
 	await pi.dispose();
 });
 

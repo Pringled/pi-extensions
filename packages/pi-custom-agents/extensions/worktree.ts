@@ -1,12 +1,14 @@
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, realpath } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { promisify } from "node:util";
 
 // Without the repo's hooks, since one that fails would keep the work from being saved
-const git = async (cwd: string, ...args: string[]) => (await promisify(execFile)("git", ["-c", "core.hooksPath=/dev/null", ...args], { cwd, maxBuffer: 64 * 1024 * 1024 })).stdout.trim();
+const gitWith = async (env: Record<string, string>, cwd: string, ...args: string[]) =>
+	(await promisify(execFile)("git", ["-c", "core.hooksPath=/dev/null", ...args], { cwd, env: { ...process.env, ...env }, maxBuffer: 64 * 1024 * 1024 })).stdout.trim();
+const git = (cwd: string, ...args: string[]) => gitWith({}, cwd, ...args);
 
 const UNCOMMITTED = "Uncommitted changes";
 
@@ -21,24 +23,28 @@ export interface SavedCopy {
 	branch: string;
 }
 
-/** A copy of the repo, with your uncommitted changes to tracked files but without files git doesn't track, or one from before opened again. */
+/** A copy of the repo, with your uncommitted changes and new files but without the ones git ignores, or one from before opened again. */
 export function openWorktree(cwd: string, saved?: SavedCopy) {
 	const opened = queue.then(async () => {
 		const folder = await git(cwd, "rev-parse", "--show-prefix");
 		let { root, base } = saved ?? { root: "", base: "" };
 		if (!saved) {
 			const head = await git(cwd, "rev-parse", "HEAD");
-			// A commit with the uncommitted changes, which leaves your files and stashes alone
-			const stash = await git(cwd, "stash", "create");
-			base = stash ? await git(cwd, "commit-tree", `${stash}^{tree}`, "-p", head, "-m", UNCOMMITTED) : head;
 			root = await realpath(await mkdtemp(join(tmpdir(), "pi-agent-")));
+			// A commit with the uncommitted changes, made with a copy of git's index so that what you've staged stays as it is
+			const index = { GIT_INDEX_FILE: `${root}.index` };
+			await copyFile(resolve(cwd, await git(cwd, "rev-parse", "--git-path", "index")), index.GIT_INDEX_FILE);
+			await gitWith(index, cwd, "add", "-A");
+			const tree = await gitWith(index, cwd, "write-tree");
+			await rm(index.GIT_INDEX_FILE);
+			base = tree === (await git(cwd, "rev-parse", "HEAD^{tree}")) ? head : await git(cwd, "commit-tree", tree, "-p", head, "-m", UNCOMMITTED);
 			await git(cwd, "worktree", "add", "--detach", root, base);
 		} else if (!existsSync(root)) {
 			// A copy that couldn't be saved is still there, and otherwise it starts from its branch
 			const from = await git(cwd, "rev-parse", "--verify", "--quiet", `refs/heads/${saved.branch}`).catch(() => base);
 			await git(cwd, "worktree", "add", "--detach", root, from);
 		}
-		// The folder you're in may only have files that git doesn't track
+		// The folder you're in may only have files that git ignores
 		await mkdir(join(root, folder), { recursive: true });
 		return {
 			cwd: join(root, folder),
