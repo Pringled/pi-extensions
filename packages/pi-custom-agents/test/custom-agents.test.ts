@@ -4,7 +4,7 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
-import { fauxAssistantMessage, plain, startPi, theme, until } from "../../../test/harness.mts";
+import { fauxAssistantMessage, fauxToolCall, plain, startPi, theme, until } from "../../../test/harness.mts";
 import { parseSteps, type Progress, runSteps } from "../extensions/steps.ts";
 
 const extensions = ["packages/pi-custom-agents/extensions/custom-agents.ts"];
@@ -86,7 +86,7 @@ test("an agent file with broken frontmatter says what's wrong without breaking t
 	await pi.dispose();
 });
 
-test("clicking an agent's line shows what it's doing, and clicking its title closes it again; several agents share a line that unfolds", async () => {
+test("clicking an agent's line shows what it's doing, and clicking its title closes it again; several agents share a line that unfolds", async (t) => {
 	const pi = await startPi({ extensions });
 	await pi.command("/agent review");
 	await pi.command("/agent fix the tests");
@@ -96,6 +96,11 @@ test("clicking an agent's line shows what it's doing, and clicking its title clo
 	click(pi.ui.widgets.get("subagents"), 0);
 	assert.match(pi.ui.widget("subagents")!.join("\n"), /^▾ 2 agents · 0:0\d\n {2}agent review · 0:0\d\n {2}agent "fix the tests" · 0:0\d$/);
 	click(pi.ui.widgets.get("subagents"), 1);
+	// One that hangs stands out
+	const later = Date.now() + 5 * 60_000;
+	const clock = t.mock.method(Date, "now", () => later);
+	assert.match(pi.ui.widget("subagents")!.join("\n"), /agent "fix the tests" · 5:0\d · quiet for [45] min$/);
+	clock.mock.restore();
 	const view = await until(() => pi.ui.open && plain(pi.ui.open.component.render(60)));
 	assert.match(view[1], /^ ● agent review +running · 0:0\d$/);
 	await until(() => plain(pi.ui.open!.component.render(60)).includes("   read src/auth.ts"));
@@ -185,7 +190,8 @@ Check it:
 `,
 	);
 	const { lines, message, rows } = await run("/agent suite the $& diff");
-	assert.deepEqual(lines, ["▸ agent suite the $& diff · read", "▸ agent suite the $& diff · bugs, design", "▸ agent suite the $& diff · verify"]);
+	// One of the two that run side by side can end a moment before the other
+	assert.deepEqual(lines.filter((line) => !/ · (bugs|design)$/.test(line)), ["▸ agent suite the $& diff · read", "▸ agent suite the $& diff · bugs, design", "▸ agent suite the $& diff · verify"]);
 
 	const { sessions, text } = message.details;
 	assert.deepEqual(sessions.map((s: any) => s.name), ["read", "bugs", "design", "verify"]);
@@ -311,6 +317,10 @@ test("a step with worktree changes a copy of the repo, including uncommitted cha
 	assert.equal(readFileSync(join(pi.cwd, "a.txt"), "utf8"), "uncommitted");
 	assert.equal(git("stash", "list"), "");
 	assert.equal(git("worktree", "list").split("\n").length, 1);
+	// Git would refuse a merge here, since the branch has your uncommitted changes too
+	git("cherry-pick", /git cherry-pick (\S+)/.exec(text)![1]);
+	assert.equal(git("show", "--name-only", "--format="), "one.txt");
+	assert.equal(git("status", "--porcelain"), "M a.txt");
 	await pi.dispose();
 });
 
@@ -324,6 +334,7 @@ test("a run stops after a step with pause, and goes on from there with what the 
 	const first = await report(0);
 	assert.match(first.content, /^agent ticket T-1 paused for the user/);
 	assert.match(first.details.text, /^the plan for T-1\n\nIts changes are on the branch agent\/ticket-/);
+	assert.match(first.content, /don't switch branches or stash here/);
 	assert.equal(git("worktree", "list").split("\n").length, 1);
 
 	await pi.command("/agent --continue leave out the docs");
@@ -343,6 +354,35 @@ test("a run stops after a step with pause, and goes on from there with what the 
 	await pi.command("/agent --continue");
 	assert.equal(pi.ui.notes.at(-1)!.message, "No agent is waiting to continue");
 	await pi.dispose();
+});
+
+test("an agent with auto can be started by Pi, which lets it go on once the user has answered", async () => {
+	agent("ticket", "---\ndescription: Works on a ticket\nauto: true\nsteps: [{ name: plan, pause: true }, look]\n---\n# plan\nSay the plan.\n# look\nLook at $ARGUMENTS\n");
+	const call = (args: any) => fauxAssistantMessage(fauxToolCall("run_agent", args), { stopReason: "toolUse" });
+	const ok = fauxAssistantMessage("ok");
+	const go = { agent: "ticket", continue: true, message: "the plan misses the docs" };
+	const pi = await startPi({ extensions, replies: [call({ agent: "ticket", message: "T-1:\n- the API\n- the docs" }), ok, call(go), ok, call(go), ok, ok, call({ agent: "review" }), ok] });
+	const report = (n: number): any => until(() => pi.session.messages.filter((m: any) => m.customType === "subagent")[n]);
+	const results = () => pi.session.messages.filter((m: any) => m.role === "toolResult").map((m: any) => m.content[0].text);
+	await pi.session.prompt("pick up T-1");
+	assert.match(results()[0], /^agent ticket T-1: - the API - the docs is running\./);
+	assert.match((await report(0)).content, /^agent ticket T-1:\s- the API\s- the docs paused for the user/);
+	// Pi answers the report itself, and can't go on before the user did
+	await until(() => results().length === 2 && !pi.session.isStreaming);
+	assert.match(results()[1], /The user hasn't answered/);
+	await pi.session.prompt("go on");
+	assert.match(JSON.parse((await report(1)).details.text).at(-1), /The agent that works with the user checked the reports so far and says[^:]+:\n\nthe plan misses the docs/);
+	// The task keeps its lines
+	assert.match(JSON.parse((await report(1)).details.text).at(-1), /Look at T-1:\n- the API\n- the docs/);
+	await until(() => !pi.session.isStreaming);
+	// An agent without auto stays yours to start
+	await pi.session.prompt("review it");
+	assert.match(results().at(-1), /no agent called review that you can start/);
+	await pi.dispose();
+	renameSync(join(getAgentDir(), "agents", "ticket.md"), join(getAgentDir(), "ticket.md"));
+	const without = await startPi({ extensions });
+	assert.ok(!without.session.getActiveToolNames().includes("run_agent"));
+	await without.dispose();
 });
 
 test("a run that failed tries again from the step that failed, with the file as it is now", async () => {

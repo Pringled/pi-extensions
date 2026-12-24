@@ -27,6 +27,8 @@ const CHECK_TIMEOUT_S = 15 * 60;
 const FIXES = 3;
 // How long quitting waits for agents to stop and for their changes to be saved
 const STOP_MS = 10_000;
+// Set for the agents themselves, which don't get to start others
+const INSIDE = "PI_CUSTOM_AGENTS_INSIDE";
 
 interface Agent extends Pick<Step, "tools" | "skills" | "check" | "worktree"> {
 	name: string;
@@ -34,6 +36,8 @@ interface Agent extends Pick<Step, "tools" | "skills" | "check" | "worktree"> {
 	model?: string;
 	/** "fork" starts the agent from a copy of this conversation instead of from scratch */
 	context?: string;
+	/** Whether Pi may start it itself, with the run_agent tool */
+	auto?: boolean;
 	prompt: string;
 	/** The agents to run one after another or at the same time, when the file has steps */
 	steps?: Step[][];
@@ -57,6 +61,8 @@ interface Run {
 	controller: AbortController;
 	/** What the agent did so far, a line per tool call or reply */
 	activity: string[];
+	/** When something last came in from it, so one that hangs stands out */
+	heard: number;
 	/** The steps running now, for an agent with steps */
 	steps: string[];
 	/** Its work, which ends once what it changed is saved */
@@ -68,7 +74,7 @@ interface Run {
 // Each agent is a markdown file in ~/.pi/agent/agents: the body is its prompt, or its steps' prompts, and the
 // frontmatter can set a description, model, context and steps
 function readAgent(name: string) {
-	const { frontmatter, body } = parseFrontmatter<{ description?: string; model?: string; context?: string; tools?: unknown; skills?: unknown; check?: string; worktree?: boolean; steps?: unknown }>(readFileSync(join(getAgentDir(), "agents", `${name}.md`), "utf8"));
+	const { frontmatter, body } = parseFrontmatter<{ description?: string; model?: string; context?: string; auto?: boolean; tools?: unknown; skills?: unknown; check?: string; worktree?: boolean; steps?: unknown }>(readFileSync(join(getAgentDir(), "agents", `${name}.md`), "utf8"));
 	return { ...frontmatter, tools: nameList(frontmatter.tools), skills: nameList(frontmatter.skills), prompt: body.trim() };
 }
 function agents(): Agent[] {
@@ -82,7 +88,7 @@ function agents(): Agent[] {
 	return files.map((file) => {
 		const name = basename(file, ".md");
 		try {
-			const { description, model, context, tools, skills, check, worktree, prompt, steps } = readAgent(name);
+			const { description, model, context, auto, tools, skills, check, worktree, prompt, steps } = readAgent(name);
 			if (steps !== undefined && check) throw new Error("check needs a step that it belongs to, so set it there");
 			if (check !== undefined && typeof check !== "string") throw new Error("check needs a command");
 			// A step can be another agent's file, as long as that has no steps of its own
@@ -98,7 +104,7 @@ function agents(): Agent[] {
 				if (agent.steps) throw new Error(`step ${step} is an agent with steps of its own`);
 				return agent;
 			};
-			return { name, description, model, context, tools, skills, check, worktree, prompt, steps: steps === undefined ? undefined : parseSteps(steps, prompt, other) };
+			return { name, description, model, context, auto: auto === true, tools, skills, check, worktree, prompt, steps: steps === undefined ? undefined : parseSteps(steps, prompt, other) };
 		} catch (error) {
 			// A broken file still shows, with what's wrong, instead of breaking the other agents
 			const message = `${file} can't be read: ${String((error as Error).message ?? error).split("\n")[0]}`;
@@ -120,11 +126,9 @@ const call = (name: string, args: any) => {
 
 // How an agent shows in the jobs line and its report: agent review, or agent "the prompt…" for one without a file
 const oneLine = (text: string) => text.trim().replace(/\s+/g, " ");
-const named = (args: string) => `agent ${oneLine(args)}`;
-const prompted = (prompt: string) => {
-	const text = oneLine(prompt);
-	return `agent "${text.length > 50 ? `${text.slice(0, 50)}…` : text}"`;
-};
+const short = (text: string, max: number) => (text.length > max ? `${text.slice(0, max)}…` : text);
+const named = (args: string) => `agent ${short(oneLine(args), 60)}`;
+const prompted = (prompt: string) => `agent "${short(oneLine(prompt), 50)}"`;
 
 // How to start the Pi that's running: node with Pi's script, or Pi's standalone binary on its own, whose script
 // path is a virtual one inside the binary
@@ -132,9 +136,14 @@ const self = /\$bunfs|~BUN|%7EBUN/.test(process.argv[1] ?? "") ? [] : [process.a
 
 const branchOf = (...names: string[]) => `agent/${names.filter(Boolean).join("-").replace(/[^\w-]+/g, "-")}`;
 
+const QUIET_MS = 3 * 60_000;
 const elapsed = (run: Run) => {
 	const s = Math.round((Date.now() - run.started) / 1000);
 	return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+};
+const timing = (run: Run) => {
+	const quiet = Date.now() - run.heard;
+	return `${elapsed(run)}${quiet >= QUIET_MS ? ` · quiet for ${Math.floor(quiet / 60_000)} min` : ""}`;
 };
 
 export default function (pi: ExtensionAPI) {
@@ -154,7 +163,7 @@ export default function (pi: ExtensionAPI) {
 			// The agent on each rendered row, or "fold" for the "N agents" line
 			let rows: (Run | "fold")[] = [];
 			// join("") is empty for an agent without steps, which runs as one step without a name
-			const row = (run: Run, lead: string, width: number) => truncateToWidth(lead + theme.fg("toolTitle", run.label) + theme.fg("dim", `${run.steps.join("") ? ` · ${run.steps.join(", ")}` : ""} · ${elapsed(run)}`), width);
+			const row = (run: Run, lead: string, width: number) => truncateToWidth(lead + theme.fg("toolTitle", run.label) + theme.fg("dim", `${run.steps.join("") ? ` · ${run.steps.join(", ")}` : ""} · ${timing(run)}`), width);
 			return {
 				invalidate() {},
 				// Clicking an agent's line shows what it's doing
@@ -210,7 +219,7 @@ export default function (pi: ExtensionAPI) {
 				},
 				render(width: number) {
 					const title = theme.fg("accent", " ● ") + theme.fg("toolTitle", run.label);
-					const status = theme.fg("muted", `running · ${elapsed(run)} `);
+					const status = theme.fg("muted", `running · ${timing(run)} `);
 					// At most half the terminal, so the conversation above stays in view
 					const shown = run.activity.slice(-Math.max(3, Math.floor(tui.terminal.rows / 2)));
 					return [
@@ -226,7 +235,7 @@ export default function (pi: ExtensionAPI) {
 
 	// Shows a line above the input for as long as the work takes
 	async function track<T>(label: string, work: (entry: Run) => Promise<T>, signal?: AbortSignal) {
-		const entry: Run = { label, started: Date.now(), controller: new AbortController(), activity: [], steps: [] };
+		const entry: Run = { label, started: Date.now(), controller: new AbortController(), activity: [], heard: Date.now(), steps: [] };
 		signal?.addEventListener("abort", () => entry.controller.abort());
 		runs.add(entry);
 		changed();
@@ -248,7 +257,7 @@ export default function (pi: ExtensionAPI) {
 		const id = resume ?? randomUUID();
 		const log = (line: string) => entry.activity.push(step ? `${step}: ${line}` : line);
 		const args = ["--mode", "json", "--session-id", id, "--name", step ? `${entry.label} · ${step}` : entry.label, ...(model ? ["--model", model] : []), ...(fork ? ["--fork", fork] : []), ...(tools ? ["--tools", tools] : tools === "" ? ["--no-tools"] : []), ...(approve ? ["--approve"] : [])];
-		const child = spawn(process.execPath, [...self, ...args], { cwd, signal: entry.controller.signal, timeout: TIMEOUT_MS, stdio: ["pipe", "pipe", "pipe"] });
+		const child = spawn(process.execPath, [...self, ...args], { cwd, signal: entry.controller.signal, timeout: TIMEOUT_MS, stdio: ["pipe", "pipe", "pipe"], env: { ...process.env, [INSIDE]: "1" } });
 		// Not as an argument, since Windows allows 32k characters of those and the reports of earlier steps can be longer.
 		// Writing to a Pi that failed to start is an error of its own, which the exit code already covers
 		child.stdin.on("error", () => {}).end(prompt);
@@ -257,6 +266,7 @@ export default function (pi: ExtensionAPI) {
 		let stderr = "";
 		let pending = "";
 		child.stdout.setEncoding("utf8").on("data", (chunk: string) => {
+			entry.heard = Date.now();
 			const lines = (pending + chunk).split("\n");
 			pending = lines.pop()!;
 			for (const line of lines) {
@@ -283,12 +293,16 @@ export default function (pi: ExtensionAPI) {
 	}
 
 	// Runs a step's check in the same shell as Pi's bash, and gives its output when it fails
-	async function failing(command: string, cwd: string, signal: AbortSignal) {
+	async function failing(command: string, cwd: string, entry: Run) {
 		const { shellPath, shellCommandPrefix } = pi.getSettings();
 		let output = "";
 		let ending: string;
+		const onData = (data: Buffer) => {
+			entry.heard = Date.now();
+			output = (output + data).slice(-6000);
+		};
 		try {
-			const { exitCode } = await createLocalBashOperations({ shellPath }).exec(shellCommandPrefix ? `${shellCommandPrefix}\n${command}` : command, cwd, { onData: (data) => (output = (output + data).slice(-6000)), signal, timeout: CHECK_TIMEOUT_S });
+			const { exitCode } = await createLocalBashOperations({ shellPath }).exec(shellCommandPrefix ? `${shellCommandPrefix}\n${command}` : command, cwd, { onData, signal: entry.controller.signal, timeout: CHECK_TIMEOUT_S });
 			if (exitCode === 0) return undefined;
 			ending = `(exit ${exitCode})`;
 		} catch (error) {
@@ -311,7 +325,7 @@ export default function (pi: ExtensionAPI) {
 		const copy = step.worktree ? await openWorktree(shared ?? ctx.cwd) : undefined;
 		const cwd = copy?.cwd ?? (step.worktree === false ? undefined : shared) ?? ctx.cwd;
 		if (used.length) prompt += `\n\nFollow ${used.length > 1 ? "these skills" : "this skill"} for it:\n\n${used.join("\n\n")}`;
-		if (cwd !== ctx.cwd) prompt += `\n\nYou're working in your own copy of the repo, in ${cwd}. Only change files there, also when something above mentions them in ${ctx.cwd}. Your changes are saved for you when you're done, so only commit or push them if your task says so.`;
+		if (cwd !== ctx.cwd) prompt += `\n\nYou're working in your own copy of the repo, in ${cwd}. Only change files there, also when something above mentions them in ${ctx.cwd}. Don't use git stash, since the copy shares its stashes with the user's repo. Your changes are saved for you when you're done, so only commit or push them if your task says so.`;
 		const options = {
 			cwd,
 			model: step.model,
@@ -324,7 +338,7 @@ export default function (pi: ExtensionAPI) {
 		let result = await run(entry, prompt, { ...options, fork: session ?? (step.context === "fork" ? conversation : undefined) });
 		for (let fixes = 0; step.check && !result.failed; fixes++) {
 			entry.activity.push(`${name ? `${name}: ` : ""}check: ${step.check}`);
-			const output = await failing(step.check, cwd, signal);
+			const output = await failing(step.check, cwd, entry);
 			if (output === undefined) {
 				result.text += `\n\n\`${step.check}\` passes.`;
 				break;
@@ -352,10 +366,11 @@ export default function (pi: ExtensionAPI) {
 		};
 	});
 
-	function sendReport(id: string, label: string, { text, state, sessions, saved, time }: Pick<Awaited<ReturnType<typeof runSteps>>, "text" | "state" | "sessions"> & { saved?: Saved; time: string }) {
+	function sendReport(id: string, label: string, asked: string, { text, state, sessions, saved, time }: Pick<Awaited<ReturnType<typeof runSteps>>, "text" | "state" | "sessions"> & { saved?: Saved; time: string }) {
 		// After a reload there's a new copy of this extension, and Pi no longer takes messages from this one
 		if (stopped) return;
 		continuing.delete(id);
+		if (saved) unanswered.add(id);
 		const failed = state === "failed";
 		const next = {
 			done: "finished. Check its report where it matters, then tell the user what you agree with and what you'd suggest doing",
@@ -366,7 +381,8 @@ export default function (pi: ExtensionAPI) {
 			{
 				customType: "subagent",
 				display: true,
-				content: `${label} ${next}:\n\n${text}${saved ? "\n\n(the user can let it go on with /agent --continue, with anything they want to say after it)" : ""}${sessions.length ? `\n\n(the user can open its session${sessions.length > 1 ? "s" : ""} with ${sessions.map(({ name, id }) => `pi --session ${id}${name ? ` for ${name}` : ""}`).join(", ")})` : ""}`,
+				// With all that was asked, since Pi doesn't see what you type after /agent
+				content: `${asked} ${next}:\n\n${text}${/on the branch agent\//.test(text) ? "\n\n(the user may be working in this folder, so don't switch branches or stash here. Read its branch with git diff or git show, and test it in a git worktree of its own)" : ""}${saved ? `\n\n(the user can let it go on with /agent --continue, with anything they want to say after it${auto.length ? ", or you can with run_agent once they've answered" : ""})` : ""}${sessions.length ? `\n\n(the user can open its session${sessions.length > 1 ? "s" : ""} with ${sessions.map(({ name, id }) => `pi --session ${id}${name ? ` for ${name}` : ""}`).join(", ")})` : ""}`,
 				details: { run: id, sessions, label, text, failed, time, saved },
 			},
 			// Pi answers the report even when it was idle, so the report doesn't wait for the next prompt
@@ -376,6 +392,8 @@ export default function (pi: ExtensionAPI) {
 
 	// The runs that paused or failed and haven't gone on since, newest first
 	const continuing = new Set<string>();
+	// The ones you haven't typed anything after yet, which Pi can't continue itself
+	const unanswered = new Set<string>();
 	const stoppedRuns = (ctx: ExtensionContext) => {
 		const latest = new Map<string, Saved>();
 		for (const entry of ctx.sessionManager.getBranch()) {
@@ -387,6 +405,86 @@ export default function (pi: ExtensionAPI) {
 		}
 		return [...latest.values()].reverse().filter((saved) => !continuing.has(saved.run));
 	};
+
+	// Starts a run or goes on with one, for /agent and for Pi's run_agent tool
+	function begin(ctx: ExtensionContext, { args, model, forked = false, continues }: { args: string; model?: string; forked?: boolean; continues?: "user" | "pi" }): { label: string } | { problem: string; type: "info" | "warning" | "error" } {
+		let saved: Saved | undefined;
+		if (continues) {
+			const waiting = stoppedRuns(ctx);
+			const name = args.split(/\s+/)[0];
+			const match = waiting.find((run) => run.args.split(/\s+/)[0] === name);
+			saved = match ?? waiting[0];
+			if (!saved) return { problem: "No agent is waiting to continue", type: "info" };
+			const says = match ? args.slice(name.length).trim() : args;
+			if (says) saved = { ...saved, reports: [...saved.reports, { id: "", name: "you", said: continues, text: says, failed: false, before: saved.reports.length }] };
+			({ args, forked } = saved);
+			model ??= saved.model;
+		}
+		const [first] = args.split(/\s+/);
+		const agent = agents().find((agent) => agent.name === first);
+		if (saved && !agent?.steps && !agent?.error) return { problem: `${first} no longer has steps to continue`, type: "error" };
+		if (agent?.error) return { problem: agent.error, type: "error" };
+		const current = ctx.model && `${ctx.model.provider}/${ctx.model.id}`;
+		const label = agent ? named(args) : prompted(args);
+		// A plain prompt or an agent without steps runs as one step without a name
+		const input = args.slice(first.length).trim();
+		// What a step doesn't set comes from the file it's in
+		const inherit = (step: Step): Step => ({
+			...step,
+			model: model ?? step.model ?? agent?.model ?? current,
+			tools: step.tools ?? agent?.tools,
+			skills: step.skills ?? agent?.skills,
+			context: step.context ?? (forked || agent?.context === "fork" ? "fork" : undefined),
+		});
+		const groups: Step[][] = agent?.steps?.map((group) => group.map((step) => inherit({ ...step, prompt: fill(step.prompt, input) }))) ?? [[inherit({ name: "", prompt: agent ? fill(agent.prompt, input) : args.trim(), check: agent?.check })]];
+		const all = groups.flat();
+		const conversation = ctx.sessionManager.getSessionFile();
+		if (!conversation && all.some((step) => step.context === "fork")) return { problem: `${label} starts from this conversation, which isn't saved`, type: "warning" };
+		// Pi leaves out a tool it doesn't know without a word, so a typo would give an agent without tools
+		const known = new Set(pi.getAllTools().map((tool) => tool.name));
+		const typo = all.flatMap((step) => step.tools?.split(",") ?? []).filter(Boolean).find((tool) => !/[*]|^[+-]?mcp__/.test(tool) && !known.has(tool.replace(/^[+-]/, "")));
+		if (typo) return { problem: `${label} can't start: there's no tool called ${typo}`, type: "error" };
+
+		const skills = new Map(pi.getCommands().flatMap(({ source, name, sourceInfo }) => (source === "skill" ? [[name.replace(/^skill:/, ""), sourceInfo.path] as const] : [])));
+		const missing = all.flatMap((step) => step.skills?.split(",") ?? []).filter(Boolean).find((skill) => !skills.has(skill));
+		if (missing) return { problem: `${label} can't start: there's no skill called ${missing}`, type: "error" };
+
+		const id = saved?.run ?? randomUUID();
+		const work = async (entry: Run) => {
+			// One copy for the whole run, which is opened again when it continues
+			let copy: Awaited<ReturnType<typeof openWorktree>> | undefined;
+			if (agent?.worktree) {
+				try {
+					copy = await openWorktree(ctx.cwd, saved?.copy);
+				} catch (error) {
+					return { text: `It didn't start, since ${(error as Error).message}`, state: "failed" as const, sessions: [], saved };
+				}
+			}
+			const { text, state, sessions, progress } = await runSteps(
+				groups,
+				async (step, name, prompt, session) => {
+					entry.steps.push(name);
+					// Whatever goes wrong fails the step, so the work before it is still reported and saved
+					const result = await runStep(entry, step, name, prompt, { ctx, agent: agent?.name, skills, conversation, shared: copy?.cwd, session }).catch((error) => ({ id: "", text: `It stopped with an error: ${error.message}`, failed: true }));
+					entry.steps.splice(entry.steps.indexOf(name), 1);
+					return result;
+				},
+				saved,
+			);
+			const closed = await copy?.close(branchOf(agent!.name, id.slice(0, 8)));
+			const stop: Saved | undefined = state !== "done" && agent?.steps ? { ...progress, run: id, args, model, forked, copy: closed?.saved } : undefined;
+			// Pi is quitting or reloading, so there's no report to keep this in
+			if (stopped && stop) pi.appendEntry("subagent-stopped", { run: id, saved: stop });
+			return { text: closed ? `${text}\n\n${closed.text}` : text, state, sessions, saved: stop };
+		};
+		continuing.add(id);
+		void track(label, work).then((report) => sendReport(id, label, agent ? `agent ${oneLine(args)}` : label, report)).catch((error) => {
+			// Or it would take Pi down with it
+			continuing.delete(id);
+			if (!stopped) ctx.ui.notify(`${label} stopped with an error: ${error.message}`, "error");
+		});
+		return { label };
+	}
 
 	pi.registerCommand("agent", {
 		description: "Run an agent from ~/.pi/agent/agents, or any prompt, in the background: /agent [--model <model>] [--fork] <name> [arguments] or <prompt>, or go on with one that stopped: /agent --continue [name] [message]",
@@ -405,90 +503,17 @@ export default function (pi: ExtensionAPI) {
 				else if (flag[0].startsWith("--continue")) continues = true;
 				else forked = true;
 			}
-			let saved: Saved | undefined;
-			if (continues) {
-				const waiting = stoppedRuns(ctx);
-				const name = args.split(/\s+/)[0];
-				const match = waiting.find((run) => run.args.split(/\s+/)[0] === name);
-				saved = match ?? waiting[0];
-				if (!saved) return ctx.ui.notify("No agent is waiting to continue", "info");
-				const says = match ? args.slice(name.length).trim() : args;
-				if (says) saved = { ...saved, reports: [...saved.reports, { id: "", name: "you", said: true, text: says, failed: false, before: saved.reports.length }] };
-				({ args, forked } = saved);
-				model ??= saved.model;
-			}
-			const [first = "", ...rest] = args.split(/\s+/);
-			if (!first) {
+			if (!args && !continues) {
 				const list = agents().map((agent) => `${agent.name}${agent.description ? ` · ${agent.description}` : ""}`);
 				return ctx.ui.notify(list.length ? `Agents:\n${list.join("\n")}` : `No agents yet: add a markdown file to ${join(getAgentDir(), "agents")}`, "info");
 			}
-			const agent = agents().find((agent) => agent.name === first);
-			if (saved && !agent?.steps && !agent?.error) return ctx.ui.notify(`${first} no longer has steps to continue`, "error");
-			if (agent?.error) return ctx.ui.notify(agent.error, "error");
-			const current = ctx.model && `${ctx.model.provider}/${ctx.model.id}`;
-			const label = agent ? named(args) : prompted(args);
-			// A plain prompt or an agent without steps runs as one step without a name
-			const input = rest.join(" ");
-			// What a step doesn't set comes from the file it's in
-			const inherit = (step: Step): Step => ({
-				...step,
-				model: model ?? step.model ?? agent?.model ?? current,
-				tools: step.tools ?? agent?.tools,
-				skills: step.skills ?? agent?.skills,
-				context: step.context ?? (forked || agent?.context === "fork" ? "fork" : undefined),
-			});
-			const groups: Step[][] = agent?.steps?.map((group) => group.map((step) => inherit({ ...step, prompt: fill(step.prompt, input) }))) ?? [[inherit({ name: "", prompt: agent ? fill(agent.prompt, input) : args.trim(), check: agent?.check })]];
-			const all = groups.flat();
-			const conversation = ctx.sessionManager.getSessionFile();
-			if (!conversation && all.some((step) => step.context === "fork")) return ctx.ui.notify(`${label} starts from this conversation, which isn't saved`, "warning");
-			// Pi leaves out a tool it doesn't know without a word, so a typo would give an agent without tools
-			const known = new Set(pi.getAllTools().map((tool) => tool.name));
-			const typo = all.flatMap((step) => step.tools?.split(",") ?? []).filter(Boolean).find((tool) => !/[*]|^[+-]?mcp__/.test(tool) && !known.has(tool.replace(/^[+-]/, "")));
-			if (typo) return ctx.ui.notify(`${label} can't start: there's no tool called ${typo}`, "error");
-
-			const skills = new Map(pi.getCommands().flatMap(({ source, name, sourceInfo }) => (source === "skill" ? [[name.replace(/^skill:/, ""), sourceInfo.path] as const] : [])));
-			const missing = all.flatMap((step) => step.skills?.split(",") ?? []).filter(Boolean).find((skill) => !skills.has(skill));
-			if (missing) return ctx.ui.notify(`${label} can't start: there's no skill called ${missing}`, "error");
-
-			const id = saved?.run ?? randomUUID();
-			const work = async (entry: Run) => {
-				// One copy for the whole run, which is opened again when it continues
-				let copy: Awaited<ReturnType<typeof openWorktree>> | undefined;
-				if (agent?.worktree) {
-					try {
-						copy = await openWorktree(ctx.cwd, saved?.copy);
-					} catch (error) {
-						return { text: `It didn't start, since ${(error as Error).message}`, state: "failed" as const, sessions: [], saved };
-					}
-				}
-				const { text, state, sessions, progress } = await runSteps(
-					groups,
-					async (step, name, prompt, session) => {
-						entry.steps.push(name);
-						// Whatever goes wrong fails the step, so the work before it is still reported and saved
-						const result = await runStep(entry, step, name, prompt, { ctx, agent: agent?.name, skills, conversation, shared: copy?.cwd, session }).catch((error) => ({ id: "", text: `It stopped with an error: ${error.message}`, failed: true }));
-						entry.steps.splice(entry.steps.indexOf(name), 1);
-						return result;
-					},
-					saved,
-				);
-				const closed = await copy?.close(branchOf(agent!.name, id.slice(0, 8)));
-				const stop: Saved | undefined = state !== "done" && agent?.steps ? { ...progress, run: id, args, model, forked, copy: closed?.saved } : undefined;
-				// Pi is quitting or reloading, so there's no report to keep this in
-				if (stopped && stop) pi.appendEntry("subagent-stopped", { run: id, saved: stop });
-				return { text: closed ? `${text}\n\n${closed.text}` : text, state, sessions, saved: stop };
-			};
-			continuing.add(id);
-			void track(label, work).then((report) => sendReport(id, label, report)).catch((error) => {
-				// Or it would take Pi down with it
-				continuing.delete(id);
-				if (!stopped) ctx.ui.notify(`${label} stopped with an error: ${error.message}`, "error");
-			});
+			const started = begin(ctx, { args, model, forked, continues: continues ? "user" : undefined });
+			if ("problem" in started) ctx.ui.notify(started.problem, started.type);
 		},
 	});
 
 	// Prompt templates can hand work to agents with this tool. It's off unless a command or prompt template started
-	// the run, so Pi never starts agents on its own
+	// the run, so Pi only starts agents on its own with run_agent
 	const setTool = (on: boolean) => {
 		const active = pi.getActiveTools().filter((name) => name !== "agent");
 		pi.setActiveTools(on ? [...active, "agent"] : active);
@@ -502,6 +527,7 @@ export default function (pi: ExtensionAPI) {
 		if (run) ctx.ui.notify(`${named(run.args)} was still working when Pi stopped. /agent --continue goes on with it`, "info");
 	});
 	pi.on("input", (event) => {
+		if (event.source !== "extension") unanswered.clear();
 		armed = event.source === "extension" || event.text.trimStart().startsWith("/");
 		return { action: "continue" };
 	});
@@ -528,6 +554,34 @@ export default function (pi: ExtensionAPI) {
 			return { content: [{ type: "text", text: `${text}\n\n(session: pi --session ${id})` }], details: { id } };
 		},
 	});
+
+	// Read once, since a tool that changes during a conversation would undo Pi's prompt cache
+	const auto = process.env[INSIDE] ? [] : agents().filter((agent) => agent.auto);
+	if (auto.length)
+		pi.registerTool({
+			name: "run_agent",
+			label: "Run agent",
+			description: `Start one of the user's agents in the background, or let one that paused or failed go on. It returns right away, and the report comes in as a message when it's done. The agents:\n${auto.map(({ name, description }) => `- ${name}${description ? `: ${description}` : ""}`).join("\n")}`,
+			promptSnippet: "Start one of the user's agents in the background, or let a paused one go on",
+			promptGuidelines: [
+				"Use run_agent when the user asks for work that one of its agents is for, and pass the task on in the user's own words. Don't wait for the report or do the work yourself meanwhile.",
+				"Let a paused agent go on with run_agent only when the user says so. Put what they decided in message, and also what you found wrong in its report, since it doesn't see this conversation. Keep the two apart: only call something the user's decision when they said it, and say how you checked what you found.",
+			],
+			parameters: Type.Object({
+				agent: Type.String({ description: "The agent's name" }),
+				message: Type.Optional(Type.String({ description: "The task, with everything it needs to know, or what to tell an agent that goes on" })),
+				continue: Type.Optional(Type.Boolean({ description: "true lets the agent that paused or failed go on, instead of starting a new run" })),
+			}),
+			async execute(_id, params, _signal, _onUpdate, ctx) {
+				const waiting = stoppedRuns(ctx).find((run) => run.args.split(/\s+/)[0] === params.agent);
+				if (params.continue && !waiting) throw new Error(`No agent called ${params.agent} is waiting to continue`);
+				if (params.continue && unanswered.has(waiting!.run)) throw new Error("The user hasn't answered its report yet. Tell them what they have to decide, and wait for their answer");
+				if (!params.continue && !auto.some(({ name }) => name === params.agent)) throw new Error(`There's no agent called ${params.agent} that you can start`);
+				const started = begin(ctx, { args: `${params.agent} ${params.message ?? ""}`.trim(), continues: params.continue ? "pi" : undefined });
+				if ("problem" in started) throw new Error(started.problem);
+				return { content: [{ type: "text", text: `${started.label} is running. Its report comes in as a message, so there's nothing to wait for` }], details: undefined };
+			},
+		});
 
 	pi.on("session_shutdown", async () => {
 		stopped = true;

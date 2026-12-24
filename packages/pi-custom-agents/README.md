@@ -1,6 +1,6 @@
 # pi-custom-agents
 
-A minimal way to write your own subagents for [Pi](https://pi.dev). An agent is a markdown file with a prompt and, if you like, a model. `/agent <name>` starts it in the background while you keep working, and you can click it to follow what it's doing. Agents only run when you start them: Pi doesn't spin them up on its own.
+A minimal way to write your own subagents for [Pi](https://pi.dev). An agent is a markdown file with a prompt and, if you like, a model. `/agent <name>` starts it in the background while you keep working, and you can click it to follow what it's doing. Agents only run when you start them: Pi doesn't spin them up on its own, unless you [let it](#letting-pi-start-agents).
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Pringled/pi-extensions/main/assets/images/pi-custom-agents-dark.gif">
@@ -46,6 +46,7 @@ What you type after the agent's name goes where the prompt says `$ARGUMENTS`, or
 | `check` | A command that has to pass before it's done, for example `npm test`. When it fails, the agent gets the output and carries on, up to 3 times |
 | `worktree` | `true` gives it its own copy of the repo, see [below](#working-in-a-copy) |
 | `steps` | Runs several agents instead of one, see below |
+| `auto` | `true` lets Pi start this agent when you ask for it, see [below](#letting-pi-start-agents) |
 
 ### Steps
 
@@ -151,6 +152,12 @@ The item goes where the prompt says `$ITEM`, or after the prompt when it doesn't
 Steps that run at the same time share your folder, so let only one of them edit files, or give them `worktree: true`. Each then works in its own copy of the repo, including your uncommitted changes, but without untracked and ignored files such as `node_modules`. What an agent changed ends up on a branch that its report names (`agent/...`), and the copy is removed. Your own files stay as they are, and merging a branch is up to you or a later step.
 
 On a step, `worktree` gives that step its own copy. At the top of the file, all steps share one copy, and everything they changed ends up on one branch.
+
+### Letting Pi start agents
+
+With `auto: true` in an agent's file, you can ask for it in your own words, like "pick up these two tickets", and Pi starts it for you. Pi picks agents by their `description`, so make that clear. When an agent pauses, Pi checks its report and tells you what it thinks. Say "go on, but leave the API alone" and it lets the agent continue, along with what you decided and anything it found wrong itself. It can't continue an agent before you've answered.
+
+Pi reads these files when it starts, so use `/reload` after adding `auto` to one.
 
 ## License
 

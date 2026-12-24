@@ -8,6 +8,8 @@ import { promisify } from "node:util";
 // Without the repo's hooks, since one that fails would keep the work from being saved
 const git = async (cwd: string, ...args: string[]) => (await promisify(execFile)("git", ["-c", "core.hooksPath=/dev/null", ...args], { cwd, maxBuffer: 64 * 1024 * 1024 })).stdout.trim();
 
+const UNCOMMITTED = "Uncommitted changes";
+
 // One at a time, since git locks its index while it reads the uncommitted changes
 let queue: Promise<unknown> = Promise.resolve();
 
@@ -28,7 +30,7 @@ export function openWorktree(cwd: string, saved?: SavedCopy) {
 			const head = await git(cwd, "rev-parse", "HEAD");
 			// A commit with the uncommitted changes, which leaves your files and stashes alone
 			const stash = await git(cwd, "stash", "create");
-			base = stash ? await git(cwd, "commit-tree", `${stash}^{tree}`, "-p", head, "-m", "Uncommitted changes") : head;
+			base = stash ? await git(cwd, "commit-tree", `${stash}^{tree}`, "-p", head, "-m", UNCOMMITTED) : head;
 			root = await realpath(await mkdtemp(join(tmpdir(), "pi-agent-")));
 			await git(cwd, "worktree", "add", "--detach", root, base);
 		} else if (!existsSync(root)) {
@@ -56,6 +58,8 @@ export function openWorktree(cwd: string, saved?: SavedCopy) {
 					}
 					await git(cwd, "worktree", "remove", "--force", root);
 					text = changes ? `Its changes are on the branch ${branch}:\n\n${changes}` : "It didn't change any files.";
+					// Git refuses to merge a branch that has your uncommitted changes while you still have them
+					if (changes && (await git(cwd, "log", "-1", "--format=%s", base)) === UNCOMMITTED) text += `\n\nThe branch starts with the changes you hadn't committed. To get only the agent's: git cherry-pick ${base.slice(0, 10)}..${branch}`;
 				} catch (error) {
 					text = `Its changes couldn't be saved to a branch, so they're still in ${root}: ${(error as Error).message.trim()}`;
 				}

@@ -132,8 +132,8 @@ export function parseSteps(list: unknown, body: string, agentFile: (name: string
 
 interface Report extends Result {
 	name: string;
-	/** What the user said when continuing, instead of a step's report */
-	said?: boolean;
+	/** Who said this when continuing, the user or the Pi they work with, when it isn't a step's report */
+	said?: "user" | "pi";
 	/** The item it ran for, shortened */
 	item?: string;
 	/** How many reports there were when it started, which its session holds */
@@ -146,7 +146,7 @@ export interface Progress {
 }
 const titled = ({ name, item }: Report) => (item ? `${name} (${item})` : name);
 const join = (...parts: (string | undefined)[]) => parts.filter(Boolean).join("\n\n");
-const quote = (reports: Report[]) => join(...reports.map((report) => `${report.said ? "The user read the reports so far and says" : `Report from the ${titled(report)} step${report.failed ? ", which failed" : ""}`}:\n\n${report.text}`));
+const quote = (reports: Report[]) => join(...reports.map((report) => `${report.said === "pi" ? "The agent that works with the user checked the reports so far and says the following. It can be wrong, so check its claims about the code before you rely on them" : report.said ? "The user read the reports so far and says" : `Report from the ${titled(report)} step${report.failed ? ", which failed" : ""}`}:\n\n${report.text}`));
 
 /** Runs the steps in order. Each gets the reports of the steps before it, and a step that fails or has pause ends the run. */
 export async function runSteps(groups: Step[][], start: Start, progress?: Progress) {
