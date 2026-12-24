@@ -90,7 +90,7 @@ A step is just a name, or a name with settings:
 | `tools`, `skills`, `check`, `worktree` | The same as for an agent, for this step only |
 | `pause` | `true` stops after this step so you can read its report first, see [below](#pausing-and-continuing) |
 | `each` | Runs the step once for every item in an earlier step's list, see [below](#one-agent-per-item) |
-| `max` | How many of those run at the same time, 4 by default |
+| `max` | With `each`, how many agents run at the same time. The rest wait their turn. 4 by default |
 
 If a step fails, the ones after it don't run, and you get every report so far.
 
