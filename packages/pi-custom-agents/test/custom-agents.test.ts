@@ -65,11 +65,18 @@ for (const [line, label] of [["/agent explore", "agent explore"], ["/agent --for
 		const pi = await startPi({ extensions });
 		await pi.command(line);
 		assert.deepEqual(pi.ui.notes.at(-1), { message: `${label} starts from this conversation, which isn't saved`, type: "warning" });
-		(pi.session.sessionManager as any).getSessionFile = () => "/saved/session.jsonl";
-		await pi.command(line);
-		const message: any = await until(() => pi.session.messages.find((m: any) => m.customType === "subagent"));
-		const args = JSON.parse(message.details.text);
-		assert.equal(args[args.indexOf("--fork") + 1], "/saved/session.jsonl");
+		const file = join(pi.cwd, "session.jsonl");
+		(pi.session.sessionManager as any).getSessionFile = () => file;
+		const args = async (n: number) => {
+			await pi.command(line);
+			const message: any = await until(() => pi.session.messages.filter((m: any) => m.customType === "subagent")[n]);
+			return JSON.parse(message.details.text);
+		};
+		// Pi hasn't written a new conversation's file yet, so there's nothing to copy
+		assert.ok(!(await args(0)).includes("--fork"));
+		writeFileSync(file, "");
+		const forked = await args(1);
+		assert.equal(forked[forked.indexOf("--fork") + 1], file);
 		await pi.dispose();
 	});
 }
