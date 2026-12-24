@@ -1,10 +1,10 @@
 # pi-extensions
 
-A set of extensions that make [Pi](https://pi.dev) nicer to use. They're minimal by design: most are under 300 lines with no dependencies, and each one can be installed on its own to fit your workflow. All of them are part of my daily setup.
+A set of extensions that make [Pi](https://pi.dev) nicer to use. They're minimal by design: most are under 400 lines with no dependencies, and each one can be installed on its own to fit your workflow. All of them are part of my daily setup.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Pringled/pi-extensions/main/assets/images/pi-extensions-dark.gif">
-  <img src="https://raw.githubusercontent.com/Pringled/pi-extensions/main/assets/images/pi-extensions-light.gif" alt="Pi with pi-polish, pi-context-bar and pi-next-prompt">
+  <img src="https://raw.githubusercontent.com/Pringled/pi-extensions/main/assets/images/pi-extensions-light.gif" alt="Pi fixing code while a training job runs in the background, with pi-polish, pi-background, pi-tasklist, pi-context-bar and pi-next-prompt">
 </picture>
 
 ## Look and feel

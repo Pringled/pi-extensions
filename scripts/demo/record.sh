@@ -47,6 +47,8 @@ EOF
 EOF
   cp -R scripts/demo/agents "$home/.pi/agent/agents"
   cp -R scripts/demo/stats "$home/stats"
+  # The full demo trains for longer, so Pi is done with the code first and wakes up for the result
+  [ "$demo" = full ] && sed -i.bak "s/EPOCHS, LR = 40, 10000, 20, 5,/EPOCHS, LR = 40, 10000, 20, 16,/" "$home/stats/train.py" && rm "$home/stats/train.py.bak"
   # The goal demo trains a small classifier of its own
   if [ "$demo" = goal-loop ]; then
     cp -R scripts/demo/classifier "$home/classifier"
