@@ -317,7 +317,9 @@ test("a run stops after a step with pause, and goes on from there with what the 
 	assert.equal(build[build.indexOf("--fork") + 1], sessions[0].id);
 	// but with all tools again, and not only plan's
 	assert.equal(build[build.indexOf("--tools") + 1], "read,bash,edit,write");
-	assert.equal(/in (\S+)\. Only/.exec(build.at(-1))![1], /in (\S+)\. Only/.exec(look)![1]);
+	// look also quotes build's prompt as JSON, where Windows paths have double backslashes, so its own folder comes last
+	const folder = (prompt: string) => [...prompt.matchAll(/in (\S+)\. Only/g)].at(-1)![1];
+	assert.equal(folder(build.at(-1)), folder(look));
 	const branch = /on the branch (\S+):/.exec(text)![1];
 	assert.equal(git("ls-tree", "--name-only", branch), "build.txt\nplan.txt");
 
