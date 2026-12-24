@@ -89,8 +89,6 @@ A step is just a name, or a name with settings:
 | `context` | The name of an earlier step to carry on from, so `fix` above already knows everything `reproduce` found out. `fork` starts from a copy of your conversation |
 | `tools`, `skills`, `check`, `worktree` | The same as for an agent, for this step only |
 | `pause` | `true` stops after this step so you can read its report first, see [below](#pausing-and-continuing) |
-| `each` | Runs the step once for every item in an earlier step's list, see [below](#one-agent-per-item) |
-| `max` | With `each`, how many agents run at the same time. The rest wait their turn. 4 by default |
 
 If a step fails, the ones after it don't run, and you get every report so far.
 
@@ -122,30 +120,6 @@ Fix what the review found, where you agree with it.
 ```
 
 `/agent --continue` goes on after a pause, and `/agent --continue leave the API as it is` also passes on what you want to say. After a failure, it tries again from the step that failed. That still works after you restart Pi, as long as you're in the same conversation. When several agents are waiting, put the name of the one you mean first.
-
-### One agent per item
-
-With `each`, a step runs once for every item that an earlier step lists, so you don't have to know up front how many agents you need:
-
-```markdown
----
-description: Review a big branch in parts
-steps:
-  - split
-  - { name: review, each: split, max: 5 }
-  - verify
----
-# split
-List the parts of this branch's diff against main that should be reviewed separately.
-
-# review
-Review this part of the diff against main for bugs: $ITEM
-
-# verify
-Check every reported bug and drop the ones that don't hold up.
-```
-
-The item goes where the prompt says `$ITEM`, or after the prompt when it doesn't. You can also give the items yourself, for example `each: [security, speed, tests]`. A list can have at most 50 items, and every item is an agent of its own, so say in the prompt how many you want at most. When some of them fail, the rest carry on.
 
 ### Working in a copy
 

@@ -225,30 +225,12 @@ test("a step that fails ends the run, and the report says which one", async () =
 /** Runs steps with stand-in agents that answer with answer(name), and keeps what each was started with */
 const play = async (steps: unknown, answer: (name: string) => string, progress?: Progress) => {
 	const started: { name: string; prompt: string; session?: string }[] = [];
-	let running = 0;
-	let most = 0;
-	const result = await runSteps(parseSteps(steps, "", (name) => ({ prompt: `Do ${name}.` })), async (step, name, prompt, session) => {
+	const result = await runSteps(parseSteps(steps, "", (name) => ({ prompt: `Do ${name}.` })), async ({ name }, prompt, session) => {
 		started.push({ name, prompt, session });
-		most = Math.max(most, ++running);
-		await new Promise((resolve) => setTimeout(resolve, 5));
-		running--;
 		return { id: `id-${name}`, text: answer(name), failed: answer(name) === "broke" };
 	}, progress);
-	return { started, most, result };
+	return { started, result };
 };
-
-test("a step with each runs once per item of a list, a few at a time, and one that fails doesn't stop the rest", async () => {
-	const list = "I found these:\n- `a.ts`\n- b.ts\n\n* c.ts: the $& one\n";
-	const { started, most, result } = await play(["split", { name: "look", each: "split", max: 2 }, "merge"], (name) => (name === "split" ? list : name === "look 2/3" ? "broke" : `${name} ok`));
-	assert.deepEqual(started.map((s) => s.name), ["split", "look 1/3", "look 2/3", "look 3/3", "merge"]);
-	assert.equal(most, 2);
-	assert.match(started[0].prompt, /^Do split\.\n\nAnother agent runs for each item you list\./);
-	// Each gets its own item, and not the whole list
-	assert.deepEqual(started.slice(1, 4).map((s) => s.prompt), ["a.ts", "b.ts", "c.ts: the $& one"].map((item) => `Do look.\n\n${item}`));
-	assert.match(started[4].prompt, /Report from the look 1\/3 \(a\.ts\) step:\n\nlook 1\/3 ok\n\nReport from the look 2\/3 \(b\.ts\) step, which failed:/);
-	assert.equal(result.state, "done");
-	assert.equal(result.text, "merge ok\n\n1 of the 3 look agents failed.");
-});
 
 test("a pause still happens when a step beside it failed and then passed", async () => {
 	const steps = [{ parallel: [{ name: "b", pause: true }, "c"] }, "d"];
@@ -256,18 +238,6 @@ test("a pause still happens when a step beside it failed and then passed", async
 	const again = await play(steps, (name) => name, result.progress);
 	assert.deepEqual([again.started.map((s) => s.name), again.result.state], [["c"], "paused"]);
 });
-
-for (const [label, answer, ran, text, failed] of [
-	["is empty", "Nothing here.\n\n**NONE**", ["split", "merge"], "merge", "done"],
-	["is missing", "I looked at a.ts.", ["split"], "**split**\n\nI looked at a.ts.\n\n**look** (failed)\n\nIt didn't start: split didn't end with a list.", "failed"],
-	["is too long", "- x\n".repeat(51), ["split"], `**split**\n\n${"- x\n".repeat(51)}\n\n**look** (failed)\n\nIt didn't start: split has 51 items, and 50 is the most.`, "failed"],
-] as const) {
-	test(`a step with each starts no agents when its list ${label}`, async () => {
-		const { started, result } = await play(["split", { name: "look", each: "split" }, "merge"], (name) => (name === "split" ? answer : name));
-		assert.deepEqual(started.map((s) => s.name), ran);
-		assert.deepEqual([result.text, result.state], [text, failed]);
-	});
-}
 
 test("tools limits what an agent can use, and settings that can't work are an error", async () => {
 	agent("reader", "---\ntools: [read, bash]\n---\nRead.\n");
@@ -295,7 +265,7 @@ const startInRepo = async () => {
 };
 
 test("a step with worktree changes a copy of the repo, including uncommitted changes, and leaves them on a branch", async () => {
-	agent("try", "---\nsteps: [{ name: write, worktree: true, each: [one, two] }]\n---\n# write\nWrite $ITEM.txt.\nSay done.\n");
+	agent("try", "---\nsteps: [{ parallel: [{ name: one, worktree: true }, { name: two, worktree: true }] }]\n---\n# one\nWrite one.txt.\nSay done.\n# two\nWrite two.txt.\nSay done.\n");
 	// Outside a repo there's nothing to copy
 	assert.match((await run("/agent try")).message.details.text, /git couldn't make a copy of the repo/);
 
@@ -309,7 +279,7 @@ test("a step with worktree changes a copy of the repo, including uncommitted cha
 	assert.equal(failed, false);
 	const branches = [...text.matchAll(/are on the branch (\S+):/g)].map((match) => match[1]);
 	assert.equal(branches.length, 2);
-	assert.match(branches[0], /^agent\/try-write-1-2-[0-9a-f]{8}$/);
+	assert.match(branches[0], /^agent\/try-one-[0-9a-f]{8}$/);
 	assert.equal(git("diff", "--name-only", `${branches[0]}~1`, branches[0]), "one.txt");
 	assert.equal(git("show", `${branches[0]}:a.txt`), "uncommitted");
 	// Your own files, stashes and worktrees are as they were
@@ -475,11 +445,8 @@ for (const [steps, body, error] of [
 	[[{ parallel: [] }], "", /parallel needs a list/],
 	[[{ parallel: ["a"], model: "x" }], "# a\nA.", /parallel takes no other settings/],
 	["a", "# a\nA.", /steps needs a list/],
-	[["a", { name: "b", each: "c" }], "# a\nA.\n# b\nB.", /step b runs for each item of c, which isn't a step before it/],
-	[[{ name: "a", each: ["x"] }, { name: "b", context: "a" }], "# a\nA.\n# b\nB.", /step b can't continue from a, which runs more than once/],
 	[[{ name: "a", check: true }], "# a\nA.", /step a needs a command for check/],
 	[["a", { name: "b", pause: true }], "# a\nA.\n# b\nB.", /step b has pause, but no step comes after it/],
-	[[{ name: "a", max: 3 }], "# a\nA.", /step a needs a number of agents for max/],
 ] as const) {
 	test(`steps with a mistake say what's wrong: ${error.source}`, () => {
 		assert.throws(() => parseSteps(steps, body, () => undefined), error);

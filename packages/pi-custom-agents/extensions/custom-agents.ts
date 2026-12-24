@@ -462,7 +462,8 @@ export default function (pi: ExtensionAPI) {
 			}
 			const { text, state, sessions, progress } = await runSteps(
 				groups,
-				async (step, name, prompt, session) => {
+				async (step, prompt, session) => {
+					const { name } = step;
 					entry.steps.push(name);
 					// Whatever goes wrong fails the step, so the work before it is still reported and saved
 					const result = await runStep(entry, step, name, prompt, { ctx, agent: agent?.name, skills, conversation, shared: copy?.cwd, session }).catch((error) => ({ id: "", text: `It stopped with an error: ${error.message}`, failed: true }));
