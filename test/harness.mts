@@ -166,13 +166,14 @@ export async function startPi({ extensions, replies = [], mode = "tui", settings
 		/** Runs a slash command as if typed, with the session's context */
 		command: async (line: string) => {
 			const [name, ...args] = line.replace(/^\//, "").split(" ");
-			const command = runner.getCommand(name);
+			// The current runner, which /reload replaces
+			const current = session.extensionRunner;
+			const command = current.getCommand(name);
 			if (!command) throw new Error(`No command /${name}`);
-			await command.handler(args.join(" "), runner.createCommandContext());
+			await command.handler(args.join(" "), current.createCommandContext());
 		},
 		/** Quits as Pi does, telling extensions first so they can stop what they started, and fails if an extension threw meanwhile, which Pi only logs */
 		dispose: async () => {
-			// The current runner, which /reload replaces
 			await session.extensionRunner.emit({ type: "session_shutdown", reason: "quit" });
 			session.dispose();
 			if (errors.length) throw new Error(`Extension error: ${JSON.stringify(errors[0], null, 2)}`);
