@@ -319,12 +319,12 @@ export default function (pi: ExtensionAPI) {
 		// Read before there's a copy, so a skill that's gone doesn't leave one behind
 		const used = (step.skills?.split(",").filter(Boolean) ?? []).map((skill) => {
 			const path = skills.get(skill)!;
-			// The same way Pi puts in a skill that you start a prompt with
+			// The same way Pi puts in a skill that you start a prompt with. Pi lists it for the agent as well, which would load it twice
 			return `<skill name="${skill}" location="${path}">\nReferences are relative to ${dirname(path)}.\n\n${stripFrontmatter(readFileSync(path, "utf8")).trim()}\n</skill>`;
 		});
 		const copy = step.worktree ? await openWorktree(shared ?? ctx.cwd) : undefined;
 		const cwd = copy?.cwd ?? (step.worktree === false ? undefined : shared) ?? ctx.cwd;
-		if (used.length) prompt += `\n\nFollow ${used.length > 1 ? "these skills" : "this skill"} for it:\n\n${used.join("\n\n")}`;
+		if (used.length) prompt += `\n\nFollow ${used.length > 1 ? "these skills" : "this skill"} for it. The full instructions are here, so don't read ${used.length > 1 ? "their files" : "its file"} again:\n\n${used.join("\n\n")}`;
 		if (cwd !== ctx.cwd) prompt += `\n\nYou're working in your own copy of the repo, in ${cwd}. Only change files there, also when something above mentions them in ${ctx.cwd}. Don't use git stash, since the copy shares its stashes with the user's repo. Your changes are saved for you when you're done, so only commit or push them if your task says so.`;
 		const options = {
 			cwd,

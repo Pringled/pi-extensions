@@ -426,7 +426,7 @@ test("skills puts a skill's instructions in the prompt, and a skill that doesn't
 	agent("cleaner", "---\nskills: tidy\n---\nClean.\n");
 	agent("lost", "---\nskills: [tidy, tydi]\n---\nClean.\n");
 	const prompt = JSON.parse((await run("/agent cleaner")).message.details.text).at(-1);
-	assert.equal(prompt, `Clean.\n\nFollow this skill for it:\n\n<skill name="tidy" location="${join(dir, "SKILL.md")}">\nReferences are relative to ${dir}.\n\nTidy with care.\n</skill>`);
+	assert.equal(prompt, `Clean.\n\nFollow this skill for it. The full instructions are here, so don't read its file again:\n\n<skill name="tidy" location="${join(dir, "SKILL.md")}">\nReferences are relative to ${dir}.\n\nTidy with care.\n</skill>`);
 	const pi = await startPi({ extensions });
 	await pi.command("/agent lost");
 	assert.deepEqual(pi.ui.notes.at(-1), { message: "agent lost can't start: there's no skill called tydi", type: "error" });

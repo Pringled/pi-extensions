@@ -41,11 +41,11 @@ What you type after the agent's name goes where the prompt says `$ARGUMENTS`, or
 | `description` | Shows in the list of agents and when completing its name |
 | `model` | The model to use, with a thinking level if you like (`openai-codex/gpt-6.1-sol:high`). Without it, the agent uses the model you're on |
 | `context` | `fork` starts the agent from a copy of your conversation. Without it, the agent starts from scratch |
-| `tools` | The only tools it gets, for example `read, grep, find` for an agent that can't change anything. That also leaves out `bash`, so it can't run `git diff` |
-| `skills` | Skills to follow, for example `[python-testing]`. Their instructions go straight into its prompt, so it can't forget to load them |
+| `tools` | The tools it can use, for example `[read, grep, find]` for an agent that only looks around. Pi has `read`, `bash`, `edit`, `write`, `grep`, `find` and `ls`, and tools from your extensions work too. Without it, the agent gets your usual tools |
+| `skills` | Skills it always follows, for example `[python-testing]`. Their instructions go straight into its prompt, so it doesn't have to load them itself |
 | `check` | A command that has to pass before it's done, for example `npm test`. When it fails, the agent gets the output and carries on, up to 3 times |
 | `worktree` | `true` gives it its own copy of the repo, see [below](#working-in-a-copy) |
-| `steps` | Runs several agents instead of one, see below |
+| `steps` | Runs several agents instead of one, see [below](#steps) |
 | `auto` | `true` lets Pi start this agent when you ask for it, see [below](#letting-pi-start-agents) |
 
 ### Steps
@@ -86,10 +86,10 @@ A step is just a name, or a name with settings:
 |---|---|
 | `name` | The section with its prompt. Without that section, the step runs the agent file with this name |
 | `model` | The model for this step, instead of the one at the top |
-| `context` | The name of an earlier step continues from that step's session, so `fix` above already knows what `reproduce` found out. `fork` starts from your conversation |
+| `context` | The name of an earlier step to carry on from, so `fix` above already knows everything `reproduce` found out. `fork` starts from a copy of your conversation |
 | `tools`, `skills`, `check`, `worktree` | The same as for an agent, for this step only |
-| `pause` | `true` stops after this step so you can read its report first, see below |
-| `each` | Runs the step once for every item in an earlier step's list, see below |
+| `pause` | `true` stops after this step so you can read its report first, see [below](#pausing-and-continuing) |
+| `each` | Runs the step once for every item in an earlier step's list, see [below](#one-agent-per-item) |
 | `max` | How many of those run at the same time, 4 by default |
 
 If a step fails, the ones after it don't run, and you get every report so far.
@@ -103,7 +103,7 @@ This agent makes a plan, waits for you, and then builds it:
 description: Work on a ticket
 worktree: true
 steps:
-  - { name: plan, tools: "read, grep, find", pause: true }
+  - { name: plan, tools: [read, grep, find], pause: true }
   - { name: build, context: plan, skills: [python-testing], check: make test }
   - { name: review, model: openai-codex/gpt-6.1-sol }
   - { name: fix, context: build, check: make test }
@@ -115,7 +115,7 @@ Read this ticket and the code it's about, and write a short plan. List anything 
 Build the plan, with tests.
 
 # review
-Review the changes on this branch against the ticket and the plan. Don't edit files.
+Review the uncommitted changes against the ticket and the plan. Don't edit files.
 
 # fix
 Fix what the review found, where you agree with it.
