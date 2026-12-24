@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { createLocalBashOperations, type ExtensionAPI, type ExtensionContext, getAgentDir, getMarkdownTheme, parseFrontmatter, stripFrontmatter } from "@earendil-works/pi-coding-agent";
 import { Key, Markdown, matchesKey, type TuiMouseEvent, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
@@ -335,7 +335,9 @@ export default function (pi: ExtensionAPI) {
 			// The copy is a new folder to Pi, but it's the same project
 			approve: cwd !== ctx.cwd && ctx.isProjectTrusted(),
 		};
-		let result = await run(entry, prompt, { ...options, fork: session ?? (step.context === "fork" ? conversation : undefined) });
+		// Pi only writes a new conversation's file once it has answered, and until then there's nothing to copy
+		const copied = step.context === "fork" && conversation && existsSync(conversation) ? conversation : undefined;
+		let result = await run(entry, prompt, { ...options, fork: session ?? copied });
 		for (let fixes = 0; step.check && !result.failed; fixes++) {
 			entry.activity.push(`${name ? `${name}: ` : ""}check: ${step.check}`);
 			const output = await failing(step.check, cwd, entry);
