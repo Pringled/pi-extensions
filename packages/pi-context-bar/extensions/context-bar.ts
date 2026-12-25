@@ -1,6 +1,6 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
-import { formatWindow, trackCodexUsage } from "./codex.ts";
+import { formatWindow, windowName, trackCodexUsage } from "./codex.ts";
 
 const BAR_WIDTH = 20;
 const MIN_BAR_WIDTH = 5;
@@ -67,6 +67,20 @@ export default function (pi: ExtensionAPI) {
 						.sort(([a], [b]) => a.localeCompare(b))
 						.map(([, text]) => text.replace(/\s+/g, " ").trim())
 						.filter(Boolean);
+
+					// With one of pi-polish's looks: short and in one color, until something needs attention
+					if ((globalThis as any)[Symbol.for("pi-polish.look")]) {
+						const level = (percent: number, text: string) => theme.fg(percent >= 95 ? "error" : percent >= 80 ? "warning" : "dim", text);
+						const dot = theme.fg("dim", " · ");
+						const limits = (codex && usage ? usage : []).map((w) => level(w.used_percent, `${w.used_percent.toFixed(0)}% of ${windowName(w)}`));
+						const right = [level(pctUsed, `${pctUsed.toFixed(0)}% context`), ...(codex ? limits : free ? [] : [theme.fg("dim", `$${cost.toFixed(2)}`)])];
+						let left = `  ${theme.fg("dim", [`${ctx.model?.name ?? "no model"}${ctx.model?.reasoning ? ` ${pi.getThinkingLevel()}` : ""}`, branch].filter(Boolean).join(" · "))}`;
+						while (right.length > 1 && visibleWidth(left + right.join(dot)) + 2 > width) right.pop();
+						const end = right.join(dot);
+						for (const status of statuses) if (visibleWidth(left + dot + status + end) + 2 <= width) left += dot + status;
+						const start = truncateToWidth(left, Math.max(0, width - visibleWidth(end) - 2));
+						return [truncateToWidth(start + " ".repeat(Math.max(1, width - visibleWidth(start) - visibleWidth(end))) + end, width)];
+					}
 
 					const sep = theme.fg("dim", " │ ");
 					const line = (barSize: number) => [modelSeg, branchSeg, contextSeg(barSize), costSeg].filter(Boolean).join(sep);

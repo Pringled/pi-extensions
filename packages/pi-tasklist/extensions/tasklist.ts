@@ -135,6 +135,9 @@ export default function (pi: ExtensionAPI) {
 	let since: number | undefined;
 	let collapsed = false;
 	let unfolded = { done: false, more: false };
+	// With one of pi-polish's looks, the list is one line until a click opens it
+	const look = () => Boolean((globalThis as any)[Symbol.for("pi-polish.look")]);
+	let opened = false;
 	// Prompts since Pi last wrote the list
 	let untouched = 0;
 	// Whether Pi's last response was only todo calls, which costs a whole request for a small update
@@ -240,13 +243,14 @@ export default function (pi: ExtensionAPI) {
 				// and "○ N more" unfold what they stand for in place, and a click on one of those items folds it back
 				handleMouse(event: { type: string; button?: string; x: number; y: number }) {
 					if (event.type !== "click" || event.button !== "left") return undefined;
-					if (event.y === 0) {
+					if (event.y === 0 && look()) opened = !opened;
+					else if (event.y === 0) {
 						const button = switchFor(theme, open(todos), "").find((b) => event.x >= lastWidth - b.end && event.x < lastWidth - b.end + b.width);
 						if (!button) return undefined;
 						if (button.name === "card") void showCard(ctx);
 						else collapsed = button.name === "folded";
 					} else {
-						const fold = !collapsed && items(theme, todos, lastWidth, since, unfolded)[event.y - 1]?.fold;
+						const fold = (look() ? opened : !collapsed) && items(theme, todos, lastWidth, since, unfolded)[event.y - 1]?.fold;
 						if (!fold) return undefined;
 						unfolded = { ...unfolded, [fold]: !unfolded[fold] };
 					}
@@ -255,6 +259,15 @@ export default function (pi: ExtensionAPI) {
 				},
 				render(width: number) {
 					lastWidth = width;
+					if (look()) {
+						const done = todos.filter((todo) => todo.status === "completed").length;
+						const filled = Math.round((done / Math.max(1, todos.length)) * 12);
+						const progress = theme.fg("accent", "━".repeat(filled)) + theme.fg("borderMuted", "━".repeat(12 - filled)) + theme.fg("dim", ` ${done}/${todos.length}`);
+						const title = opened ? "Tasks" : (current(todos) ?? "Tasks");
+						const left = truncateToWidth(`  ${theme.fg("toolTitle", title)}${opened ? "" : theme.fg("dim", minutes(since))}`, Math.max(0, width - visibleWidth(progress) - 2));
+						const line = truncateToWidth(left + " ".repeat(Math.max(1, width - visibleWidth(left) - visibleWidth(progress))) + progress, width);
+						return opened ? [line, ...items(theme, todos, width, since, unfolded).map((row) => row.text)] : [line];
+					}
 					const now = open(todos) && collapsed ? current(todos) : undefined;
 					const head = `${heading(theme, todos)}${now ? theme.fg("dim", " · ") + theme.fg("warning", MARKS.in_progress) + " " + theme.bold(now) : ""}`;
 					const right = switchFor(theme, open(todos), !open(todos) ? "" : collapsed ? "folded" : "list").map((b) => b.text).join(" ");

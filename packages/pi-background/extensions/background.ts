@@ -488,6 +488,12 @@ export default function (pi: ExtensionAPI) {
 					const silent = silentFor(job);
 					const detail = silent >= SILENT_AFTER_MS ? ` · no output for ${duration(silent)}` : jobsLine() === "full" && job.lastLine ? ` · ${job.lastLine}` : "";
 					const eta = timeLeft([job]);
+					// With one of pi-polish's looks: the name and its last line, and the time at the right edge
+					if ((globalThis as any)[Symbol.for("pi-polish.look")]) {
+						const end = theme.fg("dim", elapsed(job) + (eta ? ` · ${eta}` : ""));
+						const start = truncateToWidth(`  ${theme.fg("toolTitle", jobName(job))}${theme.fg("dim", detail.replace(" · ", "  "))}`, Math.max(0, width - visibleWidth(end) - 2));
+						return truncateToWidth(start + " ".repeat(Math.max(1, width - visibleWidth(start) - visibleWidth(end))) + end, width);
+					}
 					return truncateToWidth(lead + theme.fg("toolTitle", `${job.id} ${jobName(job)}`) + theme.fg("dim", ` · ${elapsed(job)}${eta ? ` · ${eta}` : ""}${detail}`), width);
 				};
 				let lines: string[];
@@ -501,7 +507,7 @@ export default function (pi: ExtensionAPI) {
 					const left = timeLeft(live);
 					const longest = left ? live.reduce((a, b) => ((remaining(b) ?? 0) > (remaining(a) ?? 0) ? b : a)) : undefined;
 					const detail = silent.length > 1 ? theme.fg("warning", ` · ${silent.length} silent for ${SILENT_AFTER_MS / 60_000}m+`) : silent.length ? theme.fg("warning", ` · ${silent[0].id} no output for ${duration(silentFor(silent[0]))}`) : !jobsOpen && longest ? theme.fg("dim", ` · ${longest.id} ${jobName(longest)}`) : "";
-					const head = theme.fg("accent", jobsOpen ? "▾ " : "▸ ") + theme.fg("toolTitle", `${live.length} jobs`) + theme.fg("dim", left ? ` · ${left}` : "") + detail;
+					const head = ((globalThis as any)[Symbol.for("pi-polish.look")] ? "  " : theme.fg("accent", jobsOpen ? "▾ " : "▸ ")) + theme.fg("toolTitle", `${live.length} jobs`) + theme.fg("dim", left ? ` · ${left}` : "") + detail;
 					rowTargets = ["", ...(jobsOpen ? live.map((job) => job.id) : [])];
 					lines = [truncateToWidth(head, width), ...(jobsOpen ? live.map((job) => row(job, "  ")) : [])];
 				} else {

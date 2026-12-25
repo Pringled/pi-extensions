@@ -1,4 +1,5 @@
 import { AssistantMessageComponent, CustomEditor, type ExtensionAPI, UserMessageComponent } from "@earendil-works/pi-coding-agent";
+import { currentTheme, drawInput, edge, look, shimmer, strong } from "./look.ts";
 import { Markdown, MouseRegion, Spacer, Text, truncateToWidth } from "@earendil-works/pi-tui";
 
 // Pi puts a line at the bottom of the stack above the input each time it's set, so setting one sets the lines that
@@ -24,6 +25,19 @@ const LEADING_ESCAPES = /^((?:\x1b\[[0-9;]*m|\x1b\][^\x07]*\x07)*) {2}/;
 const OSC133_START = "\x1b]133;A\x07";
 const OSC133_END = "\x1b]133;B\x07\x1b]133;C\x07";
 const patched = Symbol.for("pi-polish.patched");
+const withoutBackground = (line: string) => line.replace(/\x1b\[(?:48;[\d;]*|49)m/g, "");
+
+/** Pi's markdown theme with the look's bold text, bullets and quotes. */
+function lookMarkdown(own: any) {
+	return {
+		...own,
+		bold: (s: string) => (look() && currentTheme() ? strong(currentTheme(), s) : own.bold(s)),
+		listBullet: (s: string) => own.listBullet(look() ? s.replace(/^[-*+] /, "• ") : s),
+		// Quotes are often text to read or send, such as a draft reply, so they aren't dimmed or in italics
+		quote: (s: string) => (look() ? s.replace(/^\x1b\[3m|\x1b\[23m$/g, "") : own.quote(s)),
+		quoteBorder: (s: string) => own.quoteBorder(look() ? s.replace("│", "▎") : s),
+	};
+}
 
 function markFirstLine(line: string, marker: string): string {
 	return line.replace(LEADING_ESCAPES, (_m, esc: string) => `${esc}${marker} `);
@@ -56,8 +70,10 @@ export default function (pi: ExtensionAPI) {
 				for (const child of this.contentContainer?.children ?? []) {
 					if (!(child instanceof Markdown) || (child as any).defaultTextStyle !== undefined || (child as any)[patched]) continue;
 					const render = child.render.bind(child);
+					(child as any).theme = lookMarkdown((child as any).theme);
 					child.render = (width: number) => {
 						const lines = [...render(width)];
+						if (look()) return lines;
 						const first = lines.findIndex((l) => l.replace(/\x1b\[[0-9;]*m/g, "").trim());
 						if (first >= 0) lines[first] = markFirstLine(lines[first], REPLY);
 						return lines;
@@ -80,9 +96,20 @@ export default function (pi: ExtensionAPI) {
 				if (lines.length < 3) return lines;
 				const strip = (l: string) => l.replace(OSC133_START, "").replace(OSC133_END, "");
 				const body = lines.slice(1, -1).map(strip);
-				body[0] = OSC133_START + markFirstLine(body[0], `${DIM}${PROMPT}\x1b[22m`);
-				body[body.length - 1] = body[body.length - 1] + OSC133_END;
-				return body;
+				const theme = currentTheme();
+				const style = theme && look();
+				if (style === "box") {
+					body.unshift(edge(theme, "▄", width));
+					body.push(edge(theme, "▀", width));
+				} else if (style) {
+					// The bar runs along every line, so a long message stays one block
+					const mark = (i: number) => (style === "line" ? theme.fg("accent", "▌ ") : i ? "  " : theme.fg("accent", `${PROMPT} `));
+					body.forEach((line, i) => (body[i] = withoutBackground(line).replace(LEADING_ESCAPES, (_m, esc: string) => mark(i) + esc + (style === "panel" ? "\x1b[1m" : "")) + "\x1b[22m"));
+				} else body[0] = markFirstLine(body[0], `${DIM}${PROMPT}\x1b[22m`);
+				body[0] = OSC133_START + body[0];
+				body[body.length - 1] += OSC133_END;
+				// Room above, so the start of each turn is easy to find. The box has its own
+				return style && style !== "box" ? ["", ...body] : body;
 			},
 		);
 	} catch (err) {
@@ -96,8 +123,15 @@ export default function (pi: ExtensionAPI) {
 	let phase = "Thinking";
 	let timer: NodeJS.Timeout | undefined;
 	const fmtTokens = (n: number) => (n < 1000 ? `${n}` : `${(n / 1000).toFixed(1)}k`);
+	let shimmering: string | undefined;
 	const show = (ctx: any) => {
 		const secs = Math.round((Date.now() - started) / 1000);
+		if (look()) {
+			// Only when the phase changes, since setting the frames starts them over
+			if (shimmering !== phase) ctx.ui.setWorkingIndicator({ frames: shimmer(ctx.ui.theme, `${phase}…`), intervalMs: 80 });
+			shimmering = phase;
+			return ctx.ui.setWorkingMessage(ctx.ui.theme.fg("dim", ` ${secs}s · ${fmtTokens(tokens + Math.round(streamed / 4))} tokens`));
+		}
 		const stats = `(${secs}s · ↓ ${fmtTokens(tokens + Math.round(streamed / 4))} tokens)`;
 		ctx.ui.setWorkingMessage(`${ctx.ui.theme.fg("accent", `${phase}…`)} ${DIM}${stats}${RESET}`);
 	};
@@ -123,7 +157,8 @@ export default function (pi: ExtensionAPI) {
 		streamed = 0;
 		phase = "Thinking";
 		// Set for each run, so it follows a theme picked since
-		ctx.ui.setWorkingIndicator({ frames: SPINNER.map((f) => ctx.ui.theme.fg("accent", f)), intervalMs: 120 });
+		shimmering = undefined;
+		if (!look()) ctx.ui.setWorkingIndicator({ frames: SPINNER.map((f) => ctx.ui.theme.fg("accent", f)), intervalMs: 120 });
 		show(ctx);
 		clearInterval(timer);
 		timer = setInterval(() => show(ctx), 1000);
@@ -157,7 +192,7 @@ export default function (pi: ExtensionAPI) {
 		const secs = Math.round((Date.now() - started) / 1000);
 		const took = secs < 60 ? `${secs}s` : `${Math.floor(secs / 60)}m ${secs % 60}s`;
 		const done = new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
-		showTurn(`✻ Worked for ${took} · done ${done}`);
+		showTurn(look() ? `  ${took} · ${done}` : `✻ Worked for ${took} · done ${done}`);
 	});
 	// A jump in the session tree leaves the turn behind, so its summary goes too
 	pi.on("session_tree", async () => showTurn(undefined));
@@ -174,7 +209,7 @@ export default function (pi: ExtensionAPI) {
 		turnLine = undefined;
 		setWidgetInOrder(ctx.ui, "pi-polish-turn", (tui, theme) => {
 			redrawTurn = () => tui.requestRender();
-			return { invalidate() {}, render: (width: number) => (turnLine ? [truncateToWidth(theme.fg("dim", turnLine), width)] : []) };
+			return { invalidate() {}, render: (width: number) => (turnLine ? [truncateToWidth(theme.fg("dim", turnLine), width), ...(look() ? [""] : [])] : []) };
 		});
 		// ❯ before the input: two columns of editor padding, with the marker drawn into the first content line
 		const previous = ctx.ui.getEditorComponent();
@@ -183,8 +218,9 @@ export default function (pi: ExtensionAPI) {
 			const render = editor.render.bind(editor);
 			editor.render = (width: number) => {
 				// Set on every render because pi may apply its own editor padding setting after creation
-				editor.paddingX = 2;
+				editor.paddingX = look() === "box" ? 4 : look() === "panel" ? 3 : 2;
 				const lines: string[] = render(width);
+				if (look()) return drawInput(lines, ctx.ui.theme, String(editor.getText?.() ?? "").startsWith("!"), PROMPT);
 				if (lines.length > 1) lines[1] = markFirstLine(lines[1], PROMPT);
 				return lines;
 			};

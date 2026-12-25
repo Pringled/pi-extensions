@@ -11,6 +11,7 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import { backgroundAnsi, colorToOklch, type Component, Container, MouseRegion, oklchColor, stripTerminalSequences, Text, truncateToWidth, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 import { shortCommand } from "./command.ts";
+import { look, spread } from "./look.ts";
 import bash from "@shikijs/langs/shellscript";
 import css from "@shikijs/langs/css";
 import c from "@shikijs/langs/c";
@@ -94,6 +95,7 @@ interface Member {
 interface Group {
 	members: Member[];
 	started: number;
+	ended?: number;
 	timer?: NodeJS.Timeout;
 	// Opened or folded by a click, overriding ctrl+o for this group until ctrl+o is toggled
 	open?: boolean;
@@ -169,13 +171,20 @@ function clip(lines: string[]): [shown: string, more: string] {
 const groupState = (group: Group) => ({ running: group.members.some((m) => !m.done), failed: group.members.filter((m) => m.error).length });
 const failNote = (theme: any, failed: number) => (failed ? theme.fg("error", ` · ${failed} failed`) : "");
 
+const seconds = (group: Group) => Math.round(((group.ended ?? Date.now()) - group.started) / 1000);
+
 function groupHead(group: Group, theme: any, pulse = false): string {
 	const { running, failed } = groupState(group);
-	const secs = Math.round((Date.now() - group.started) / 1000);
+	const secs = seconds(group);
+	// Without a red dot: a failed command is often part of the work, such as a test that should fail first
+	if (look()) return "  " + theme.fg("toolTitle", `${summary(group, running)}${running ? "…" : ""}`) + failNote(theme, failed);
 	// The dot pulses once a second while the group runs, in step with the seconds counter
 	const color = pulse ? (secs % 2 ? "dim" : "accent") : failed ? "error" : running ? "accent" : "success";
 	return theme.fg(color, `${MARK} `) + theme.fg("toolTitle", `${summary(group, running)}${running ? "…" : ""}`) + (running ? theme.fg("dim", ` · ${secs}s`) : "") + failNote(theme, failed);
 }
+
+/** How long a group took, at the end of its line in a look. Unknown for calls from before Pi started. */
+const took = (group: Group, theme: any) => (look() && (group.ended || group.members.some((m) => !m.done)) && seconds(group) ? theme.fg("dim", `${seconds(group)}s`) : "");
 
 function expandedBody(theme: any, text: string): string {
 	const [shown, more] = clip(text.split("\n"));
@@ -449,8 +458,8 @@ class DiffView implements Component {
 			const gutterText = `    ${num} ${sign === " " ? " " : sign} `;
 			// Line numbers and +/- signs tinted to match their band, like Claude Code, instead of dim gray
 			const gutter = this.theme.fg(sign === "+" ? "toolDiffAdded" : sign === "-" ? "toolDiffRemoved" : "dim", gutterText);
-			// Bands stop two columns short of the right edge, like Claude Code's
-			const inner = Math.max(10, width - 2);
+			// Bands stop two columns short of the right edge, like Claude Code's, or line up with the rest in a look
+			const inner = Math.max(10, look() ? width : width - 2);
 			const text = truncateToWidth(gutter + this.highlighted[i], inner);
 			if (sign === " ") return text;
 			const bg = sign === "+" ? addedBg : removedBg;
@@ -612,6 +621,7 @@ export default async function (pi: ExtensionAPI) {
 		member.done = true;
 		member.error = event.isError;
 		member.result = event.result;
+		group.ended = group.members.every((m) => m.done) ? Date.now() : undefined;
 		tick(group);
 		refresh(group);
 	});
@@ -643,13 +653,13 @@ export default async function (pi: ExtensionAPI) {
 	const tree = (group: Group, theme: any): Component => ({
 		invalidate() {},
 		render(width: number) {
-			const lines = [truncateToWidth(groupHead(group, theme), width)];
+			const lines = [spread(groupHead(group, theme), took(group, theme), width)];
 			group.members.forEach((m, i) => {
 				const last = i === group.members.length - 1;
-				const mark = theme.fg(m.error ? "error" : m.done ? "success" : "accent", `${MARK} `);
+				const mark = look() && !m.error ? "" : theme.fg(m.error ? "error" : m.done ? "success" : "accent", `${MARK} `);
 				memberLines(m, theme, Math.max(10, width - 6)).forEach((line, j) => {
 					const branch = j === 0 ? (last ? "└ " : "├ ") : last ? "  " : "│ ";
-					lines.push(`  ${theme.fg("dim", branch)}${j === 0 ? mark : "  "}${line}`);
+					lines.push(`  ${theme.fg("dim", branch)}${j === 0 ? mark : mark && "  "}${line}`);
 				});
 			});
 			return lines;
@@ -668,16 +678,21 @@ export default async function (pi: ExtensionAPI) {
 		if (running) {
 			const active = [...group.members].reverse().find((m) => !m.done) ?? group.members[group.members.length - 1];
 			const head = groupHead(group, theme, true);
-			const latest = active.latest ? [theme.fg("dim", `    ${active.latest}`)] : [];
 			// pi-background marks commands that its shortcut (ctrl+b unless set otherwise) can move to the background
 			const moveKey = (globalThis as any)[Symbol.for("pi-background.moveKey")]?.() ?? "ctrl+b";
-			const movable = (globalThis as any)[Symbol.for("pi-background.movable")]?.has(active.id) ? [theme.fg("dim", `    (${moveKey} to run in background)`)] : [];
-			return oneLine([head, theme.fg("dim", `  └ ${active.label}`), ...latest, ...movable]);
+			const movable = (indent: string) => ((globalThis as any)[Symbol.for("pi-background.movable")]?.has(active.id) ? [theme.fg("dim", `${indent}(${moveKey} to run in background)`)] : []);
+			if (look()) {
+				const below = [theme.fg("dim", `  ${active.latest ?? active.label}`), ...movable("  ")];
+				return { invalidate() {}, render: (width) => [spread(head, took(group, theme), width), ...below.map((l) => truncateToWidth(l, width))] };
+			}
+			const latest = active.latest ? [theme.fg("dim", `    ${active.latest}`)] : [];
+			return oneLine([head, theme.fg("dim", `  └ ${active.label}`), ...latest, ...movable("    ")]);
 		}
 		// Finished rows go quiet, like Claude Code's: dim text, with a red ● only when something failed
 		const mark = failed ? theme.fg("error", `${MARK} `) : "  ";
 		// Always the summary, even for one call ("Ran 1 shell command"), like Claude Code; a click or ctrl+o shows each one
 		const text = summary(group, false);
+		if (look()) return clickable(group, { invalidate() {}, render: (width) => [spread("  " + theme.fg("dim", text) + failNote(theme, failed), took(group, theme), width)] }, context.expanded);
 		return clickable(group, oneLine([mark + theme.fg("dim", text)], failNote(theme, failed)), context.expanded);
 	};
 
@@ -700,7 +715,7 @@ export default async function (pi: ExtensionAPI) {
 		if (!context.executionStarted && live) return "dim";
 		return "success";
 	};
-	const dot = (theme: any, context: any) => theme.fg(status(context), `${MARK} `);
+	const dot = (theme: any, context: any) => (look() && status(context) !== "error" ? "  " : theme.fg(status(context), `${MARK} `));
 	const quietDot = (theme: any, context: any) => (status(context) === "success" ? "  " : dot(theme, context));
 
 	const groupedTool = (toolName: string): ToolRenderers => ({
@@ -734,6 +749,11 @@ export default async function (pi: ExtensionAPI) {
 	const fileTool = (verb: string, diffOf: (result: any, args: any) => [stats: string, lines: string[]]): ToolRenderers => ({
 		renderShell: "self",
 		renderCall(args: any, theme, context) {
+			if (look()) {
+				// The numbers come from the result, which is drawn after this but before it renders
+				const { state } = context as any;
+				return { invalidate() {}, render: (width) => [spread(dot(theme, context) + theme.fg("toolTitle", shortPath(args?.path, cwd)), state.changes ?? (status(context) === "accent" ? theme.fg("dim", `${verb === "Write" ? "writing" : "editing"}…`) : ""), width)] };
+			}
 			return new Text(dot(theme, context) + theme.fg("toolTitle", `${verb} ${shortPath(args?.path, cwd)}`), 0, 0);
 		},
 		renderResult(result, { expanded, isPartial }, theme, context) {
@@ -743,11 +763,15 @@ export default async function (pi: ExtensionAPI) {
 			if (context.isError) return errorText(theme, resultText(result as Result), expanded);
 			const args = context.args as any;
 			const [stats, lines] = diffOf(result, args);
+			if (look()) {
+				const changed = ([["+", "toolDiffAdded"], ["-", "toolDiffRemoved"]] as const).map(([sign, color]) => [lines.filter((l) => l.startsWith(sign)).length, sign, color] as const);
+				(context as any).state.changes = changed.filter(([n]) => n).map(([n, sign, color]) => theme.fg(color, sign + n)).join(" ");
+			}
 			const shown = expanded ? lines : lines.slice(0, DIFF_PREVIEW_LINES);
 			const more = lines.length - shown.length;
 			const footer = more > 0 ? theme.fg("dim", `    … +${more} lines (${keyHint("app.tools.expand", "expand")})`) : undefined;
 			const box = new Container();
-			box.addChild(new Text(theme.fg("dim", `  └ ${stats}`), 0, 0));
+			if (!look()) box.addChild(new Text(theme.fg("dim", `  └ ${stats}`), 0, 0));
 			box.addChild(new DiffView(shown, theme, footer, String(args?.path ?? "")));
 			return box;
 		},

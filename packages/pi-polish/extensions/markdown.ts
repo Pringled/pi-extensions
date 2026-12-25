@@ -1,9 +1,9 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Markdown, stripTerminalSequences, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 
+import { currentTheme, keepTheme, look, strong } from "./look.ts";
+
 const patched = Symbol.for("pi-polish.markdown");
-// The UI theme, kept globally: after /reload the prototype is already patched by the first load, which reads it from here
-const uiTheme = Symbol.for("pi-polish.markdownTheme");
 // A cell that is only a number, such as 42, -3.5, 1,234, $12, 98%, 1.2k or 30ms, which a table aligns right
 const NUMBER = /^[-+]?[$€£]?\d[\d,.]*\s?(%|[kKMBx]|ms|s)?$/;
 // A cell that stands for a missing value, which doesn't stop a column of numbers aligning right
@@ -41,8 +41,8 @@ function table(md: any, theme: any, token: any, width: number, styleContext: any
 	const rows: string[][] = token.rows.map((r: any[]) => r.map(cell));
 	const numeric = (s: string) => !s || NUMBER.test(s) || MISSING.test(s);
 	const right = head.map((_, i) => token.align[i] === "right" || rows.every((r) => numeric(plain(r[i] ?? ""))));
-	// Each column takes its width plus " │ " between columns and "│ " and " │" at the edges
-	const total = (w: number[]) => w.reduce((a, b) => a + b, 0) + 3 * w.length + 1;
+	// Each column takes its width plus " │ " between columns and "│ " and " │" at the edges, which a look leaves out
+	const total = (w: number[]) => w.reduce((a, b) => a + b, 0) + 3 * w.length + (look() ? -3 : 1);
 	const body = (i: number) => Math.max(0, ...rows.map((r) => visibleWidth(r[i] ?? "")));
 	// Below these widths a column's words break inside: its header's for numbers, its longest word's for text
 	const whole = head.map((h, i) => Math.max(longestWord(h), right[i] ? 0 : Math.max(0, ...rows.map((r) => longestWord(r[i] ?? "")))));
@@ -66,6 +66,7 @@ function table(md: any, theme: any, token: any, width: number, styleContext: any
 	// Still too wide: narrow the widest column that keeps its words whole, else a number column's header, else any text
 	while (total(w) > width) w[[widest(whole), widest(min, (j) => right[j]), widest(min)].find((j) => j >= 0)!]--;
 	const border = (s: string) => theme.fg("borderMuted", s);
+	const [start, between, end] = look() ? ["", "   ", ""] : ["│ ", " │ ", " │"].map(border);
 	const lines = (cells: string[], style = (s: string) => s, bottom = false) => {
 		let parts = w.map((cw, i) => wrap(cells[i] ?? "", cw));
 		const height = Math.max(...parts.map((p) => p.length));
@@ -77,9 +78,15 @@ function table(md: any, theme: any, token: any, width: number, styleContext: any
 				const pad = " ".repeat(Math.max(0, cw - visibleWidth(s)));
 				return style(right[i] ? pad + s : s + pad);
 			});
-			return border("│ ") + row.join(border(" │ ")) + border(" │");
+			return start + row.join(between) + end;
 		});
 	};
+	if (look()) {
+		// Without a grid: a bold header over one thin line. Rows get room between them only when some wrap
+		const drawn = rows.map((r) => lines(r));
+		const roomy = drawn.some((r) => r.length > 1);
+		return [...lines(head, (s) => strong(theme, s), true), border("─".repeat(total(w))), ...drawn.flatMap((r, i) => (roomy && i ? ["", ...r] : r))];
+	}
 	const rule = (left: string, middle: string, end: string) => border(left + w.map((cw) => "─".repeat(cw + 2)).join(middle) + end);
 	return [
 		rule("╭", "┬", "╮"),
@@ -93,7 +100,7 @@ function table(md: any, theme: any, token: any, width: number, styleContext: any
 export default function (pi: ExtensionAPI) {
 	// Pi's markdown theme has no muted border colour, so the table takes its colours from the UI theme
 	pi.on("session_start", async (_event, ctx) => {
-		if (ctx.hasUI) (globalThis as any)[uiTheme] = ctx.ui.theme;
+		if (ctx.hasUI) keepTheme(ctx.ui.theme);
 	});
 
 	const proto = Markdown.prototype as any;
@@ -103,7 +110,7 @@ export default function (pi: ExtensionAPI) {
 	const renderToken = proto.renderToken;
 
 	proto.renderTable = function (this: any, token: any, width: number, nextTokenType: string | undefined, styleContext: any) {
-		const theme = (globalThis as any)[uiTheme];
+		const theme = currentTheme();
 		const lines = theme && table(this, theme, token, width, styleContext);
 		if (!lines) return renderTable.call(this, token, width, nextTokenType, styleContext);
 		return nextTokenType && nextTokenType !== "space" ? [...lines, ""] : lines;

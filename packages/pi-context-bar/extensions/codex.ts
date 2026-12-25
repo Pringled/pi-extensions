@@ -4,13 +4,16 @@ const REFRESH_MS = 60_000;
 
 type Window = { used_percent: number; limit_window_seconds: number; reset_at: number };
 
-export function formatWindow(window: Window): string {
+export function windowName(window: Window): string {
 	const hours = window.limit_window_seconds / 3600;
-	const label = hours % 24 === 0 ? `${hours / 24}d` : `${hours}h`;
+	return hours % 24 === 0 ? `${hours / 24}d` : `${hours}h`;
+}
+
+export function formatWindow(window: Window): string {
 	const minutes = Math.max(0, Math.ceil((window.reset_at * 1000 - Date.now()) / 60_000));
 	const days = Math.floor(minutes / 1440);
 	const remaining = days ? `${days}d ${Math.floor((minutes % 1440) / 60)}h` : `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
-	return `${label}: ${window.used_percent.toFixed(1)}% · reset ${remaining}`;
+	return `${windowName(window)}: ${window.used_percent.toFixed(1)}% · reset ${remaining}`;
 }
 
 async function codexUsage(ctx: ExtensionContext): Promise<Window[]> {

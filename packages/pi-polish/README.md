@@ -25,6 +25,14 @@ pi install npm:pi-polish
 
 The code in edits uses VS Code's default colors. Pick another theme in `~/.pi/agent/settings.json`, for example `"polish": { "codeTheme": "nord" }`. You can use any of [Shiki's themes](https://shiki.style/themes), such as `dracula`, `catppuccin-mocha`, `gruvbox-dark-medium` or `tokyo-night`, or the path of a VS Code theme's `.json` file.
 
+Prefer something calmer than Claude Code's look? Set `"polish": { "look": "line" }`, or try the looks in a running session with `/look`:
+
+- `line`: a thin line above the input that fades from your theme's accent color, and a small bar beside your messages.
+- `box`: a rounded input box, and your messages on a soft panel.
+- `panel`: your messages in bold, and the input on a soft panel.
+
+In all three, replies have no dots, tables have no grid, and [pi-context-bar](../pi-context-bar), [pi-tasklist](../pi-tasklist) and [pi-background](../pi-background) take one quiet line each.
+
 ## Compatibility
 
 The chat styling (the markers, the status line and markdown) uses Pi's internal UI, so a new Pi release can break that part until pi-polish is updated. Tested with Pi 1.4.

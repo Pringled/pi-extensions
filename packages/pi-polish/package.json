@@ -29,6 +29,7 @@
   },
   "pi": {
     "extensions": [
+      "./extensions/look.ts",
       "./extensions/tools.ts",
       "./extensions/chrome.ts",
       "./extensions/markdown.ts"
