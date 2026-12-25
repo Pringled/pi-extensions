@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { relative, resolve } from "node:path";
 import {
 	getLanguageFromPath,
@@ -237,7 +238,7 @@ function brighten(hex: string): [number, number, number] {
 }
 
 const rgb = (hex: string): [number, number, number] => {
-	const n = Number.parseInt(hex.slice(1, 7), 16);
+	const n = Number.parseInt(hex.length < 7 ? hex.slice(1, 4).replace(/./g, "$&$&") : hex.slice(1, 7), 16);
 	return [n >> 16, (n >> 8) & 255, n & 255];
 };
 
@@ -257,9 +258,21 @@ const PALETTES = {
 		variableFg: "#001080",
 	},
 };
-type Palette = (typeof PALETTES)["dark"];
+// Only the default themes have colors for the Python names their grammar leaves unscoped
+type Palette = Pick<(typeof PALETTES)["dark"], "shikiTheme" | "adjust" | "defaultFg"> & { typeFg?: string; variableFg?: string };
 
-const paletteFor = (theme: any): Palette => (theme?.appearance === "light" ? PALETTES.light : PALETTES.dark);
+/** The theme picked with "polish": { "codeTheme": ... } in Pi's settings, instead of the default for a dark or light theme. */
+let codeTheme: Palette | undefined;
+const paletteFor = (theme: any): Palette => codeTheme ?? (theme?.appearance === "light" ? PALETTES.light : PALETTES.dark);
+
+/** Loads one of Shiki's themes by name, or a VS Code theme from a .json file. */
+async function loadCodeTheme(picked: string, highlighter: HighlighterCore): Promise<Palette> {
+	const theme = picked.endsWith(".json")
+		? { ...JSON.parse(readFileSync(resolve(picked.replace(/^~(?=[\\/])/, homedir())), "utf8")), name: picked }
+		: (await import(`@shikijs/themes/${picked}`)).default;
+	await highlighter.loadTheme(theme);
+	return { shikiTheme: theme.name, adjust: rgb, defaultFg: highlighter.getTheme(theme.name).fg };
+}
 
 /**
  * The backgrounds of changed lines, and of the changed words in them: the same green and red in every theme, a bit lighter
@@ -302,18 +315,18 @@ function shikiLines(code: string, path: string, palette: Palette): string[] | un
 	const lang = FILE_TO_LANG[name] ?? EXT_TO_LANG[name.split(".").pop()?.toLowerCase() ?? ""];
 	if (!lang || !shiki) return undefined;
 	try {
-		const modules = lang === "python" ? pythonModules(code, path) : undefined;
 		const paint = (hex: string, text: string, italic = false) => {
 			const [r, g, b] = palette.adjust(hex);
 			return `\x1b[38;2;${r};${g};${b}m${italic ? "\x1b[3m" : ""}${text}${italic ? "\x1b[23m" : ""}\x1b[39m`;
 		};
 		const { defaultFg, typeFg, variableFg } = palette;
+		const modules = lang === "python" && typeFg ? pythonModules(code, path) : undefined;
 		return shiki.codeToTokensBase(code, { lang, theme: palette.shikiTheme }).map((line) =>
 			line
 				.map((t) => {
 					const color = t.color ?? defaultFg;
 					// Python names the grammar leaves unscoped: color them like Neovim's tree-sitter + LSP does
-					if (modules && color.toUpperCase().startsWith(defaultFg)) {
+					if (modules && typeFg && variableFg && color.toUpperCase().startsWith(defaultFg)) {
 						return t.content.replace(/[A-Za-z_]\w*|[^A-Za-z_]+/g, (part) => {
 							if (!/^[A-Za-z_]/.test(part)) return paint(defaultFg, part);
 							if (modules.has(part) || PY_BUILTIN_TYPES.has(part)) return paint(typeFg, part);
@@ -517,6 +530,15 @@ export default async function (pi: ExtensionAPI) {
 
 	pi.on("session_start", async (_event, ctx) => {
 		reset();
+		codeTheme = undefined;
+		const picked = (pi.getSettings() as { polish?: { codeTheme?: string } }).polish?.codeTheme;
+		if (picked && shiki) {
+			try {
+				codeTheme = await loadCodeTheme(picked, shiki);
+			} catch {
+				ctx.ui.notify(`pi-polish can't load the code theme "${picked}", so it uses the default`, "warning");
+			}
+		}
 		const branch = ctx.sessionManager.getBranch();
 		// Tool results come after their calls, so collect them first
 		const results = new Map<string, any>(branch.flatMap((e: any) => (e.type === "message" && e.message.role === "toolResult" ? [[e.message.toolCallId, e.message]] : [])));
@@ -715,6 +737,8 @@ export default async function (pi: ExtensionAPI) {
 			return new Text(dot(theme, context) + theme.fg("toolTitle", `${verb} ${shortPath(args?.path, cwd)}`), 0, 0);
 		},
 		renderResult(result, { expanded, isPartial }, theme, context) {
+			// Drawn again once the session has started and the code theme is loaded
+			if (!ready) rowInvalidate.set(context.toolCallId, context.invalidate);
 			if (isPartial) return empty();
 			if (context.isError) return errorText(theme, resultText(result as Result), expanded);
 			const args = context.args as any;

@@ -21,6 +21,10 @@ pi install npm:pi-polish
 - Tables in Pi's replies get a muted rounded grid with numbers aligned right, and headings and code blocks lose their markdown symbols, so they're easier to read.
 - Pi is asked to change files with its edit and write tools rather than `sed -i`, so changes show as diffs.
 
+## Settings
+
+The code in edits uses VS Code's default colors. Pick another theme in `~/.pi/agent/settings.json`, for example `"polish": { "codeTheme": "nord" }`. You can use any of [Shiki's themes](https://shiki.style/themes), such as `dracula`, `catppuccin-mocha`, `gruvbox-dark-medium` or `tokyo-night`, or the path of a VS Code theme's `.json` file.
+
 ## Compatibility
 
 The chat styling (the markers, the status line and markdown) uses Pi's internal UI, so a new Pi release can break that part until pi-polish is updated. Tested with Pi 1.4.
