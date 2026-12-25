@@ -12,7 +12,7 @@ import {
 	SessionManager,
 	SettingsManager,
 } from "@earendil-works/pi-coding-agent";
-import { rgbColor, stripTerminalSequences } from "@earendil-works/pi-tui";
+import { stripTerminalSequences } from "@earendil-works/pi-tui";
 
 export { fauxAssistantMessage, fauxToolCall };
 
@@ -21,8 +21,8 @@ const home = mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), "pi-test-"));
 process.env.PI_CODING_AGENT_DIR = home;
 initTheme("dark", false);
 
-// Pi's dark theme, with plain diff colors for the extension that mixes its own from them
-const colors = { ...(globalThis as any)[Symbol.for("@earendil-works/pi-coding-agent:theme")].colors, toolDiffAdded: rgbColor(0, 200, 0), toolDiffRemoved: rgbColor(200, 0, 0) };
+// The colors of Pi's dark theme, for extensions that work with them
+const { colors } = (globalThis as any)[Symbol.for("@earendil-works/pi-coding-agent:theme")];
 // Colors and styles leave the text as it is, so tests compare plain lines
 export const theme: any = new Proxy({ appearance: "dark", name: "plain", colors, getColorMode: () => "truecolor" }, {
 	get: (target: any, prop) => (prop in target ? target[prop] : (...args: unknown[]) => (typeof args.at(-1) === "string" ? args.at(-1) : "")),

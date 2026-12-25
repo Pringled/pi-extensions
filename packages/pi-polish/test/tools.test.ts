@@ -83,8 +83,9 @@ test("an edit shows what changed as a diff under the row", async () => {
 	const raw = renderers.renderResult!(result as any, { expanded: false, isPartial: false }, theme, context as any).render(80);
 	const lines = plain(raw);
 	assert.equal(lines[0], "  └ Added 1 line, removed 1 line");
-	// The bands are the theme's diff colors, mixed into the background, which is black without a terminal
-	assert.ok(raw[1].includes("\x1b[48;2;40;0;0m") && raw[2].includes("\x1b[48;2;0;40;0m"));
+	// Removed lines get a red background and added ones a green one
+	const [removed, added] = [raw[1], raw[2]].map((line) => /\x1b\[48;2;(\d+);(\d+)/.exec(line)!.slice(1).map(Number));
+	assert.ok(removed[0] > removed[1] + 20 && added[1] > added[0] + 20, `${removed} ${added}`);
 	assert.deepEqual(lines.slice(1).map((line) => line.trim()), ["1 - print('hello')", "1 + print('bye')", "2   print('done')"]);
 	await pi.dispose();
 });

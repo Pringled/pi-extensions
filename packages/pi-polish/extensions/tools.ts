@@ -8,7 +8,7 @@ import {
 	type ExtensionAPI,
 	type ToolRenderers,
 } from "@earendil-works/pi-coding-agent";
-import { backgroundAnsi, type Component, Container, MouseRegion, mixColors, stripTerminalSequences, Text, truncateToWidth, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
+import { backgroundAnsi, colorToOklch, type Component, Container, MouseRegion, oklchColor, stripTerminalSequences, Text, truncateToWidth, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 import { shortCommand } from "./command.ts";
 import bash from "@shikijs/langs/shellscript";
 import css from "@shikijs/langs/css";
@@ -261,15 +261,21 @@ type Palette = (typeof PALETTES)["dark"];
 
 const paletteFor = (theme: any): Palette => (theme?.appearance === "light" ? PALETTES.light : PALETTES.dark);
 
-/** The backgrounds of changed lines, and of the changed words in them: the theme's diff colors, mixed into the terminal's background. */
+/**
+ * The backgrounds of changed lines, and of the changed words in them: the same green and red in every theme, a bit lighter
+ * than the terminal's background, or darker than a light one. Colors mixed from the theme's own turned gray or olive.
+ */
 function diffBands(theme: any) {
 	const mode = theme.getColorMode();
 	// Pi only gives the terminal's background through a theme with empty colors, which stand for the terminal's own
 	const empty: any = Object.fromEntries(Object.keys(theme.colors).map((token) => [token, ""]));
-	const terminal = new Theme(empty, {} as any, mode, { appearance: theme.appearance }).colors.userMessageBg;
-	const band = (color: any, amount: number) => backgroundAnsi(mixColors(terminal, color, amount, "srgb"), mode);
-	const { toolDiffAdded, toolDiffRemoved } = theme.colors;
-	return { addedBg: band(toolDiffAdded, 0.2), removedBg: band(toolDiffRemoved, 0.2), addedWordBg: band(toolDiffAdded, 0.35), removedWordBg: band(toolDiffRemoved, 0.35) };
+	const { l } = colorToOklch(new Theme(empty, {} as any, mode, { appearance: theme.appearance }).colors.userMessageBg);
+	const [green, red] = [150, 20];
+	const band = (lightness: number, chroma: number, hue: number) => backgroundAnsi(oklchColor(lightness, chroma, hue), mode);
+	if (l > 0.6) return { addedBg: band(l - 0.035, 0.045, green), removedBg: band(l - 0.055, 0.035, red), addedWordBg: band(l - 0.11, 0.1, green), removedWordBg: band(l - 0.13, 0.08, red) };
+	// Near black there's no room for color
+	const dark = Math.max(l, 0.2);
+	return { addedBg: band(dark + 0.025, 0.055, green), removedBg: band(dark + 0.025, 0.07, red), addedWordBg: band(dark + 0.13, 0.085, green), removedWordBg: band(dark + 0.13, 0.11, red) };
 }
 
 const PY_BUILTIN_TYPES = new Set(["bool", "bytearray", "bytes", "complex", "dict", "float", "frozenset", "int", "list", "object", "set", "str", "tuple", "type"]);
