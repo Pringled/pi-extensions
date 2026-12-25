@@ -16,11 +16,10 @@ function setWidgetInOrder(ui: { setWidget(key: string, content: any): void }, ke
 
 const PROMPT = "❯";
 const REPLY = "●";
-const ORANGE = "\x1b[38;2;217;119;87m";
 const DIM = "\x1b[2m";
 const RESET = "\x1b[0m";
 // ✱ rather than ✳, which Windows Terminal draws as a green emoji
-const SPINNER = ["·", "✢", "✱", "✶", "✻", "✽", "✻", "✶", "✱", "✢"].map((f) => `${ORANGE}${f}${RESET}`);
+const SPINNER = ["·", "✢", "✱", "✶", "✻", "✽", "✻", "✶", "✱", "✢"];
 const LEADING_ESCAPES = /^((?:\x1b\[[0-9;]*m|\x1b\][^\x07]*\x07)*) {2}/;
 const OSC133_START = "\x1b]133;A\x07";
 const OSC133_END = "\x1b]133;B\x07\x1b]133;C\x07";
@@ -90,7 +89,7 @@ export default function (pi: ExtensionAPI) {
 		console.error(`[pi-polish] could not patch message components: ${(err as Error).message}`);
 	}
 
-	// Orange working line: what pi is doing now, elapsed time and output tokens for this run
+	// Working line in the theme's accent: what pi is doing now, elapsed time and output tokens for this run
 	let started = 0;
 	let tokens = 0;
 	let streamed = 0;
@@ -100,7 +99,7 @@ export default function (pi: ExtensionAPI) {
 	const show = (ctx: any) => {
 		const secs = Math.round((Date.now() - started) / 1000);
 		const stats = `(${secs}s · ↓ ${fmtTokens(tokens + Math.round(streamed / 4))} tokens)`;
-		ctx.ui.setWorkingMessage(`${ORANGE}${phase}…${RESET} ${DIM}${stats}${RESET}`);
+		ctx.ui.setWorkingMessage(`${ctx.ui.theme.fg("accent", `${phase}…`)} ${DIM}${stats}${RESET}`);
 	};
 	// Just the verb for tools that pi-polish draws as live rows, which already show what is running;
 	// other extensions' tools keep their name, since their rows may not
@@ -123,6 +122,8 @@ export default function (pi: ExtensionAPI) {
 		tokens = 0;
 		streamed = 0;
 		phase = "Thinking";
+		// Set for each run, so it follows a theme picked since
+		ctx.ui.setWorkingIndicator({ frames: SPINNER.map((f) => ctx.ui.theme.fg("accent", f)), intervalMs: 120 });
 		show(ctx);
 		clearInterval(timer);
 		timer = setInterval(() => show(ctx), 1000);
@@ -170,7 +171,6 @@ export default function (pi: ExtensionAPI) {
 	};
 	pi.on("session_start", async (_event, ctx) => {
 		if (!ctx.hasUI) return;
-		ctx.ui.setWorkingIndicator({ frames: SPINNER, intervalMs: 120 });
 		turnLine = undefined;
 		setWidgetInOrder(ctx.ui, "pi-polish-turn", (tui, theme) => {
 			redrawTurn = () => tui.requestRender();

@@ -80,8 +80,11 @@ test("an edit shows what changed as a diff under the row", async () => {
 	const context = { toolCallId: "e1", args, expanded: false, isError: false, isPartial: false, executionStarted: true, invalidate() {} };
 
 	assert.deepEqual(plain(renderers.renderCall!(args, theme, context as any).render(80)), ["● Update app.py"]);
-	const lines = plain(renderers.renderResult!(result as any, { expanded: false, isPartial: false }, theme, context as any).render(80));
+	const raw = renderers.renderResult!(result as any, { expanded: false, isPartial: false }, theme, context as any).render(80);
+	const lines = plain(raw);
 	assert.equal(lines[0], "  └ Added 1 line, removed 1 line");
+	// The bands are the theme's diff colors, mixed into the background, which is black without a terminal
+	assert.ok(raw[1].includes("\x1b[48;2;40;0;0m") && raw[2].includes("\x1b[48;2;0;40;0m"));
 	assert.deepEqual(lines.slice(1).map((line) => line.trim()), ["1 - print('hello')", "1 + print('bye')", "2   print('done')"]);
 	await pi.dispose();
 });

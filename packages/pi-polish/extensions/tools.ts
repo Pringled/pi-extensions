@@ -4,10 +4,11 @@ import {
 	getLanguageFromPath,
 	highlightCode,
 	keyHint,
+	Theme,
 	type ExtensionAPI,
 	type ToolRenderers,
 } from "@earendil-works/pi-coding-agent";
-import { type Component, Container, MouseRegion, stripTerminalSequences, Text, truncateToWidth, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
+import { backgroundAnsi, type Component, Container, MouseRegion, mixColors, stripTerminalSequences, Text, truncateToWidth, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 import { shortCommand } from "./command.ts";
 import bash from "@shikijs/langs/shellscript";
 import css from "@shikijs/langs/css";
@@ -55,7 +56,6 @@ const FILE_TOOL_GUIDELINES: Record<string, string[]> = {
 
 const DIFF_PREVIEW_LINES = 16;
 const BG_RESET = "\x1b[49m";
-const FG_RESET = "\x1b[39m";
 
 type Kind = "bash" | "read" | "search" | "list" | "tools" | "mcp" | "code" | "fetch" | "start" | "status" | "kill";
 // bg_run, bg_status and bg_kill are pi-background's, and join the group like shell commands when both are loaded
@@ -248,13 +248,6 @@ const PALETTES = {
 		defaultFg: "#D4D4D4",
 		typeFg: "#4EC9B0",
 		variableFg: "#9CDCFE",
-		addedBg: "\x1b[48;2;13;46;16m",
-		removedBg: "\x1b[48;2;63;12;16m",
-		addedWordBg: "\x1b[48;2;31;95;38m",
-		removedWordBg: "\x1b[48;2;122;30;36m",
-		// Line numbers and +/- signs tinted to match their band, like Claude Code, instead of dim gray
-		addedGutter: "\x1b[38;2;120;200;120m",
-		removedGutter: "\x1b[38;2;230;120;120m",
 	},
 	light: {
 		shikiTheme: "light-plus-pi",
@@ -262,17 +255,23 @@ const PALETTES = {
 		defaultFg: "#000000",
 		typeFg: "#267F99",
 		variableFg: "#001080",
-		addedBg: "\x1b[48;2;230;255;236m",
-		removedBg: "\x1b[48;2;255;235;233m",
-		addedWordBg: "\x1b[48;2;171;242;188m",
-		removedWordBg: "\x1b[48;2;255;206;203m",
-		addedGutter: "\x1b[38;2;26;127;55m",
-		removedGutter: "\x1b[38;2;207;34;46m",
 	},
 };
 type Palette = (typeof PALETTES)["dark"];
 
 const paletteFor = (theme: any): Palette => (theme?.appearance === "light" ? PALETTES.light : PALETTES.dark);
+
+/** The backgrounds of changed lines, and of the changed words in them: the theme's diff colors, mixed into the terminal's background. */
+function diffBands(theme: any) {
+	const mode = theme.getColorMode();
+	// Pi only gives the terminal's background through a theme with empty colors, which stand for the terminal's own
+	const empty: any = Object.fromEntries(Object.keys(theme.colors).map((token) => [token, ""]));
+	const terminal = new Theme(empty, {} as any, mode, { appearance: theme.appearance }).colors.userMessageBg;
+	const band = (color: any, amount: number) => backgroundAnsi(mixColors(terminal, color, amount, "srgb"), mode);
+	const { toolDiffAdded, toolDiffRemoved } = theme.colors;
+	return { addedBg: band(toolDiffAdded, 0.2), removedBg: band(toolDiffRemoved, 0.2), addedWordBg: band(toolDiffAdded, 0.35), removedWordBg: band(toolDiffRemoved, 0.35) };
+}
+
 const PY_BUILTIN_TYPES = new Set(["bool", "bytearray", "bytes", "complex", "dict", "float", "frozenset", "int", "list", "object", "set", "str", "tuple", "type"]);
 
 function pythonModules(code: string, path: string): Set<string> {
@@ -378,7 +377,7 @@ function withBackground(line: string, spans: Span[], on: string, off: string): s
 
 class DiffView implements Component {
 	private highlighted: string[];
-	private palette: Palette;
+	private bands: ReturnType<typeof diffBands>;
 	private cachedRender?: { width: number; lines: string[] };
 
 	constructor(
@@ -387,7 +386,8 @@ class DiffView implements Component {
 		private footer?: string,
 		path = "",
 	) {
-		const palette = (this.palette = paletteFor(theme));
+		const palette = paletteFor(theme);
+		const bands = (this.bands = diffBands(theme));
 		// Highlight each side of the diff as one snippet so multi-line strings and docstrings color correctly
 		const bodies = lines.map((line) => (/^[+\- ]\s*\d*\s(.*)$/.exec(line)?.[1] ?? line.slice(1)).replace(/\t/g, "    "));
 		const lang = getLanguageFromPath(path);
@@ -413,8 +413,8 @@ class DiffView implements Component {
 				const [r, a] = [i + k, removedEnd + k];
 				const spans = changedSpans(bodies[r], bodies[a]);
 				if (!spans) continue;
-				this.highlighted[r] = withBackground(this.highlighted[r], spans[0], palette.removedWordBg, palette.removedBg);
-				this.highlighted[a] = withBackground(this.highlighted[a], spans[1], palette.addedWordBg, palette.addedBg);
+				this.highlighted[r] = withBackground(this.highlighted[r], spans[0], bands.removedWordBg, bands.removedBg);
+				this.highlighted[a] = withBackground(this.highlighted[a], spans[1], bands.addedWordBg, bands.addedBg);
 			}
 			i = addedEnd;
 		}
@@ -423,12 +423,13 @@ class DiffView implements Component {
 	render(width: number): string[] {
 		if (this.cachedRender?.width === width) return this.cachedRender.lines;
 
-		const { addedBg, removedBg, addedGutter, removedGutter } = this.palette;
+		const { addedBg, removedBg } = this.bands;
 		const out = this.lines.map((line, i) => {
 			const sign = line[0];
 			const num = /^[+\- ](\s*\d*)\s/.exec(line)?.[1] ?? "";
 			const gutterText = `    ${num} ${sign === " " ? " " : sign} `;
-			const gutter = sign === "+" ? addedGutter + gutterText + FG_RESET : sign === "-" ? removedGutter + gutterText + FG_RESET : this.theme.fg("dim", gutterText);
+			// Line numbers and +/- signs tinted to match their band, like Claude Code, instead of dim gray
+			const gutter = this.theme.fg(sign === "+" ? "toolDiffAdded" : sign === "-" ? "toolDiffRemoved" : "dim", gutterText);
 			// Bands stop two columns short of the right edge, like Claude Code's
 			const inner = Math.max(10, width - 2);
 			const text = truncateToWidth(gutter + this.highlighted[i], inner);
