@@ -1,13 +1,15 @@
 import { readFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { relative, resolve } from "node:path";
 import {
 	getLanguageFromPath,
 	highlightCode,
 	keyHint,
+	Theme,
 	type ExtensionAPI,
 	type ToolRenderers,
 } from "@earendil-works/pi-coding-agent";
-import { type Component, Container, MouseRegion, stripTerminalSequences, Text, truncateToWidth, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
+import { backgroundAnsi, colorToOklch, type Component, Container, MouseRegion, oklchColor, stripTerminalSequences, Text, truncateToWidth, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 import { shortCommand } from "./command.ts";
 import bash from "@shikijs/langs/shellscript";
 import css from "@shikijs/langs/css";
@@ -55,7 +57,6 @@ const FILE_TOOL_GUIDELINES: Record<string, string[]> = {
 
 const DIFF_PREVIEW_LINES = 16;
 const BG_RESET = "\x1b[49m";
-const FG_RESET = "\x1b[39m";
 
 type Kind = "bash" | "read" | "search" | "list" | "tools" | "mcp" | "code" | "fetch" | "start" | "status" | "kill";
 // bg_run, bg_status and bg_kill are pi-background's, and join the group like shell commands when both are loaded
@@ -237,7 +238,7 @@ function brighten(hex: string): [number, number, number] {
 }
 
 const rgb = (hex: string): [number, number, number] => {
-	const n = Number.parseInt(hex.slice(1, 7), 16);
+	const n = Number.parseInt(hex.length < 7 ? hex.slice(1, 4).replace(/./g, "$&$&") : hex.slice(1, 7), 16);
 	return [n >> 16, (n >> 8) & 255, n & 255];
 };
 
@@ -248,13 +249,6 @@ const PALETTES = {
 		defaultFg: "#D4D4D4",
 		typeFg: "#4EC9B0",
 		variableFg: "#9CDCFE",
-		addedBg: "\x1b[48;2;13;46;16m",
-		removedBg: "\x1b[48;2;63;12;16m",
-		addedWordBg: "\x1b[48;2;31;95;38m",
-		removedWordBg: "\x1b[48;2;122;30;36m",
-		// Line numbers and +/- signs tinted to match their band, like Claude Code, instead of dim gray
-		addedGutter: "\x1b[38;2;120;200;120m",
-		removedGutter: "\x1b[38;2;230;120;120m",
 	},
 	light: {
 		shikiTheme: "light-plus-pi",
@@ -262,17 +256,41 @@ const PALETTES = {
 		defaultFg: "#000000",
 		typeFg: "#267F99",
 		variableFg: "#001080",
-		addedBg: "\x1b[48;2;230;255;236m",
-		removedBg: "\x1b[48;2;255;235;233m",
-		addedWordBg: "\x1b[48;2;171;242;188m",
-		removedWordBg: "\x1b[48;2;255;206;203m",
-		addedGutter: "\x1b[38;2;26;127;55m",
-		removedGutter: "\x1b[38;2;207;34;46m",
 	},
 };
-type Palette = (typeof PALETTES)["dark"];
+// Only the default themes have colors for the Python names their grammar leaves unscoped
+type Palette = Pick<(typeof PALETTES)["dark"], "shikiTheme" | "adjust" | "defaultFg"> & { typeFg?: string; variableFg?: string };
 
-const paletteFor = (theme: any): Palette => (theme?.appearance === "light" ? PALETTES.light : PALETTES.dark);
+/** The theme picked with "polish": { "codeTheme": ... } in Pi's settings, instead of the default for a dark or light theme. */
+let codeTheme: Palette | undefined;
+const paletteFor = (theme: any): Palette => codeTheme ?? (theme?.appearance === "light" ? PALETTES.light : PALETTES.dark);
+
+/** Loads one of Shiki's themes by name, or a VS Code theme from a .json file. */
+async function loadCodeTheme(picked: string, highlighter: HighlighterCore): Promise<Palette> {
+	const theme = picked.endsWith(".json")
+		? { ...JSON.parse(readFileSync(resolve(picked.replace(/^~(?=[\\/])/, homedir())), "utf8")), name: picked }
+		: (await import(`@shikijs/themes/${picked}`)).default;
+	await highlighter.loadTheme(theme);
+	return { shikiTheme: theme.name, adjust: rgb, defaultFg: highlighter.getTheme(theme.name).fg };
+}
+
+/**
+ * The backgrounds of changed lines, and of the changed words in them: the same green and red in every theme, a bit lighter
+ * than the terminal's background, or darker than a light one. Colors mixed from the theme's own turned gray or olive.
+ */
+function diffBands(theme: any) {
+	const mode = theme.getColorMode();
+	// Pi only gives the terminal's background through a theme with empty colors, which stand for the terminal's own
+	const empty: any = Object.fromEntries(Object.keys(theme.colors).map((token) => [token, ""]));
+	const { l } = colorToOklch(new Theme(empty, {} as any, mode, { appearance: theme.appearance }).colors.userMessageBg);
+	const [green, red] = [150, 20];
+	const band = (lightness: number, chroma: number, hue: number) => backgroundAnsi(oklchColor(lightness, chroma, hue), mode);
+	if (l > 0.6) return { addedBg: band(l - 0.035, 0.045, green), removedBg: band(l - 0.055, 0.035, red), addedWordBg: band(l - 0.11, 0.1, green), removedWordBg: band(l - 0.13, 0.08, red) };
+	// Near black there's no room for color
+	const dark = Math.max(l, 0.2);
+	return { addedBg: band(dark + 0.025, 0.055, green), removedBg: band(dark + 0.025, 0.07, red), addedWordBg: band(dark + 0.13, 0.085, green), removedWordBg: band(dark + 0.13, 0.11, red) };
+}
+
 const PY_BUILTIN_TYPES = new Set(["bool", "bytearray", "bytes", "complex", "dict", "float", "frozenset", "int", "list", "object", "set", "str", "tuple", "type"]);
 
 function pythonModules(code: string, path: string): Set<string> {
@@ -297,18 +315,18 @@ function shikiLines(code: string, path: string, palette: Palette): string[] | un
 	const lang = FILE_TO_LANG[name] ?? EXT_TO_LANG[name.split(".").pop()?.toLowerCase() ?? ""];
 	if (!lang || !shiki) return undefined;
 	try {
-		const modules = lang === "python" ? pythonModules(code, path) : undefined;
 		const paint = (hex: string, text: string, italic = false) => {
 			const [r, g, b] = palette.adjust(hex);
 			return `\x1b[38;2;${r};${g};${b}m${italic ? "\x1b[3m" : ""}${text}${italic ? "\x1b[23m" : ""}\x1b[39m`;
 		};
 		const { defaultFg, typeFg, variableFg } = palette;
+		const modules = lang === "python" && typeFg ? pythonModules(code, path) : undefined;
 		return shiki.codeToTokensBase(code, { lang, theme: palette.shikiTheme }).map((line) =>
 			line
 				.map((t) => {
 					const color = t.color ?? defaultFg;
 					// Python names the grammar leaves unscoped: color them like Neovim's tree-sitter + LSP does
-					if (modules && color.toUpperCase().startsWith(defaultFg)) {
+					if (modules && typeFg && variableFg && color.toUpperCase().startsWith(defaultFg)) {
 						return t.content.replace(/[A-Za-z_]\w*|[^A-Za-z_]+/g, (part) => {
 							if (!/^[A-Za-z_]/.test(part)) return paint(defaultFg, part);
 							if (modules.has(part) || PY_BUILTIN_TYPES.has(part)) return paint(typeFg, part);
@@ -378,7 +396,7 @@ function withBackground(line: string, spans: Span[], on: string, off: string): s
 
 class DiffView implements Component {
 	private highlighted: string[];
-	private palette: Palette;
+	private bands: ReturnType<typeof diffBands>;
 	private cachedRender?: { width: number; lines: string[] };
 
 	constructor(
@@ -387,7 +405,8 @@ class DiffView implements Component {
 		private footer?: string,
 		path = "",
 	) {
-		const palette = (this.palette = paletteFor(theme));
+		const palette = paletteFor(theme);
+		const bands = (this.bands = diffBands(theme));
 		// Highlight each side of the diff as one snippet so multi-line strings and docstrings color correctly
 		const bodies = lines.map((line) => (/^[+\- ]\s*\d*\s(.*)$/.exec(line)?.[1] ?? line.slice(1)).replace(/\t/g, "    "));
 		const lang = getLanguageFromPath(path);
@@ -413,8 +432,8 @@ class DiffView implements Component {
 				const [r, a] = [i + k, removedEnd + k];
 				const spans = changedSpans(bodies[r], bodies[a]);
 				if (!spans) continue;
-				this.highlighted[r] = withBackground(this.highlighted[r], spans[0], palette.removedWordBg, palette.removedBg);
-				this.highlighted[a] = withBackground(this.highlighted[a], spans[1], palette.addedWordBg, palette.addedBg);
+				this.highlighted[r] = withBackground(this.highlighted[r], spans[0], bands.removedWordBg, bands.removedBg);
+				this.highlighted[a] = withBackground(this.highlighted[a], spans[1], bands.addedWordBg, bands.addedBg);
 			}
 			i = addedEnd;
 		}
@@ -423,12 +442,13 @@ class DiffView implements Component {
 	render(width: number): string[] {
 		if (this.cachedRender?.width === width) return this.cachedRender.lines;
 
-		const { addedBg, removedBg, addedGutter, removedGutter } = this.palette;
+		const { addedBg, removedBg } = this.bands;
 		const out = this.lines.map((line, i) => {
 			const sign = line[0];
 			const num = /^[+\- ](\s*\d*)\s/.exec(line)?.[1] ?? "";
 			const gutterText = `    ${num} ${sign === " " ? " " : sign} `;
-			const gutter = sign === "+" ? addedGutter + gutterText + FG_RESET : sign === "-" ? removedGutter + gutterText + FG_RESET : this.theme.fg("dim", gutterText);
+			// Line numbers and +/- signs tinted to match their band, like Claude Code, instead of dim gray
+			const gutter = this.theme.fg(sign === "+" ? "toolDiffAdded" : sign === "-" ? "toolDiffRemoved" : "dim", gutterText);
 			// Bands stop two columns short of the right edge, like Claude Code's
 			const inner = Math.max(10, width - 2);
 			const text = truncateToWidth(gutter + this.highlighted[i], inner);
@@ -510,6 +530,15 @@ export default async function (pi: ExtensionAPI) {
 
 	pi.on("session_start", async (_event, ctx) => {
 		reset();
+		codeTheme = undefined;
+		const picked = (pi.getSettings() as { polish?: { codeTheme?: string } }).polish?.codeTheme;
+		if (picked && shiki) {
+			try {
+				codeTheme = await loadCodeTheme(picked, shiki);
+			} catch {
+				ctx.ui.notify(`pi-polish can't load the code theme "${picked}", so it uses the default`, "warning");
+			}
+		}
 		const branch = ctx.sessionManager.getBranch();
 		// Tool results come after their calls, so collect them first
 		const results = new Map<string, any>(branch.flatMap((e: any) => (e.type === "message" && e.message.role === "toolResult" ? [[e.message.toolCallId, e.message]] : [])));
@@ -708,6 +737,8 @@ export default async function (pi: ExtensionAPI) {
 			return new Text(dot(theme, context) + theme.fg("toolTitle", `${verb} ${shortPath(args?.path, cwd)}`), 0, 0);
 		},
 		renderResult(result, { expanded, isPartial }, theme, context) {
+			// Drawn again once the session has started and the code theme is loaded
+			if (!ready) rowInvalidate.set(context.toolCallId, context.invalidate);
 			if (isPartial) return empty();
 			if (context.isError) return errorText(theme, resultText(result as Result), expanded);
 			const args = context.args as any;

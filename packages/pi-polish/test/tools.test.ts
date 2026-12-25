@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { writeFileSync } from "node:fs";
 import { createServer } from "node:http";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { test } from "node:test";
+import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { fauxAssistantMessage, fauxToolCall, plain, shortenTimers, startPi, theme, until } from "../../../test/harness.mts";
 
 const extensions = ["packages/pi-polish/extensions/tools.ts"];
@@ -80,11 +81,31 @@ test("an edit shows what changed as a diff under the row", async () => {
 	const context = { toolCallId: "e1", args, expanded: false, isError: false, isPartial: false, executionStarted: true, invalidate() {} };
 
 	assert.deepEqual(plain(renderers.renderCall!(args, theme, context as any).render(80)), ["● Update app.py"]);
-	const lines = plain(renderers.renderResult!(result as any, { expanded: false, isPartial: false }, theme, context as any).render(80));
+	const raw = renderers.renderResult!(result as any, { expanded: false, isPartial: false }, theme, context as any).render(80);
+	const lines = plain(raw);
 	assert.equal(lines[0], "  └ Added 1 line, removed 1 line");
+	// Removed lines get a red background and added ones a green one
+	const [removed, added] = [raw[1], raw[2]].map((line) => /\x1b\[48;2;(\d+);(\d+)/.exec(line)!.slice(1).map(Number));
+	assert.ok(removed[0] > removed[1] + 20 && added[1] > added[0] + 20, `${removed} ${added}`);
 	assert.deepEqual(lines.slice(1).map((line) => line.trim()), ["1 - print('hello')", "1 + print('bye')", "2   print('done')"]);
 	await pi.dispose();
 });
+
+writeFileSync(join(getAgentDir(), "mine.json"), JSON.stringify({ type: "dark", colors: { "editor.foreground": "#010203" }, tokenColors: [{ scope: "string", settings: { foreground: "#abc" } }] }));
+
+for (const [codeTheme, color] of [["nord", "163;190;140"], [join(getAgentDir(), "mine.json"), "170;187;204"], ["nope", undefined]] as const) {
+	test(`edits use the code theme ${color ? basename(codeTheme) : "default when the picked one doesn't exist"}`, async () => {
+		const pi = await startPi({ extensions, settings: { polish: { codeTheme } } });
+		const context = { toolCallId: "e1", args: { path: "app.py", edits: [] }, expanded: false, isError: false, isPartial: false, executionStarted: true, invalidate() {} };
+		const result = { content: [], details: { diff: "+1 print('bye')" } };
+		const lines = pi.runner.resolveToolRenderers("edit", () => undefined)!.renderResult!(result as any, { expanded: false, isPartial: false }, theme, context as any).render(80);
+		if (color) assert.ok(lines[1].replace("'bye", "bye").includes(`\x1b[38;2;${color}mbye`), JSON.stringify(lines[1]));
+		else assert.deepEqual(pi.ui.notes.at(-1), { message: 'pi-polish can\'t load the code theme "nope", so it uses the default', type: "warning" });
+		// The redraw at startup comes a moment later
+		await until(() => !pi.ui.widgets.has("pi-polish-redraw"));
+		await pi.dispose();
+	});
+}
 
 // Highlighted as one snippet, these two lines made one of Shiki's Go regexes run for minutes and froze Pi. A hang
 // blocks the test runner too, so this one fails through CI's time limit rather than its own.

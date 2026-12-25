@@ -14,12 +14,16 @@ pi install npm:pi-polish
 ## Features
 
 - Shell commands, file reads, searches, web fetches, MCP calls and [pi-background](../pi-background) jobs in a row fold into one line, such as `Ran 3 shell commands, read 2 files, started 1 background job`. Click a row (or press `ctrl+o` for all of them) to see each command and its output.
-- Edits and new files show as diffs with syntax highlighting, in your Pi theme's colors.
+- Edits and new files show as diffs with syntax highlighting, in a green and red that suit your terminal's background.
 - A dot shows each tool's state: pulsing while it runs, grey when done, red when it failed, green for edits.
-- An orange status line shows what Pi is doing, the time and the tokens so far, and a dim line says how long it worked when it's done.
+- A status line in your theme's accent color shows what Pi is doing, the time and the tokens so far, and a dim line says how long it worked when it's done.
 - `❯` marks your messages and `●` marks Pi's replies.
 - Tables in Pi's replies get a muted rounded grid with numbers aligned right, and headings and code blocks lose their markdown symbols, so they're easier to read.
 - Pi is asked to change files with its edit and write tools rather than `sed -i`, so changes show as diffs.
+
+## Settings
+
+The code in edits uses VS Code's default colors. Pick another theme in `~/.pi/agent/settings.json`, for example `"polish": { "codeTheme": "nord" }`. You can use any of [Shiki's themes](https://shiki.style/themes), such as `dracula`, `catppuccin-mocha`, `gruvbox-dark-medium` or `tokyo-night`, or the path of a VS Code theme's `.json` file.
 
 ## Compatibility
 
