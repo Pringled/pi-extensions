@@ -27,8 +27,8 @@ for (const [look, message, input] of [
 		assert.deepEqual(plain(new UserMessageComponent("fix it\nnow").render(12)), message);
 		assert.deepEqual(plain(pi.ui.editor({}, {}, {}).render(12)), input);
 		const reply = plain(new AssistantMessageComponent(fauxAssistantMessage(REPLY) as any).render(40)).filter(Boolean);
-		assert.deepEqual(reply, ["  Fixed:", "  • one", "  ▎ Thanks!", "  Name   Score", "  ────────────", "  mean     2.5"]);
-		assert.deepEqual(pi.ui.widget("tasklist"), [`  Test it${" ".repeat(75)}━━━━━━━━━━━━ 1/2`.slice(-100)].map((l) => l.trimEnd()));
+		assert.deepEqual(reply, ["● Fixed:", "  • one", "  ▎ Thanks!", "  Name   Score", "  ────────────", "  mean     2.5"]);
+		assert.deepEqual(pi.ui.widget("tasklist"), [`  Test it${" ".repeat(69)}━━━━━━━━━━━━ 1/2 tasks`.slice(-100)].map((l) => l.trimEnd()));
 		assert.match(plain(pi.ui.footer.render(60))[0], /^ {2}\S.* · main +\d+% context$/);
 		// Back to how it looks without a setting
 		await pi.command("/look classic");

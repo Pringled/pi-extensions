@@ -752,7 +752,8 @@ export default async function (pi: ExtensionAPI) {
 			if (look()) {
 				// The numbers come from the result, which is drawn after this but before it renders
 				const { state } = context as any;
-				return { invalidate() {}, render: (width) => [spread(dot(theme, context) + theme.fg("toolTitle", shortPath(args?.path, cwd)), state.changes ?? (status(context) === "accent" ? theme.fg("dim", `${verb === "Write" ? "writing" : "editing"}…`) : ""), width)] };
+				const [active, done] = verb === "Write" ? ["Writing", "Wrote"] : ["Editing", "Edited"];
+				return { invalidate() {}, render: (width) => [truncateToWidth(`${dot(theme, context)}${theme.fg("dim", state.changes ? done : active)} ${theme.fg("toolTitle", shortPath(args?.path, cwd))}  ${state.changes ?? ""}`, width)] };
 			}
 			return new Text(dot(theme, context) + theme.fg("toolTitle", `${verb} ${shortPath(args?.path, cwd)}`), 0, 0);
 		},

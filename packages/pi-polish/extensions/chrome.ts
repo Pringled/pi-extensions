@@ -73,9 +73,8 @@ export default function (pi: ExtensionAPI) {
 					(child as any).theme = lookMarkdown((child as any).theme);
 					child.render = (width: number) => {
 						const lines = [...render(width)];
-						if (look()) return lines;
 						const first = lines.findIndex((l) => l.replace(/\x1b\[[0-9;]*m/g, "").trim());
-						if (first >= 0) lines[first] = markFirstLine(lines[first], REPLY);
+						if (first >= 0) lines[first] = markFirstLine(lines[first], look() && currentTheme() ? currentTheme().fg("dim", REPLY) : REPLY);
 						return lines;
 					};
 					(child as any)[patched] = true;
@@ -104,7 +103,7 @@ export default function (pi: ExtensionAPI) {
 				} else if (style) {
 					// The bar runs along every line, so a long message stays one block
 					const mark = (i: number) => (style === "line" ? theme.fg("accent", "▌ ") : i ? "  " : theme.fg("accent", `${PROMPT} `));
-					body.forEach((line, i) => (body[i] = withoutBackground(line).replace(LEADING_ESCAPES, (_m, esc: string) => mark(i) + esc + (style === "panel" ? "\x1b[1m" : "")) + "\x1b[22m"));
+					body.forEach((line, i) => (body[i] = (style === "line" ? line : withoutBackground(line)).replace(LEADING_ESCAPES, (_m, esc: string) => esc + mark(i) + (style === "panel" ? "\x1b[1m" : "")) + "\x1b[22m"));
 				} else body[0] = markFirstLine(body[0], `${DIM}${PROMPT}\x1b[22m`);
 				body[0] = OSC133_START + body[0];
 				body[body.length - 1] += OSC133_END;

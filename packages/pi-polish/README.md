@@ -27,11 +27,11 @@ The code in edits uses VS Code's default colors. Pick another theme in `~/.pi/ag
 
 Prefer something calmer than Claude Code's look? Set `"polish": { "look": "line" }`, or try the looks in a running session with `/look`:
 
-- `line`: a thin line above the input that fades from your theme's accent color, and a small bar beside your messages.
+- `line`: a thin line above the input that fades from your theme's accent color, and a small bar and soft background for your messages.
 - `box`: a rounded input box, and your messages on a soft panel.
 - `panel`: your messages in bold, and the input on a soft panel.
 
-In all three, replies have no dots, tables have no grid, and [pi-context-bar](../pi-context-bar), [pi-tasklist](../pi-tasklist) and [pi-background](../pi-background) take one quiet line each.
+In all three, dots are grey, tables have no grid, and [pi-context-bar](../pi-context-bar), [pi-tasklist](../pi-tasklist) and [pi-background](../pi-background) take one quiet line each.
 
 ## Compatibility
 

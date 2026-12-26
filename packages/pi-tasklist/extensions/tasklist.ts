@@ -262,7 +262,7 @@ export default function (pi: ExtensionAPI) {
 					if (look()) {
 						const done = todos.filter((todo) => todo.status === "completed").length;
 						const filled = Math.round((done / Math.max(1, todos.length)) * 12);
-						const progress = theme.fg("accent", "━".repeat(filled)) + theme.fg("borderMuted", "━".repeat(12 - filled)) + theme.fg("dim", ` ${done}/${todos.length}`);
+						const progress = theme.fg("muted", "━".repeat(filled)) + theme.fg("borderMuted", "━".repeat(12 - filled)) + theme.fg("dim", ` ${done}/${todos.length} tasks`);
 						const title = opened ? "Tasks" : (current(todos) ?? "Tasks");
 						const left = truncateToWidth(`  ${theme.fg("toolTitle", title)}${opened ? "" : theme.fg("dim", minutes(since))}`, Math.max(0, width - visibleWidth(progress) - 2));
 						const line = truncateToWidth(left + " ".repeat(Math.max(1, width - visibleWidth(left) - visibleWidth(progress))) + progress, width);
