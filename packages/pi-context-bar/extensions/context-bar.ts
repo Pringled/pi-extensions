@@ -5,7 +5,7 @@ import { formatWindow, percent, trackCodexUsage } from "./codex.ts";
 const BAR_WIDTH = 16;
 const MIN_BAR_WIDTH = 5;
 // What goes first when the window is too narrow for everything. The model and the context percentage always stay
-const DROPS = ["provider", "label", "resets", "weekly", "tokens", "bar", "usage", "thinking", "branch"] as const;
+const DROPS = ["label", "resets", "weekly", "tokens", "bar", "usage", "thinking", "branch", "provider"] as const;
 
 function fmtTokens(n: number): string {
 	if (n < 1000) return `${n}`;
