@@ -146,6 +146,12 @@ const timing = (run: Run) => {
 	return `${elapsed(run)}${quiet >= QUIET_MS ? ` · quiet for ${Math.floor(quiet / 60_000)} min` : ""}`;
 };
 
+/** One line with something at its right edge, which stays when the left part has to be cut. */
+function spread(left: string, right: string, width: number): string {
+	const cut = truncateToWidth(left, Math.max(0, width - visibleWidth(right) - 2));
+	return truncateToWidth(cut + " ".repeat(Math.max(1, width - visibleWidth(cut) - visibleWidth(right))) + right, width);
+}
+
 export default function (pi: ExtensionAPI) {
 	const runs = new Set<Run>();
 	let stopped = false;
@@ -163,7 +169,7 @@ export default function (pi: ExtensionAPI) {
 			// The agent on each rendered row, or "fold" for the "N agents" line
 			let rows: (Run | "fold")[] = [];
 			// join("") is empty for an agent without steps, which runs as one step without a name
-			const row = (run: Run, lead: string, width: number) => truncateToWidth(lead + theme.fg("toolTitle", run.label) + theme.fg("dim", `${run.steps.join("") ? ` · ${run.steps.join(", ")}` : ""} · ${timing(run)}`), width);
+			const row = (run: Run, width: number) => spread(`  ${theme.fg("toolTitle", run.label)}${theme.fg("dim", run.steps.join("") ? `  ${run.steps.join(", ")}` : "")}`, theme.fg("dim", timing(run)), width);
 			return {
 				invalidate() {},
 				// Clicking an agent's line shows what it's doing
@@ -178,14 +184,17 @@ export default function (pi: ExtensionAPI) {
 				},
 				render(width: number) {
 					const live = listed();
+					// An empty line below the last of the agents, jobs and goal, apart from the task list or the input
+					const followed = (globalThis as any)[Symbol.for("pi-background.shown")]?.() || (ctx.ui as any)[Symbol.for("pi-extensions.widgets")]?.has("goal");
+					const space = followed ? [] : [""];
 					if (live.length < 2) {
 						rows = live;
-						return live.map((run) => row(run, theme.fg("accent", "▸ "), width));
+						return live.length ? [row(live[0], width), ...space] : [];
 					}
 					const longest = live.reduce((a, b) => (b.started < a.started ? b : a));
-					const head = theme.fg("accent", agentsOpen ? "▾ " : "▸ ") + theme.fg("toolTitle", `${live.length} agents`) + theme.fg("dim", ` · ${elapsed(longest)}${agentsOpen ? "" : ` · ${longest.label}`}`);
+					const head = theme.fg("dim", agentsOpen ? "▾ " : "▸ ") + theme.fg("toolTitle", `${live.length} agents`) + theme.fg("dim", agentsOpen ? "" : `  ${longest.label}`);
 					rows = ["fold", ...(agentsOpen ? live : [])];
-					return [truncateToWidth(head, width), ...(agentsOpen ? live.map((run) => row(run, "  ", width)) : [])];
+					return [spread(head, theme.fg("dim", elapsed(longest)), width), ...(agentsOpen ? live.map((run) => row(run, width)) : []), ...space];
 				},
 			};
 		});
@@ -359,11 +368,11 @@ export default function (pi: ExtensionAPI) {
 		return {
 			invalidate() {},
 			render: (width: number) => [
-				truncateToWidth(theme.fg(d.failed ? "error" : paused ? "warning" : "success", "● ") + theme.fg("toolTitle", d.label) + theme.fg("dim", ` · ${d.failed ? "failed" : paused ? "paused" : "done"} in ${d.time}`), width),
-				...text.render(Math.max(10, width - 4)).map((line, i) => (i === 0 ? theme.fg("dim", "  └ ") : "    ") + line),
-				...(d.saved ? ["", truncateToWidth(theme.fg("dim", `    /agent --continue ${d.failed ? "tries again from the step that failed" : "goes on"}, with anything you want to say after it`), width)] : []),
+				truncateToWidth(`${d.failed ? theme.fg("error", "● ") : "  "}${theme.fg("toolTitle", d.label)}  ${d.failed ? theme.bold(theme.fg("error", "failed")) : theme.fg(paused ? "warning" : "dim", paused ? "paused" : "done")}${theme.fg("dim", ` ${d.failed ? "after" : "in"} ${d.time}`)}`, width),
+				...text.render(Math.max(10, width - 2)).map((line) => "  " + line),
+				...(d.saved ? ["", truncateToWidth(theme.fg("dim", `  /agent --continue ${d.failed ? "tries again from the step that failed" : "goes on"}, with anything you want to say after it`), width)] : []),
 				// The commands that open its sessions, shown with ctrl+o. Reports from before agents had steps have one id
-				...(expanded ? (d.sessions ?? [{ id: d.id, name: undefined }]).map(({ name, id }) => theme.fg("dim", `    pi --session ${id}${name ? ` · ${name}` : ""}`)) : []),
+				...(expanded ? (d.sessions ?? [{ id: d.id, name: undefined }]).map(({ name, id }) => theme.fg("dim", `  pi --session ${id}${name ? ` · ${name}` : ""}`)) : []),
 			],
 		};
 	});

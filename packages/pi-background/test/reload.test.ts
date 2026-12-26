@@ -14,7 +14,7 @@ test("a running job carries on through /reload: the jobs line shows it again, an
 	await until(() => pi.ui.widget("background-jobs")?.some((line) => line.includes("started")));
 
 	await pi.session.reload();
-	await until(() => pi.ui.widget("background-jobs")?.some((line) => line.startsWith("  bg1 slow.sh")));
+	await until(() => pi.ui.widget("background-jobs")?.some((line) => line.startsWith("  slow.sh  bg1")));
 	await until(() => text(last(pi, "assistant")) === "It finished.");
 	const reports = pi.session.messages.filter((m: any) => m.customType === "background-job");
 	assert.equal(reports.length, 1);

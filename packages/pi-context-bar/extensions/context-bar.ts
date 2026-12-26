@@ -1,5 +1,5 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { backgroundAnsi, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
+import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import { formatWindow, percent, trackCodexUsage } from "./codex.ts";
 
 const BAR_WIDTH = 16;
@@ -42,12 +42,10 @@ export default function (pi: ExtensionAPI) {
 					// percent is null when the token count is unknown, e.g. right after compaction
 					const pctUsed = Math.min(100, Math.max(0, contextUsage?.percent ?? (contextWindow > 0 ? (used / contextWindow) * 100 : 0)));
 					const barColor = pctUsed >= 80 ? "error" : pctUsed >= 50 ? "warning" : "success";
-					// A smooth meter: eighths of a block on a quiet track, with at least one eighth once anything is used
-					const track = backgroundAnsi((theme as any).colors.borderMuted, theme.getColorMode());
+					// The same line as pi-tasklist's progress, with at least one step once anything is used
 					const bar = (size: number) => {
-						const eighths = Math.max(pctUsed > 0 ? 1 : 0, Math.round((pctUsed / 100) * size * 8));
-						const filled = "█".repeat(eighths >> 3) + ["", "▏", "▎", "▍", "▌", "▋", "▊", "▉"][eighths & 7];
-						return `${track}${theme.fg(barColor, filled)}${" ".repeat(size - Math.ceil(eighths / 8))}\x1b[49m`;
+						const filled = Math.max(pctUsed > 0 ? 1 : 0, Math.round((pctUsed / 100) * size));
+						return theme.fg(barColor, "━".repeat(filled)) + theme.fg("borderMuted", "━".repeat(size - filled));
 					};
 
 					const branch = footerData.getGitBranch();

@@ -9,7 +9,7 @@ export const keepTheme = (theme: unknown) => {
 	(globalThis as any)[themeKey] = theme;
 };
 
-// Colors are mixed as RGB: Pi mixes around the color wheel by default, which gives other hues on the way to a grey
+// Mixed as RGB, since going around the color wheel (oklch) gives other hues on the way to a grey. Only the logo wants those
 const FG_END = "\x1b[39m";
 export const mixed = (theme: any, from: string, to: string | Color, amount: number) =>
 	foregroundAnsi(mixColors(theme.colors[from], typeof to === "string" ? theme.colors[to] : to, amount, "srgb"), theme.getColorMode());
@@ -18,13 +18,13 @@ export const mixed = (theme: any, from: string, to: string | Color, amount: numb
 export const strong = (theme: any, text: string) => `${mixed(theme, "text", parseColor(theme.appearance === "light" ? "#000000" : "#ffffff"), 0.55)}${theme.bold(text)}${FG_END}`;
 
 /** Text that fades from one color into another over its first part, or in the second one without truecolor, which would show bands. */
-export function fade(theme: any, text: string, from: Color, to: Color, over: number): string {
+export function fade(theme: any, text: string, from: Color, to: Color, over: number, space: "srgb" | "oklch" = "srgb"): string {
 	const mode = theme.getColorMode();
 	if (mode !== "truecolor") return foregroundAnsi(to, mode) + text + FG_END;
 	const chars = [...text];
 	const step = Math.max(1, Math.ceil(chars.length / 40));
 	let out = "";
-	for (let i = 0; i < chars.length; i += step) out += foregroundAnsi(mixColors(from, to, Math.min(1, i / Math.max(1, chars.length * over)), "srgb"), mode) + chars.slice(i, i + step).join("");
+	for (let i = 0; i < chars.length; i += step) out += foregroundAnsi(mixColors(from, to, Math.min(1, i / Math.max(1, chars.length * over)), space), mode) + chars.slice(i, i + step).join("");
 	return out + FG_END;
 }
 
@@ -69,7 +69,7 @@ function header(theme: any, width: number): string[] {
 		`${strong(theme, basename(process.cwd()) || "Pi")}  ${theme.fg("dim", `Pi ${VERSION}`)}`,
 		theme.fg("dim", `${keyText("app.interrupt")} to interrupt · / for commands · ! for shell · ${keyText("app.tools.expand")} for details`),
 	];
-	return ["", ...LOGO.map((row, i) => truncateToWidth(`  ${fade(theme, row, theme.colors.accent, theme.colors.mdLink, 1)}  ${text[i]}`, width)), ""];
+	return ["", ...LOGO.map((row, i) => truncateToWidth(`  ${fade(theme, row, theme.colors.accent, theme.colors.mdLink, 1, "oklch")}  ${text[i]}`, width)), ""];
 }
 
 export default function (pi: ExtensionAPI) {

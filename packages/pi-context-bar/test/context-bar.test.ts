@@ -10,7 +10,7 @@ test("the footer shows the model, branch, context and other extensions' statuses
 	pi.ui.footerData.getExtensionStatuses = () => new Map([["b-ext", "second"], ["a-ext", "first\n  status"]]);
 	await pi.session.prompt("hello");
 	const [line] = plain(pi.ui.footer.render(200));
-	assert.match(line, /^faux\/faux-1 │ ⎇ main │ Context +\S* *\d+k?\/128k \(<?\d+%\) │ first status │ second$/);
+	assert.match(line, /^faux\/faux-1 │ ⎇ main │ Context ━+ \d+k?\/128k \(<?\d+%\) │ first status │ second$/);
 	await pi.dispose();
 });
 
@@ -83,10 +83,10 @@ test("in a narrower terminal the bar shrinks, then details go, but never the mod
 	const pi = await startPi({ extensions });
 	pi.ui.footerData.getExtensionStatuses = () => new Map([["a-ext", "a long status that will not fit"]]);
 	for (const [width, shown] of [
-		[200, /^faux\/faux-1 │ ⎇ main │ Context {18}0\/128k \(0%\) │ a long status that will not fit$/],
-		[50, /^faux\/faux-1 │ ⎇ main │ Context {7,17}0\/128k \(0%\)$/],
-		[40, /^faux-1 │ ⎇ main │  {6,17}0\/128k \(0%\)$/],
-		[27, /^faux-1 │ ⎇ main │  *0%$/],
+		[200, /^faux\/faux-1 │ ⎇ main │ Context ━{16} 0\/128k \(0%\) │ a long status that will not fit$/],
+		[50, /^faux\/faux-1 │ ⎇ main │ Context ━{5,15} 0\/128k \(0%\)$/],
+		[40, /^faux-1 │ ⎇ main │ ━{5,16} 0\/128k \(0%\)$/],
+		[27, /^faux-1 │ ⎇ main │ (━+ )?0%$/],
 		[12, /^faux-1 │ 0%$/],
 	] as const) {
 		const [line] = plain(pi.ui.footer.render(width));

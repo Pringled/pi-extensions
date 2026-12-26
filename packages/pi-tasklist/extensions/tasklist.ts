@@ -66,7 +66,7 @@ function items(theme: Theme, todos: Todo[], width: number, since?: number, unfol
 function heading(theme: Theme, todos: Todo[]) {
 	const done = todos.filter((todo) => todo.status === "completed").length;
 	const filled = Math.round((done / Math.max(1, todos.length)) * BAR);
-	const bar = theme.fg("warning", "━".repeat(filled)) + theme.fg("dim", "─".repeat(BAR - filled));
+	const bar = theme.fg(done === todos.length ? "success" : "warning", "━".repeat(filled)) + theme.fg("borderMuted", "━".repeat(BAR - filled));
 	return `  ${theme.fg("toolTitle", "Tasks")} ${bar} ${theme.fg("dim", `${done}/${todos.length}`)}`;
 }
 

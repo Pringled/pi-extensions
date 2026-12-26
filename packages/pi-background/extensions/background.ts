@@ -461,6 +461,8 @@ export default function (pi: ExtensionAPI) {
 	(globalThis as any)[Symbol.for("pi-background.movable")] = hinted;
 	(globalThis as any)[Symbol.for("pi-background.running")] = () => running().length;
 	(globalThis as any)[Symbol.for("pi-background.moveKey")] = moveKey;
+	// Whether the jobs line shows, so the agents' line above it leaves the empty line to this one
+	(globalThis as any)[Symbol.for("pi-background.shown")] = () => jobsLine() !== "off" && running().some((job) => job !== viewing);
 	let stopMoveKey = () => {};
 	// Whether several jobs show a row each, kept outside the line so it stays when the line is set again
 	let jobsOpen = false;
@@ -484,14 +486,16 @@ export default function (pi: ExtensionAPI) {
 				}
 				const live = running().filter((job) => job !== viewing);
 				const silentFor = (job: Job) => Date.now() - (job.lastOutput ?? job.started);
+				// The time stays at the right edge when the rest has to be cut
+				const spread = (left: string, right: string) => {
+					const cut = truncateToWidth(left, Math.max(0, width - visibleWidth(right) - 2));
+					return truncateToWidth(cut + " ".repeat(Math.max(1, width - visibleWidth(cut) - visibleWidth(right))) + right, width);
+				};
 				const row = (job: Job) => {
 					const silent = silentFor(job);
-					const detail = silent >= SILENT_AFTER_MS ? `  no output for ${duration(silent)}` : jobsLine() === "full" && job.lastLine ? `  ${job.lastLine}` : "";
+					const detail = silent >= SILENT_AFTER_MS ? ` · no output for ${duration(silent)}` : jobsLine() === "full" && job.lastLine ? ` · ${job.lastLine}` : "";
 					const eta = timeLeft([job]);
-					// The time stays at the right edge when the last output has to be cut
-					const end = theme.fg("dim", elapsed(job) + (eta ? ` · ${eta}` : ""));
-					const start = truncateToWidth(`  ${theme.fg("dim", job.id)} ${theme.fg("toolTitle", jobName(job))}${theme.fg("dim", detail)}`, Math.max(0, width - visibleWidth(end) - 2));
-					return truncateToWidth(start + " ".repeat(Math.max(1, width - visibleWidth(start) - visibleWidth(end))) + end, width);
+					return spread(`  ${theme.fg("toolTitle", jobName(job))}${theme.fg("dim", `  ${job.id}${detail}`)}`, theme.fg("dim", elapsed(job) + (eta ? ` · ${eta}` : "")));
 				};
 				let lines: string[];
 				if (live.length === 1) {
@@ -503,18 +507,18 @@ export default function (pi: ExtensionAPI) {
 					const silent = live.filter((job) => silentFor(job) >= SILENT_AFTER_MS);
 					const left = timeLeft(live);
 					const longest = left ? live.reduce((a, b) => ((remaining(b) ?? 0) > (remaining(a) ?? 0) ? b : a)) : undefined;
-					const detail = silent.length > 1 ? theme.fg("warning", ` · ${silent.length} silent for ${SILENT_AFTER_MS / 60_000}m+`) : silent.length ? theme.fg("warning", ` · ${silent[0].id} no output for ${duration(silentFor(silent[0]))}`) : !jobsOpen && longest ? theme.fg("dim", ` · ${longest.id} ${jobName(longest)}`) : "";
-					const head = "  " + theme.fg("toolTitle", `${live.length} jobs`) + theme.fg("dim", left ? ` · ${left}` : "") + detail;
+					const detail = silent.length > 1 ? theme.fg("warning", `  ${silent.length} silent for ${SILENT_AFTER_MS / 60_000}m+`) : silent.length ? theme.fg("warning", `  ${jobName(silent[0])}: no output for ${duration(silentFor(silent[0]))}`) : !jobsOpen && longest ? theme.fg("dim", `  ${jobName(longest)}`) : "";
+					const head = theme.fg("dim", jobsOpen ? "▾ " : "▸ ") + theme.fg("toolTitle", `${live.length} jobs`) + detail;
 					rowTargets = ["", ...(jobsOpen ? live.map((job) => job.id) : [])];
-					lines = [truncateToWidth(head, width), ...(jobsOpen ? live.map(row) : [])];
+					lines = [spread(head, theme.fg("dim", left ?? "")), ...(jobsOpen ? live.map(row) : [])];
 				} else {
 					rowTargets = [];
 					lines = [];
 				}
 				const key = moveKey();
 				if (key && hinted.size > 0 && !(globalThis as any)[Symbol.for("pi-polish.showsMoveHint")]) lines.push(theme.fg("dim", `  ${key} to run in background`));
-				// An empty line below, apart from the task list or the input
-				return lines.length ? [...lines, ""] : lines;
+				// An empty line below the last of the agents, jobs and goal, apart from the task list or the input
+				return lines.length && !(ctx.ui as any)[Symbol.for("pi-extensions.widgets")]?.has("goal") ? [...lines, ""] : lines;
 			},
 		};
 	};
