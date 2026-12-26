@@ -31,7 +31,7 @@ Prefer something calmer than Claude Code's look? Set `"polish": { "look": "line"
 - `box`: a rounded input box, and your messages on a soft panel.
 - `panel`: your messages in bold, and the input on a soft panel.
 
-In all three, dots are grey, tables have no grid, and [pi-context-bar](../pi-context-bar), [pi-tasklist](../pi-tasklist) and [pi-background](../pi-background) take one quiet line each.
+In all three, dots are grey, and [pi-context-bar](../pi-context-bar), [pi-tasklist](../pi-tasklist) and [pi-background](../pi-background) get quieter too.
 
 ## Compatibility
 
