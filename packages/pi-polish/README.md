@@ -17,7 +17,7 @@ pi install npm:pi-polish
 - Edits and new files show as diffs with syntax highlighting, in a green and red that suit your terminal's background.
 - A red dot marks tool calls that failed, and the time a group of calls took is at the right.
 - A status line in your theme's accent color shows what Pi is doing, the time and the tokens so far, and a dim line says how long it worked when it's done.
-- A bar in your theme's accent color marks your messages, and `●` marks Pi's replies.
+- `❯` marks your messages and `●` marks Pi's replies.
 - Tables in Pi's replies get a muted rounded grid with numbers aligned right, and headings and code blocks lose their markdown symbols, so they're easier to read.
 - Pi is asked to change files with its edit and write tools rather than `sed -i`, so changes show as diffs.
 

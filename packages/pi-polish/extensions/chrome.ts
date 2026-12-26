@@ -94,13 +94,11 @@ export default function (pi: ExtensionAPI) {
 				if (lines.length < 3) return lines;
 				const strip = (l: string) => l.replace(OSC133_START, "").replace(OSC133_END, "");
 				const body = lines.slice(1, -1).map(strip);
-				// The bar runs along every line, so a long message stays one block
-				const bar = currentTheme()?.fg("accent", "▌") ?? "▌";
-				const marked = body.map((line) => markFirstLine(line, bar));
-				marked[0] = OSC133_START + marked[0];
-				marked[marked.length - 1] += OSC133_END;
+				// The same mark as in the input
+				body[0] = OSC133_START + markFirstLine(body[0], currentTheme()?.fg("accent", PROMPT) ?? PROMPT);
+				body[body.length - 1] += OSC133_END;
 				// Room above, so the start of each turn is easy to find
-				return ["", ...marked];
+				return ["", ...body];
 			},
 		);
 	} catch (err) {

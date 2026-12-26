@@ -16,7 +16,7 @@ const editor: any = () => ({
 
 test("messages, replies and the input get their markers", async () => {
 	const pi = await startPi({ extensions, editor });
-	assert.deepEqual(plain(new UserMessageComponent("fix it\nnow").render(12)), ["", "▌ fix it", "▌ now"]);
+	assert.deepEqual(plain(new UserMessageComponent("fix it\nnow").render(12)), ["", "❯ fix it", "  now"]);
 	const reply = new AssistantMessageComponent(fauxAssistantMessage("**Fixed:**\n\n- one\n\n> Thanks!") as any);
 	assert.deepEqual(plain(reply.render(40)).filter(Boolean), ["● Fixed:", "  • one", "  ▎ Thanks!"]);
 	assert.deepEqual(plain(pi.ui.editor({}, {}, {}).render(12)), ["────────────", "❯ hi", ""]);
@@ -39,6 +39,6 @@ test("the light and the fade use the theme's colors, and are left out without tr
 	const colors = (text: string) => new Set(text.match(/\x1b\[38;[\d;]+m/g)).size;
 	const most = (mode: string) => Math.max(...shimmer(inMode(mode), "Thinking…", ["*"]).map(colors));
 	assert.deepEqual([most("truecolor") > 1, most("256color") > 1], [true, false]);
-	assert.deepEqual(["truecolor", "256color"].map((mode) => colors(fade(inMode(mode), "────────", "accent", "borderMuted")) > 1), [true, false]);
+	assert.deepEqual(["truecolor", "256color"].map((mode) => colors(fade(inMode(mode), "────────", pi.ui.theme.colors.accent, pi.ui.theme.colors.borderMuted, 1)) > 1), [true, false]);
 	await pi.dispose();
 });
