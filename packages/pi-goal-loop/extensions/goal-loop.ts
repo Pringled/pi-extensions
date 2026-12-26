@@ -86,16 +86,20 @@ export default function (pi: ExtensionAPI) {
 				return { handled: true };
 			},
 			render(width: number) {
-				// ▸ when the goal is cut to one line, ▾ when it shows in full under it, like pi-background's jobs line
-				const mark = theme.fg(phase === "paused" ? "warning" : "accent", unfolded ? "▾ " : "▸ ") + theme.fg("toolTitle", "Goal");
-				const right = theme.fg("dim", ` · ${phase === "checking" ? "checking…" : phase === "paused" ? "paused, waiting for you" : usage(shown)}`);
+				// ▸ when the goal is cut to one line, ▾ when it shows in full under it, like pi-background's jobs line. An empty
+				// line below keeps it apart from the task list or the input
+				const mark = theme.fg("muted", unfolded ? "▾ " : "▸ ") + theme.fg("toolTitle", "Goal");
+				const right = theme.fg(phase === "paused" ? "warning" : "dim", phase === "checking" ? "checking…" : phase === "paused" ? "paused, waiting for you" : usage(shown));
+				const head = (text: string) => {
+					const left = truncateToWidth(`${mark}${text}`, Math.max(0, width - visibleWidth(right) - 2));
+					return truncateToWidth(left + " ".repeat(Math.max(1, width - visibleWidth(left) - visibleWidth(right))) + right, width);
+				};
 				if (unfolded) {
 					const full = shown.condition.split("\n").flatMap((text) => wrapTextWithAnsi(text, Math.max(10, width - 2)));
-					return [truncateToWidth(mark + right, width), ...full.map((text) => "  " + theme.fg("muted", text))];
+					return [head(""), ...full.map((text) => "  " + theme.fg("muted", text)), ""];
 				}
-				const room = Math.max(10, width - visibleWidth(mark) - 1 - visibleWidth(right));
 				// A goal written over several lines still shows on one
-				return [truncateToWidth(`${mark} ${theme.fg("muted", truncateToWidth(shown.condition.replace(/\s+/g, " "), room))}${right}`, width)];
+				return [head(`  ${theme.fg("muted", shown.condition.replace(/\s+/g, " "))}`), ""];
 			},
 		}));
 	};
@@ -113,12 +117,12 @@ export default function (pi: ExtensionAPI) {
 		invalidate() {},
 		render(width: number) {
 			const { kind } = (message.details ?? {}) as { kind?: string };
-			const mark = kind === "met" ? theme.fg("success", "✓ ") : kind === "stopped" ? theme.fg("warning", "◎ ") : theme.fg("accent", "◎ ");
 			// The label up to the first colon stands out, the rest is softer, like pi-heads-up's note
 			const content = String(message.content);
-			const cut = content.indexOf(":") + 1;
-			const text = theme.fg("toolTitle", content.slice(0, cut)) + theme.fg("muted", content.slice(cut));
-			return wrapTextWithAnsi(text, Math.max(10, width - 2)).map((line, i) => (i === 0 ? mark : "  ") + line);
+			const cut = Math.max(0, content.indexOf(":"));
+			const label = theme.fg(kind === "met" ? "success" : kind === "stopped" ? "warning" : "toolTitle", content.slice(0, cut));
+			const text = `${label}${cut ? "  " : ""}${theme.fg("muted", content.slice(cut).replace(/^:\s*/, ""))}`;
+			return wrapTextWithAnsi(text, Math.max(10, width - 2)).map((line) => "  " + line);
 		},
 	}));
 

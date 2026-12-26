@@ -18,5 +18,5 @@ Sleep 4s
 Type "/recap"
 Sleep 500ms
 Enter
-Wait+Screen@60s /※ recap/
+Wait+Screen@60s /Recap  /
 Sleep 6s

@@ -39,7 +39,7 @@ test("consecutive reads, commands and fetches fold into one summary row, which a
 	assert.deepEqual(plain(row(pi, "read", "r2", calls[1].arguments).render(80)), []);
 	assert.deepEqual(plain(row(pi, "bash", "b1", calls[3].arguments).render(80)), []);
 
-	const tree = ["● Read 2 files, ran 1 shell command, fetched 1 page", "  ├ ● Read a.txt", "  │   alpha", "  ├ ● Read b.txt", "  │   beta", "  ├ ● $ echo hi", "  │   hi", `  └ ● Fetch ${url}`, "      page"];
+	const tree = ["  Read 2 files, ran 1 shell command, fetched 1 page", "  ├ Read a.txt", "  │   alpha", "  ├ Read b.txt", "  │   beta", "  ├ $ echo hi", "  │   hi", `  └ Fetch ${url}`, "      page"];
 	click(first());
 	assert.deepEqual(plain(first().render(80)), tree);
 	click(first());
@@ -66,7 +66,7 @@ test("with pi-background, starting and checking jobs joins the summary row, and 
 	assert.deepEqual(first(), ["  Ran 1 shell command, started 1 background job, checked 1 background job"]);
 	assert.deepEqual(plain(row(pi, "bg_run", "j1", calls[1].arguments).render(80)), []);
 	click(row(pi, "bash", "b1", calls[0].arguments));
-	assert.deepEqual(first().filter((line) => line.includes("$ ")), ["  ├ ● $ echo hi", "  ├ ● $ echo trained"]);
+	assert.deepEqual(first().filter((line) => line.includes("$ ")), ["  ├ $ echo hi", "  ├ $ echo trained"]);
 	await pi.dispose();
 });
 
@@ -78,16 +78,17 @@ test("an edit shows what changed as a diff under the row", async () => {
 	await pi.session.prompt("edit it");
 	const result = pi.session.messages.find((m: any) => m.role === "toolResult");
 	const renderers = pi.runner.resolveToolRenderers("edit", () => undefined)!;
-	const context = { toolCallId: "e1", args, expanded: false, isError: false, isPartial: false, executionStarted: true, invalidate() {} };
+	const context = { toolCallId: "e1", args, expanded: false, isError: false, isPartial: false, executionStarted: true, state: {}, invalidate() {} };
 
-	assert.deepEqual(plain(renderers.renderCall!(args, theme, context as any).render(80)), ["● Update app.py"]);
+	const header = renderers.renderCall!(args, theme, context as any);
+	assert.deepEqual(plain(header.render(80)), ["  Editing app.py"]);
 	const raw = renderers.renderResult!(result as any, { expanded: false, isPartial: false }, theme, context as any).render(80);
 	const lines = plain(raw);
-	assert.equal(lines[0], "  └ Added 1 line, removed 1 line");
+	assert.deepEqual(plain(header.render(80)), ["  Edited app.py  +1 -1"]);
 	// Removed lines get a red background and added ones a green one
-	const [removed, added] = [raw[1], raw[2]].map((line) => /\x1b\[48;2;(\d+);(\d+)/.exec(line)!.slice(1).map(Number));
+	const [removed, added] = [raw[0], raw[1]].map((line) => /\x1b\[48;2;(\d+);(\d+)/.exec(line)!.slice(1).map(Number));
 	assert.ok(removed[0] > removed[1] + 20 && added[1] > added[0] + 20, `${removed} ${added}`);
-	assert.deepEqual(lines.slice(1).map((line) => line.trim()), ["1 - print('hello')", "1 + print('bye')", "2   print('done')"]);
+	assert.deepEqual(lines.map((line) => line.trim()), ["1 - print('hello')", "1 + print('bye')", "2   print('done')"]);
 	await pi.dispose();
 });
 
@@ -96,10 +97,10 @@ writeFileSync(join(getAgentDir(), "mine.json"), JSON.stringify({ type: "dark", c
 for (const [codeTheme, color] of [["nord", "163;190;140"], [join(getAgentDir(), "mine.json"), "170;187;204"], ["nope", undefined]] as const) {
 	test(`edits use the code theme ${color ? basename(codeTheme) : "default when the picked one doesn't exist"}`, async () => {
 		const pi = await startPi({ extensions, settings: { polish: { codeTheme } } });
-		const context = { toolCallId: "e1", args: { path: "app.py", edits: [] }, expanded: false, isError: false, isPartial: false, executionStarted: true, invalidate() {} };
+		const context = { toolCallId: "e1", args: { path: "app.py", edits: [] }, expanded: false, isError: false, isPartial: false, executionStarted: true, state: {}, invalidate() {} };
 		const result = { content: [], details: { diff: "+1 print('bye')" } };
 		const lines = pi.runner.resolveToolRenderers("edit", () => undefined)!.renderResult!(result as any, { expanded: false, isPartial: false }, theme, context as any).render(80);
-		if (color) assert.ok(lines[1].replace("'bye", "bye").includes(`\x1b[38;2;${color}mbye`), JSON.stringify(lines[1]));
+		if (color) assert.ok(lines[0].replace("'bye", "bye").includes(`\x1b[38;2;${color}mbye`), JSON.stringify(lines[0]));
 		else assert.deepEqual(pi.ui.notes.at(-1), { message: 'pi-polish can\'t load the code theme "nope", so it uses the default', type: "warning" });
 		// The redraw at startup comes a moment later
 		await until(() => !pi.ui.widgets.has("pi-polish-redraw"));
@@ -119,11 +120,10 @@ test("Go diffs that Shiki's regexes choke on still render", async () => {
 		["-1 type T struct {", "+1 type U struct {", ' 2     a.SomeLongField = &pkg.GenericTypeName[pkg.TypeParameterName]{Inner: pkg.TypeParameterName{Name: "a.long.example.value"}}'],
 	];
 	const args = { path: "main.go", edits: [] };
-	const context = { toolCallId: "e1", args, expanded: false, isError: false, isPartial: false, executionStarted: true, invalidate() {} };
+	const context = { toolCallId: "e1", args, expanded: false, isError: false, isPartial: false, executionStarted: true, state: {}, invalidate() {} };
 	const renderers = pi.runner.resolveToolRenderers("edit", () => undefined)!;
 	const [first, second] = diffs.map((diff) =>
 		plain(renderers.renderResult!({ content: [], details: { diff: diff.join("\n") } } as any, { expanded: false, isPartial: false }, theme, context as any).render(200))
-			.slice(1)
 			.map((line) => line.trim().replace(/\s+/g, " ")),
 	);
 	assert.equal(first[0], "1 - type T struct {");
@@ -143,7 +143,7 @@ test("with pi-background, a command that can move to the background says so unde
 	});
 	const prompt = pi.session.prompt("wait");
 	await until(() => plain(row(pi, "bash", "s1", { command: "sleep 30" }).render(80)).length === 3);
-	assert.deepEqual(plain(row(pi, "bash", "s1", { command: "sleep 30" }).render(80)).slice(1), ["  └ $ sleep 30", "    (alt+b to run in background)"]);
+	assert.deepEqual(plain(row(pi, "bash", "s1", { command: "sleep 30" }).render(80)).slice(1), ["  $ sleep 30", "  (alt+b to run in background)"]);
 	// Only pi-polish shows the hint, not pi-background's jobs line too
 	assert.deepEqual(pi.ui.widget("background-jobs"), []);
 	assert.equal(pi.ui.input("\x1bb"), true);

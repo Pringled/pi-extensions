@@ -13,5 +13,5 @@ Sleep 1s
 Type@20ms "Find the paper that introduced LoRA and sum up its main result in one sentence, with a link."
 Sleep 500ms
 Enter
-Wait+Screen@180s /Worked for/
+Wait+Screen@180s /\d+s · \d+:\d+ [AP]M/
 Sleep 6s

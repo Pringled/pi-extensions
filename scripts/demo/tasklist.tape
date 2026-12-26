@@ -31,5 +31,5 @@ Type "□"
 Ctrl+G
 Sleep 5s
 Escape
-Wait+Screen@240s /Worked for/
+Wait+Screen@240s /\d+s · \d+:\d+ [AP]M/
 Sleep 6s

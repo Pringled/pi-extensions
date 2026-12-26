@@ -42,7 +42,7 @@ export class FakeUI {
 	answers: unknown[] = [];
 	dialogs: { title: string; body: unknown }[] = [];
 	inputs: ((data: string) => { consume?: boolean; data?: string } | undefined)[] = [];
-	tui = { requestRender() {}, terminal: { rows: 40, columns: 100 } };
+	tui = { requestRender() {}, invalidate() {}, terminal: { rows: 40, columns: 100 } };
 	theme = theme;
 
 	/** The ctx.ui extensions get: these methods, and no-ops for the rest of Pi's UI */

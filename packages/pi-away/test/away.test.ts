@@ -7,7 +7,7 @@ const extensions = ["packages/pi-away/extensions/away.ts"];
 test("/recap shows the model's recap on one line, and the next run clears it", async () => {
 	const pi = await startPi({ extensions, replies: [fauxAssistantMessage("Fixed `parse()`.\n\nNext: run the tests."), fauxAssistantMessage("ok")] });
 	await pi.command("/recap");
-	assert.deepEqual(pi.ui.widget("recap"), ["", "※ recap: Fixed parse(). Next: run the tests."]);
+	assert.deepEqual(pi.ui.widget("recap"), ["  Recap  Fixed parse(). Next: run the tests.", ""]);
 
 	await pi.session.prompt("go on");
 	assert.equal(pi.ui.widget("recap"), undefined);

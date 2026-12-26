@@ -27,7 +27,7 @@ export default function (pi: ExtensionAPI) {
 	let lastRequest: AgentMessage[] | undefined;
 	let lastReply: AgentMessage | undefined;
 
-	// Dimmed, with the recap wrapped to line up after its label. A blank line above keeps it apart from other widgets, such as pi-polish's turn summary
+	// Dimmed, with the recap wrapped to line up after its label. A blank line below keeps it apart from other widgets or the input
 	const show = (ctx: ExtensionContext, recap: string | undefined) =>
 		setWidgetInOrder(
 			ctx.ui,
@@ -36,13 +36,13 @@ export default function (pi: ExtensionAPI) {
 				? (_tui, theme) => ({
 						invalidate() {},
 						render(width: number) {
-							const label = "※ recap: ";
+							const label = "  Recap  ";
 							const indent = visibleWidth(label);
 							return [
-								"",
 								...wrapTextWithAnsi(recap, Math.max(10, width - indent - 1)).map((line, i) =>
-									theme.fg("dim", (i === 0 ? label : " ".repeat(indent)) + line),
+									(i === 0 ? theme.fg("toolTitle", label) : " ".repeat(indent)) + theme.fg("dim", line),
 								),
+								"",
 							];
 						},
 					})

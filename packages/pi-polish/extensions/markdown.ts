@@ -1,9 +1,9 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Markdown, stripTerminalSequences, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 
+import { currentTheme, keepTheme, strong } from "./look.ts";
+
 const patched = Symbol.for("pi-polish.markdown");
-// The UI theme, kept globally: after /reload the prototype is already patched by the first load, which reads it from here
-const uiTheme = Symbol.for("pi-polish.markdownTheme");
 // A cell that is only a number, such as 42, -3.5, 1,234, $12, 98%, 1.2k or 30ms, which a table aligns right
 const NUMBER = /^[-+]?[$€£]?\d[\d,.]*\s?(%|[kKMBx]|ms|s)?$/;
 // A cell that stands for a missing value, which doesn't stop a column of numbers aligning right
@@ -31,7 +31,7 @@ function wrap(text: string, width: number): string[] {
 }
 
 /**
- * A table in a muted rounded grid, with a bold header in the accent colour.
+ * A table in a muted rounded grid, with a bold header.
  * Numbers never wrap and sit right; text cells wrap first, then headers onto as few lines as fit.
  * Undefined when even that doesn't fit, so Pi draws the table its own way.
  */
@@ -83,7 +83,7 @@ function table(md: any, theme: any, token: any, width: number, styleContext: any
 	const rule = (left: string, middle: string, end: string) => border(left + w.map((cw) => "─".repeat(cw + 2)).join(middle) + end);
 	return [
 		rule("╭", "┬", "╮"),
-		...lines(head, (s) => theme.bold(theme.fg("accent", s)), true),
+		...lines(head, (s) => strong(theme, s), true),
 		rule("├", "┼", "┤"),
 		...rows.flatMap((r, k) => (k ? [rule("├", "┼", "┤"), ...lines(r)] : lines(r))),
 		rule("╰", "┴", "╯"),
@@ -93,7 +93,7 @@ function table(md: any, theme: any, token: any, width: number, styleContext: any
 export default function (pi: ExtensionAPI) {
 	// Pi's markdown theme has no muted border colour, so the table takes its colours from the UI theme
 	pi.on("session_start", async (_event, ctx) => {
-		if (ctx.hasUI) (globalThis as any)[uiTheme] = ctx.ui.theme;
+		if (ctx.hasUI) keepTheme(ctx.ui.theme);
 	});
 
 	const proto = Markdown.prototype as any;
@@ -103,7 +103,7 @@ export default function (pi: ExtensionAPI) {
 	const renderToken = proto.renderToken;
 
 	proto.renderTable = function (this: any, token: any, width: number, nextTokenType: string | undefined, styleContext: any) {
-		const theme = (globalThis as any)[uiTheme];
+		const theme = currentTheme();
 		const lines = theme && table(this, theme, token, width, styleContext);
 		if (!lines) return renderTable.call(this, token, width, nextTokenType, styleContext);
 		return nextTokenType && nextTokenType !== "space" ? [...lines, ""] : lines;
