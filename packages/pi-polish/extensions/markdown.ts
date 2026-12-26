@@ -31,7 +31,7 @@ function wrap(text: string, width: number): string[] {
 }
 
 /**
- * A table in a muted rounded grid, with a bold header in the accent colour.
+ * A table in a muted rounded grid, with a bold header.
  * Numbers never wrap and sit right; text cells wrap first, then headers onto as few lines as fit.
  * Undefined when even that doesn't fit, so Pi draws the table its own way.
  */
@@ -83,7 +83,7 @@ function table(md: any, theme: any, token: any, width: number, styleContext: any
 	const rule = (left: string, middle: string, end: string) => border(left + w.map((cw) => "─".repeat(cw + 2)).join(middle) + end);
 	return [
 		rule("╭", "┬", "╮"),
-		...lines(head, (s) => theme.bold(theme.fg("accent", s)), true),
+		...lines(head, (s) => theme.bold(theme.fg("text", s)), true),
 		rule("├", "┼", "┤"),
 		...rows.flatMap((r, k) => (k ? [rule("├", "┼", "┤"), ...lines(r)] : lines(r))),
 		rule("╰", "┴", "╯"),

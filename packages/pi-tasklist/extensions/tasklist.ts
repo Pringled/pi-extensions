@@ -63,14 +63,11 @@ function items(theme: Theme, todos: Todo[], width: number, since?: number, unfol
 	return rows.map((row, i) => ({ ...row, text: truncateToWidth(theme.fg("dim", i === rows.length - 1 ? "  └ " : "  ├ ") + row.text, width) }));
 }
 
-// With one of pi-polish's looks, the heading and its size switch are grey
-const quiet = () => Boolean((globalThis as any)[Symbol.for("pi-polish.look")]);
-
 function heading(theme: Theme, todos: Todo[]) {
 	const done = todos.filter((todo) => todo.status === "completed").length;
 	const filled = Math.round((done / Math.max(1, todos.length)) * BAR);
-	const bar = theme.fg(quiet() ? "muted" : "success", "━".repeat(filled)) + theme.fg("dim", "─".repeat(BAR - filled));
-	return `${quiet() ? "  " : theme.fg(done === todos.length ? "success" : "accent", "● ")}${theme.fg("toolTitle", "Tasks")} ${bar} ${theme.fg("dim", `${done}/${todos.length}`)}`;
+	const bar = theme.fg("warning", "━".repeat(filled)) + theme.fg("dim", "─".repeat(BAR - filled));
+	return `  ${theme.fg("toolTitle", "Tasks")} ${bar} ${theme.fg("dim", `${done}/${todos.length}`)}`;
 }
 
 // The size switch at the end of the heading: − folds the list into one line, ≡ shows it, and □ opens the card, with the
@@ -85,7 +82,7 @@ function buttons(theme: Theme, sizes: readonly (typeof SIZES)[number][], current
 	return [...sizes]
 		.reverse()
 		.map(({ name, label }) => {
-			const button = { name, text: quiet() ? theme.fg(name === current ? "text" : "dim", label) : name === current ? theme.inverse(theme.fg("accent", label)) : theme.fg("accent", label), width: visibleWidth(label), end: end + visibleWidth(label) };
+			const button = { name, text: name === current ? theme.bold(theme.fg("text", label)) : theme.fg("dim", label), width: visibleWidth(label), end: end + visibleWidth(label) };
 			end = button.end + 1;
 			return button;
 		})
@@ -207,7 +204,7 @@ export default function (pi: ExtensionAPI) {
 						const shown = body.slice(top, top + page());
 						const frame = (text: string) => theme.fg("border", text);
 						const row = (line: string) => frame("│ ") + truncateToWidth(line, inner) + "\x1b[0m" + " ".repeat(Math.max(0, inner - visibleWidth(line))) + frame(" │");
-						const head = ` ${heading(theme, todos)} `;
+						const head = ` ${heading(theme, todos).trimStart()} `;
 						const hint = `${theme.fg("dim", body.length > page() ? ` ↑↓ ${top + 1}–${top + shown.length} of ${body.length} ·` : "")}${switchFor(theme, true, "card").map((b) => b.text).join(" ")} `;
 						return [
 							frame("╭─") + head + frame("─".repeat(Math.max(1, width - 4 - visibleWidth(head) - visibleWidth(hint)))) + hint + frame("─╮"),
@@ -263,8 +260,9 @@ export default function (pi: ExtensionAPI) {
 					const right = switchFor(theme, open(todos), !open(todos) ? "" : collapsed ? "folded" : "list").map((b) => b.text).join(" ");
 					const left = truncateToWidth(head, Math.max(0, width - visibleWidth(right) - 2));
 					const top = truncateToWidth(`${left}${" ".repeat(Math.max(1, width - visibleWidth(left) - visibleWidth(right)))}${right}`, width);
-					if (!open(todos) || collapsed) return [top];
-					return [top, ...items(theme, todos, width, since, unfolded).map((row) => row.text)];
+					// An empty line below, apart from the input
+					if (!open(todos) || collapsed) return [top, ""];
+					return [top, ...items(theme, todos, width, since, unfolded).map((row) => row.text), ""];
 				},
 			};
 		});

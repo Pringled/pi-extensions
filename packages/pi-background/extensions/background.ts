@@ -484,22 +484,19 @@ export default function (pi: ExtensionAPI) {
 				}
 				const live = running().filter((job) => job !== viewing);
 				const silentFor = (job: Job) => Date.now() - (job.lastOutput ?? job.started);
-				const row = (job: Job, lead: string) => {
+				const row = (job: Job) => {
 					const silent = silentFor(job);
-					const detail = silent >= SILENT_AFTER_MS ? ` · no output for ${duration(silent)}` : jobsLine() === "full" && job.lastLine ? ` · ${job.lastLine}` : "";
+					const detail = silent >= SILENT_AFTER_MS ? `  no output for ${duration(silent)}` : jobsLine() === "full" && job.lastLine ? `  ${job.lastLine}` : "";
 					const eta = timeLeft([job]);
-					// With one of pi-polish's looks: the name and its last line, and the time at the right edge
-					if ((globalThis as any)[Symbol.for("pi-polish.look")]) {
-						const end = theme.fg("dim", elapsed(job) + (eta ? ` · ${eta}` : ""));
-						const start = truncateToWidth(`  ${theme.fg("toolTitle", jobName(job))}${theme.fg("dim", detail.replace(" · ", "  "))}`, Math.max(0, width - visibleWidth(end) - 2));
-						return truncateToWidth(start + " ".repeat(Math.max(1, width - visibleWidth(start) - visibleWidth(end))) + end, width);
-					}
-					return truncateToWidth(lead + theme.fg("toolTitle", `${job.id} ${jobName(job)}`) + theme.fg("dim", ` · ${elapsed(job)}${eta ? ` · ${eta}` : ""}${detail}`), width);
+					// The time stays at the right edge when the last output has to be cut
+					const end = theme.fg("dim", elapsed(job) + (eta ? ` · ${eta}` : ""));
+					const start = truncateToWidth(`  ${theme.fg("dim", job.id)} ${theme.fg("toolTitle", jobName(job))}${theme.fg("dim", detail)}`, Math.max(0, width - visibleWidth(end) - 2));
+					return truncateToWidth(start + " ".repeat(Math.max(1, width - visibleWidth(start) - visibleWidth(end))) + end, width);
 				};
 				let lines: string[];
 				if (live.length === 1) {
 					rowTargets = [live[0].id];
-					lines = [row(live[0], theme.fg("accent", "▸ "))];
+					lines = [row(live[0])];
 				} else if (live.length > 1) {
 					// Several jobs share one line with the count, the time left and the job that takes longest, or a warning when
 					// some have gone quiet, since they may be stuck. A click on it unfolds a row per job, and another folds them
@@ -507,16 +504,17 @@ export default function (pi: ExtensionAPI) {
 					const left = timeLeft(live);
 					const longest = left ? live.reduce((a, b) => ((remaining(b) ?? 0) > (remaining(a) ?? 0) ? b : a)) : undefined;
 					const detail = silent.length > 1 ? theme.fg("warning", ` · ${silent.length} silent for ${SILENT_AFTER_MS / 60_000}m+`) : silent.length ? theme.fg("warning", ` · ${silent[0].id} no output for ${duration(silentFor(silent[0]))}`) : !jobsOpen && longest ? theme.fg("dim", ` · ${longest.id} ${jobName(longest)}`) : "";
-					const head = ((globalThis as any)[Symbol.for("pi-polish.look")] ? "  " : theme.fg("accent", jobsOpen ? "▾ " : "▸ ")) + theme.fg("toolTitle", `${live.length} jobs`) + theme.fg("dim", left ? ` · ${left}` : "") + detail;
+					const head = "  " + theme.fg("toolTitle", `${live.length} jobs`) + theme.fg("dim", left ? ` · ${left}` : "") + detail;
 					rowTargets = ["", ...(jobsOpen ? live.map((job) => job.id) : [])];
-					lines = [truncateToWidth(head, width), ...(jobsOpen ? live.map((job) => row(job, "  ")) : [])];
+					lines = [truncateToWidth(head, width), ...(jobsOpen ? live.map(row) : [])];
 				} else {
 					rowTargets = [];
 					lines = [];
 				}
 				const key = moveKey();
 				if (key && hinted.size > 0 && !(globalThis as any)[Symbol.for("pi-polish.showsMoveHint")]) lines.push(theme.fg("dim", `  ${key} to run in background`));
-				return lines;
+				// An empty line below, apart from the task list or the input
+				return lines.length ? [...lines, ""] : lines;
 			},
 		};
 	};

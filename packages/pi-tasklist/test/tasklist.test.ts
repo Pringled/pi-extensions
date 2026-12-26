@@ -4,7 +4,7 @@ import { fauxAssistantMessage, fauxToolCall, plain, startPi, until } from "../..
 
 const extensions = ["packages/pi-tasklist/extensions/tasklist.ts"];
 // The list without the size switch at the end of its heading
-const tasks = (pi: any) => (pi.ui.widget("tasklist") as string[] | undefined)?.map((line) => line.replace(/ +(?:− {3}≡ {3})?□$/, ""));
+const tasks = (pi: any) => (pi.ui.widget("tasklist") as string[] | undefined)?.slice(0, -1).map((line) => line.replace(/ +(?:− {3}≡ {3})?□$/, ""));
 const write = (...todos: [string, string][]) => fauxAssistantMessage(fauxToolCall("todo", { todos: todos.map(([content, status]) => ({ content, status })) }));
 
 test("Pi sees its open todos on every request until they're done, and the list shows above the input", async () => {
@@ -86,9 +86,9 @@ test("going back in the tree brings back the list as it was at that point, a lon
 	await pi.session.prompt("start");
 	await pi.session.prompt("go on");
 	// Pending items past the first three fold into a count, and the heading ends in the size switch at the terminal's edge
-	assert.match(pi.ui.widget("tasklist")![0], /^● Tasks ━━━─+ 1\/6 {50,}− {3}≡ {3}□$/);
+	assert.match(pi.ui.widget("tasklist")![0], /^  Tasks ━━━─+ 1\/6 {50,}− {3}≡ {3}□$/);
 	assert.equal(pi.ui.widget("tasklist")![0].length, 99);
-	assert.deepEqual(tasks(pi), ["● Tasks ━━━───────────── 1/6", "  ├ ✓ 1 done", "  ├ ◐ Write tests", "  ├ ○ Add docs", "  ├ ○ Benchmark", "  ├ ○ Profile", "  └ ○ 1 more"]);
+	assert.deepEqual(tasks(pi), ["  Tasks ━━━───────────── 1/6", "  ├ ✓ 1 done", "  ├ ◐ Write tests", "  ├ ○ Add docs", "  ├ ○ Benchmark", "  ├ ○ Profile", "  └ ○ 1 more"]);
 	// "✓ 1 done" unfolds the done items in place, and a click on one folds them back
 	click(0, 1);
 	assert.equal(tasks(pi)![1], "  ├ ✓ Add the login page");
@@ -96,7 +96,7 @@ test("going back in the tree brings back the list as it was at that point, a lon
 	assert.equal(tasks(pi)![1], "  ├ ✓ 1 done");
 	const started = (pi.session.sessionManager.getEntries() as any[]).find((e) => e.type === "message" && e.message.role === "assistant" && JSON.stringify(e.message.content).includes("Started."));
 	await pi.session.navigateTree(started.id);
-	assert.deepEqual(tasks(pi), ["● Tasks ──────────────── 0/6", "  ├ ◐ Add the login page", "  ├ ○ Write tests", "  ├ ○ Add docs", "  ├ ○ Benchmark", "  └ ○ 2 more"]);
+	assert.deepEqual(tasks(pi), ["  Tasks ──────────────── 0/6", "  ├ ◐ Add the login page", "  ├ ○ Write tests", "  ├ ○ Add docs", "  ├ ○ Benchmark", "  └ ○ 2 more"]);
 	// and so does "○ 2 more"
 	click(0, 5);
 	assert.deepEqual(tasks(pi)!.slice(5), ["  ├ ○ Profile", "  └ ○ Release"]);
@@ -105,7 +105,7 @@ test("going back in the tree brings back the list as it was at that point, a lon
 	// A click on any other item does nothing. − folds the list into one line with the item in progress, and ≡ shows it again
 	assert.equal(click(0, 1), undefined);
 	click(90, 0);
-	assert.deepEqual(tasks(pi), ["● Tasks ──────────────── 0/6 · ◐ Add the login page"]);
+	assert.deepEqual(tasks(pi), ["  Tasks ──────────────── 0/6 · ◐ Add the login page"]);
 	click(94, 0);
 	assert.equal(tasks(pi)!.length, 6);
 	// and □ opens the card, whose own − closes it into the folded list
@@ -113,7 +113,7 @@ test("going back in the tree brings back the list as it was at that point, a lon
 	const card = await until(() => pi.ui.open?.component);
 	card.render(100);
 	card.handleMouse({ type: "click", button: "left", x: 87, y: 0 });
-	assert.deepEqual(await until(() => tasks(pi)), ["● Tasks ──────────────── 0/6 · ◐ Add the login page"]);
+	assert.deepEqual(await until(() => tasks(pi)), ["  Tasks ──────────────── 0/6 · ◐ Add the login page"]);
 	await pi.dispose();
 });
 
@@ -216,16 +216,16 @@ test("while pi-goal-loop has a goal set, Pi is asked for a list, the user's ques
 	assert.match(seen[0], /A goal is set and you have no todo list/);
 	for (const question of ["progress?", "anything else?", "go on"]) await pi.session.prompt(question);
 	assert.match(seen.at(-1)!, /Everything on it is done but the goal isn't met yet.*✓ Try a regex → 2x faster/);
-	assert.deepEqual(tasks(pi), ["● Tasks ━━━━━━━━━━━━━━━━ 1/1"]);
+	assert.deepEqual(tasks(pi), ["  Tasks ━━━━━━━━━━━━━━━━ 1/1"]);
 	// After a restart pi-goal-loop may not have restored its goal yet, so the finished list reads it from the session
 	const active = (globalThis as any)[Symbol.for("pi-goal-loop.active")];
 	delete (globalThis as any)[Symbol.for("pi-goal-loop.active")];
 	pi.session.sessionManager.appendCustomEntry("goal", { condition: "make it faster" });
 	await pi.session.reload();
-	assert.deepEqual(tasks(pi), ["● Tasks ━━━━━━━━━━━━━━━━ 1/1"]);
+	assert.deepEqual(tasks(pi), ["  Tasks ━━━━━━━━━━━━━━━━ 1/1"]);
 	(globalThis as any)[Symbol.for("pi-goal-loop.active")] = active;
 	await pi.session.prompt("try the next idea");
-	assert.deepEqual(tasks(pi), ["● Tasks ━━━━━━━━──────── 1/2", "  ├ ✓ 1 done", "  └ ◐ Try a C extension"]);
+	assert.deepEqual(tasks(pi), ["  Tasks ━━━━━━━━──────── 1/2", "  ├ ✓ 1 done", "  └ ◐ Try a C extension"]);
 	await pi.dispose();
 });
 
@@ -248,7 +248,7 @@ test("with pi-goal-loop, a goal gets a list, Pi is sent back with its finished i
 	await until(() => pi.session.messages.some((m: any) => m.customType === "goal" && String(m.content).startsWith("Goal met")) && !pi.session.isStreaming);
 	assert.match(seen[0], /Goal: both a regex.*A goal is set and you have no todo list/);
 	assert.match(seen[1], /Goal not met yet.*Everything on it is done but the goal isn't met yet.*✓ Try a regex → 2x faster/);
-	assert.deepEqual(tasks(pi), ["● Tasks ━━━━━━━━━━━━━━━━ 2/2"]);
+	assert.deepEqual(tasks(pi), ["  Tasks ━━━━━━━━━━━━━━━━ 2/2"]);
 	await pi.session.prompt("hi");
 	assert.equal(pi.ui.widget("tasklist"), undefined);
 	await pi.dispose();
