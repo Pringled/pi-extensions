@@ -1,6 +1,6 @@
 # pi-polish
 
-A calmer look for [Pi](https://pi.dev), inspired by Claude Code: tool calls fold into short summary lines, and edits show as colored diffs.
+A calm, clean look for [Pi](https://pi.dev) that follows your theme: folded tool calls, colored diffs, cleaner tables and code blocks, and a simpler input and start screen.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Pringled/pi-extensions/main/assets/images/pi-polish-dark.gif">
@@ -17,7 +17,8 @@ pi install npm:pi-polish
 - Edits and new files show as diffs with syntax highlighting, in a green and red that suit your terminal's background.
 - A red dot marks tool calls that failed, and the time a group of calls took is at the right.
 - A status line in your theme's accent color shows what Pi is doing, the time and the tokens so far, and a dim line says how long it worked when it's done.
-- `❯` marks your messages and `●` marks Pi's replies.
+- `❯` marks your messages and the input, and `●` marks Pi's replies.
+- Pi starts with a small header that shows the folder, Pi's version and the main keys.
 - Tables in Pi's replies get a muted rounded grid with numbers aligned right, and headings and code blocks lose their markdown symbols, so they're easier to read.
 - Pi is asked to change files with its edit and write tools rather than `sed -i`, so changes show as diffs.
 
@@ -27,7 +28,7 @@ The code in edits uses VS Code's default colors. Pick another theme in `~/.pi/ag
 
 ## Compatibility
 
-The chat styling (the markers, the status line and markdown) uses Pi's internal UI, so a new Pi release can break that part until pi-polish is updated. Tested with Pi 1.4.
+The chat styling (the markers, the status line and markdown) uses Pi's internal UI, so a new Pi release can break that part until pi-polish is updated. Tested with Pi 1.8.
 
 ## License
 

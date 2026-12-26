@@ -1,6 +1,6 @@
 {
   "name": "pi-polish",
-  "version": "0.2.5",
+  "version": "0.3.0",
   "license": "MIT",
   "author": "Thomas van Dongen",
   "type": "module",
@@ -13,7 +13,7 @@
     "README.md",
     "LICENSE"
   ],
-  "description": "Claude Code-style output for pi: tool calls fold into short summaries and edits show as colored diffs",
+  "description": "A calm, clean look for Pi that follows your theme: folded tool calls, colored diffs, cleaner tables and code blocks, and a simpler input and start screen",
   "keywords": [
     "pi-package",
     "pi",

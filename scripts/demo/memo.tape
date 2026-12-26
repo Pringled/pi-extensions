@@ -12,7 +12,7 @@ Ctrl+O
 Show
 
 Sleep 1s
-Type@20ms "Run test_stats.py, don't fix anything."
+Type@20ms "Run test_stats.py with unittest, don't fix anything."
 Sleep 500ms
 Enter
 Wait+Screen@120s /fail/
@@ -20,15 +20,15 @@ Sleep 3s
 Type@20ms "Use uv run for Python in this repo, never bare python."
 Sleep 500ms
 Enter
-Wait+Screen@120s /Remembered:/
+Wait+Screen@120s /Remembered:.*uv/
 Sleep 3s
 Type "/new"
 Sleep 500ms
 Enter
 Sleep 2s
-Type@20ms "Run test_stats.py, don't fix anything."
+Type@20ms "Run test_stats.py with unittest, don't fix anything."
 Sleep 500ms
 Enter
-Wait+Screen@120s /uv run (python|pytest|\S+\.py)/
-Wait+Screen@120s /✻ Worked/
+Wait+Screen@120s /uv run python/
+Wait+Screen@120s /\d+s · \d+:\d+ [AP]M/
 Sleep 5s

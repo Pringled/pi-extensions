@@ -39,6 +39,6 @@ test("the light and the fade use the theme's colors, and are left out without tr
 	const colors = (text: string) => new Set(text.match(/\x1b\[38;[\d;]+m/g)).size;
 	const most = (mode: string) => Math.max(...shimmer(inMode(mode), "Thinking…", ["*"]).map(colors));
 	assert.deepEqual([most("truecolor") > 1, most("256color") > 1], [true, false]);
-	assert.deepEqual(["truecolor", "256color"].map((mode) => colors(fade(inMode(mode), "────────", pi.ui.theme.colors.accent, pi.ui.theme.colors.borderMuted, 1)) > 1), [true, false]);
+	assert.deepEqual(["truecolor", "256color"].map((mode) => colors(fade(inMode(mode), "────────", pi.ui.theme.colors.accent, pi.ui.theme.colors.borderMuted, 0, 1)) > 1), [true, false]);
 	await pi.dispose();
 });

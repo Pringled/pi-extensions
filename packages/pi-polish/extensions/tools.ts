@@ -4,7 +4,7 @@ import { relative, resolve } from "node:path";
 import {
 	getLanguageFromPath,
 	highlightCode,
-	keyHint,
+	keyText,
 	Theme,
 	type ExtensionAPI,
 	type ToolRenderers,
@@ -475,7 +475,7 @@ class DiffView implements Component {
 
 function errorText(theme: any, text: string, expanded: boolean): Text {
 	const lines = text.trim().split("\n");
-	const body = expanded ? lines.join("\n    ") : lines[0] + (lines.length > 1 ? theme.fg("dim", `  (${keyHint("app.tools.expand", "details")})`) : "");
+	const body = expanded ? lines.join("\n    ") : lines[0] + (lines.length > 1 ? theme.fg("dim", `  (${keyText("app.tools.expand")} details)`) : "");
 	return new Text(theme.fg("error", `  └ ${body}`), 0, 0);
 }
 
@@ -734,7 +734,7 @@ export default async function (pi: ExtensionAPI) {
 			(context as any).state.changes = changed.filter(([n]) => n).map(([n, sign, color]) => theme.fg(color, sign + n)).join(" ");
 			const shown = expanded ? lines : lines.slice(0, DIFF_PREVIEW_LINES);
 			const more = lines.length - shown.length;
-			const footer = more > 0 ? theme.fg("dim", `    … +${more} lines (${keyHint("app.tools.expand", "expand")})`) : undefined;
+			const footer = more > 0 ? theme.fg("dim", `    … +${more} lines (${keyText("app.tools.expand")} expand)`) : undefined;
 			const box = new Container();
 			box.addChild(new DiffView(shown, theme, footer, String(args?.path ?? "")));
 			return box;

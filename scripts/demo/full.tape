@@ -16,5 +16,5 @@ Type@20ms "Start train.py in the background. Meanwhile, fix the failing test and
 Sleep 500ms
 Enter
 # Pi works through its task list while the training runs, and wakes up by itself when it's done
-Wait+Screen@180s /(?s)exited 0.*Worked for/
+Wait+Screen@180s /(?s)exited 0.*\d+s · \d+:\d+ [AP]M/
 Sleep 8s

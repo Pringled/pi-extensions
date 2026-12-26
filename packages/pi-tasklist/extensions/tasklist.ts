@@ -1,6 +1,6 @@
 import { StringEnum } from "@earendil-works/pi-ai";
 import type { ExtensionAPI, ExtensionContext, Theme } from "@earendil-works/pi-coding-agent";
-import { Key, matchesKey, truncateToWidth, type TuiMouseEvent, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
+import { colorToOkhsl, foregroundAnsi, Key, matchesKey, okhslColor, truncateToWidth, type TuiMouseEvent, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
 
 // Pi puts a line at the bottom of the stack above the input each time it's set, so setting one sets the lines that
@@ -63,10 +63,17 @@ function items(theme: Theme, todos: Todo[], width: number, since?: number, unfol
 	return rows.map((row, i) => ({ ...row, text: truncateToWidth(theme.fg("dim", i === rows.length - 1 ? "  └ " : "  ├ ") + row.text, width) }));
 }
 
+/** The unused part of a bar, in the theme's border color, or a quieter one where that's so light that the bar looks full. */
+function track(theme: any, text: string): string {
+	const { h, s, l } = colorToOkhsl(theme.colors.borderMuted);
+	const quiet = okhslColor(h, s, theme.appearance === "light" ? Math.max(l, 0.84) : Math.min(l, 0.36));
+	return `${foregroundAnsi(quiet, theme.getColorMode())}${text}\x1b[39m`;
+}
+
 function heading(theme: Theme, todos: Todo[]) {
 	const done = todos.filter((todo) => todo.status === "completed").length;
 	const filled = Math.round((done / Math.max(1, todos.length)) * BAR);
-	const bar = theme.fg(done === todos.length ? "success" : "warning", "━".repeat(filled)) + theme.fg("borderMuted", "━".repeat(BAR - filled));
+	const bar = theme.fg(done === todos.length ? "success" : "warning", "━".repeat(filled)) + track(theme, "━".repeat(BAR - filled));
 	return `  ${theme.fg("toolTitle", "Tasks")} ${bar} ${theme.fg("dim", `${done}/${todos.length}`)}`;
 }
 

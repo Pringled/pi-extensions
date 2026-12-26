@@ -15,7 +15,7 @@ Sleep 1s
 Type@20ms "I'm about to run a hyperparameter sweep. Don't look at the code, just wait for the results."
 Sleep 500ms
 Enter
-Wait+Screen@120s /(?s)the results\..*Worked/
+Wait+Screen@120s /(?s)the results\..*\d+s · \d+:\d+ [AP]M/
 Sleep 1s
 # With !, the whole output is in the context, where Pi itself might only look at the end of it
 Type@20ms "!python3 sweep.py"
@@ -26,12 +26,12 @@ Sleep 2s
 Type@20ms "Which run is the best?"
 Sleep 500ms
 Enter
-Wait+Screen@120s /(?s)the best\?.*Worked/
+Wait+Screen@120s /(?s)the best\?.*\d+s · \d+:\d+ [AP]M/
 Sleep 2s
 Type@20ms "Which matters more, the learning rate or the batch size?"
 Sleep 500ms
 Enter
-Wait+Screen@120s /(?s)batch size\?.*Worked/
+Wait+Screen@120s /(?s)batch size\?.*\d+s · \d+:\d+ [AP]M/
 Sleep 3s
 Type "/compact"
 Sleep 500ms
@@ -41,5 +41,5 @@ Sleep 3s
 Type@20ms "What was the loss of run 137?"
 Sleep 500ms
 Enter
-Wait+Screen@120s /(?s)run 137\?.*Worked/
+Wait+Screen@120s /(?s)run 137\?.*\d+s · \d+:\d+ [AP]M/
 Sleep 6s

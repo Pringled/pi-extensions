@@ -1,7 +1,7 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Markdown, stripTerminalSequences, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 
-import { currentTheme, keepTheme } from "./look.ts";
+import { currentTheme, keepTheme, strong } from "./look.ts";
 
 const patched = Symbol.for("pi-polish.markdown");
 // A cell that is only a number, such as 42, -3.5, 1,234, $12, 98%, 1.2k or 30ms, which a table aligns right
@@ -83,7 +83,7 @@ function table(md: any, theme: any, token: any, width: number, styleContext: any
 	const rule = (left: string, middle: string, end: string) => border(left + w.map((cw) => "─".repeat(cw + 2)).join(middle) + end);
 	return [
 		rule("╭", "┬", "╮"),
-		...lines(head, (s) => theme.bold(theme.fg("text", s)), true),
+		...lines(head, (s) => strong(theme, s), true),
 		rule("├", "┼", "┤"),
 		...rows.flatMap((r, k) => (k ? [rule("├", "┼", "┤"), ...lines(r)] : lines(r))),
 		rule("╰", "┴", "╯"),

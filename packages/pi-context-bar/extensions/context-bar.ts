@@ -1,5 +1,5 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
+import { colorToOkhsl, foregroundAnsi, okhslColor, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import { formatWindow, percent, trackCodexUsage } from "./codex.ts";
 
 const BAR_WIDTH = 16;
@@ -11,6 +11,13 @@ function fmtTokens(n: number): string {
 	if (n < 1000) return `${n}`;
 	if (n < 1_000_000) return `${Math.round(n / 1000)}k`;
 	return `${Number((n / 1_000_000).toFixed(1))}M`;
+}
+
+/** The unused part of a bar, in the theme's border color, or a quieter one where that's so light that the bar looks full. */
+function track(theme: any, text: string): string {
+	const { h, s, l } = colorToOkhsl(theme.colors.borderMuted);
+	const quiet = okhslColor(h, s, theme.appearance === "light" ? Math.max(l, 0.84) : Math.min(l, 0.36));
+	return `${foregroundAnsi(quiet, theme.getColorMode())}${text}\x1b[39m`;
 }
 
 export default function (pi: ExtensionAPI) {
@@ -45,7 +52,7 @@ export default function (pi: ExtensionAPI) {
 					// The same line as pi-tasklist's progress, with at least one step once anything is used
 					const bar = (size: number) => {
 						const filled = Math.max(pctUsed > 0 ? 1 : 0, Math.round((pctUsed / 100) * size));
-						return theme.fg(barColor, "━".repeat(filled)) + theme.fg("borderMuted", "━".repeat(size - filled));
+						return theme.fg(barColor, "━".repeat(filled)) + track(theme, "━".repeat(size - filled));
 					};
 
 					const branch = footerData.getGitBranch();

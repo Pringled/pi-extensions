@@ -10,8 +10,8 @@ Sleep 4s
 Show
 
 Sleep 1s
-Type@20ms "Make mean() in stats.py return 0 instead of crashing on an empty list, add a test, and run the tests."
+Type@20ms "Make train.py finish in under 5 seconds and run it. Answer in one short sentence."
 Sleep 500ms
 Enter
-Wait+Screen@180s /heads-up:/
+Wait+Screen@180s /Heads-up  /
 Sleep 6s
