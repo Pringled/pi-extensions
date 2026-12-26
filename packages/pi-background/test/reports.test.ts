@@ -6,7 +6,7 @@ import { bgRun, extensions, last, shown, text } from "./helpers.mts";
 test("a bg_run job shows in the jobs line while it runs and wakes Pi with its result when it exits", async () => {
 	const pi = await bgRun("cd . && PYTHONPATH=/some/src ./scripts/job.sh", ["Started it.", "It finished."]);
 	await pi.session.prompt("run the job");
-	assert.match((await until(() => pi.ui.widget("background-jobs")?.find((line) => line.includes("step 1"))))!, /^ {2}job\.sh {2}bg1 · step 1 +\ds$/);
+	assert.match((await until(() => pi.ui.widget("background-jobs")?.find((line) => line.includes("step 1"))))!, /^▸ job\.sh {2}bg1 · step 1 +\ds$/);
 
 	await until(() => text(last(pi, "assistant")) === "It finished.");
 	const report = pi.session.messages.find((m: any) => m.customType === "background-job");

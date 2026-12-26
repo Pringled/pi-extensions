@@ -146,6 +146,9 @@ const timing = (run: Run) => {
 	return `${elapsed(run)}${quiet >= QUIET_MS ? ` · quiet for ${Math.floor(quiet / 60_000)} min` : ""}`;
 };
 
+/** An agent's name on screen. In reports to Pi it keeps the word "agent" before it. */
+const shortName = (label: string) => label.replace(/^agent /, "");
+
 /** One line with something at its right edge, which stays when the left part has to be cut. */
 function spread(left: string, right: string, width: number): string {
 	const cut = truncateToWidth(left, Math.max(0, width - visibleWidth(right) - 2));
@@ -169,7 +172,8 @@ export default function (pi: ExtensionAPI) {
 			// The agent on each rendered row, or "fold" for the "N agents" line
 			let rows: (Run | "fold")[] = [];
 			// join("") is empty for an agent without steps, which runs as one step without a name
-			const row = (run: Run, width: number) => spread(`  ${theme.fg("toolTitle", run.label)}${theme.fg("dim", run.steps.join("") ? `  ${run.steps.join(", ")}` : "")}`, theme.fg("dim", timing(run)), width);
+			// ▸ on every line that a click opens
+			const row = (run: Run, width: number, indent = "") => spread(`${indent}${theme.fg("muted", "▸ ")}${theme.fg("toolTitle", shortName(run.label))}${theme.fg("dim", run.steps.join("") ? `  ${run.steps.join(", ")}` : "")}`, theme.fg("dim", timing(run)), width);
 			return {
 				invalidate() {},
 				// Clicking an agent's line shows what it's doing
@@ -192,9 +196,9 @@ export default function (pi: ExtensionAPI) {
 						return live.length ? [row(live[0], width), ...space] : [];
 					}
 					const longest = live.reduce((a, b) => (b.started < a.started ? b : a));
-					const head = theme.fg("dim", agentsOpen ? "▾ " : "▸ ") + theme.fg("toolTitle", `${live.length} agents`) + theme.fg("dim", agentsOpen ? "" : `  ${longest.label}`);
+					const head = theme.fg("muted", agentsOpen ? "▾ " : "▸ ") + theme.fg("toolTitle", `${live.length} agents`) + theme.fg("dim", agentsOpen ? "" : `  ${shortName(longest.label)}`);
 					rows = ["fold", ...(agentsOpen ? live : [])];
-					return [spread(head, theme.fg("dim", elapsed(longest)), width), ...(agentsOpen ? live.map((run) => row(run, width)) : []), ...space];
+					return [spread(head, theme.fg("dim", elapsed(longest)), width), ...(agentsOpen ? live.map((run) => row(run, width, "  ")) : []), ...space];
 				},
 			};
 		});
@@ -227,7 +231,7 @@ export default function (pi: ExtensionAPI) {
 					return { handled: true };
 				},
 				render(width: number) {
-					const title = theme.fg("accent", " ● ") + theme.fg("toolTitle", run.label);
+					const title = theme.fg("accent", " ● ") + theme.fg("toolTitle", shortName(run.label));
 					const status = theme.fg("muted", `running · ${timing(run)} `);
 					// At most half the terminal, so the conversation above stays in view
 					const shown = run.activity.slice(-Math.max(3, Math.floor(tui.terminal.rows / 2)));
@@ -368,7 +372,7 @@ export default function (pi: ExtensionAPI) {
 		return {
 			invalidate() {},
 			render: (width: number) => [
-				truncateToWidth(`${d.failed ? theme.fg("error", "● ") : "  "}${theme.fg("toolTitle", d.label)}  ${d.failed ? theme.bold(theme.fg("error", "failed")) : theme.fg(paused ? "warning" : "dim", paused ? "paused" : "done")}${theme.fg("dim", ` ${d.failed ? "after" : "in"} ${d.time}`)}`, width),
+				truncateToWidth(`${d.failed ? theme.fg("error", "● ") : "  "}${theme.fg("toolTitle", shortName(d.label))}  ${d.failed ? theme.bold(theme.fg("error", "failed")) : theme.fg(paused ? "warning" : "dim", paused ? "paused" : "done")}${theme.fg("dim", ` ${d.failed ? "after" : "in"} ${d.time}`)}`, width),
 				...text.render(Math.max(10, width - 2)).map((line) => "  " + line),
 				...(d.saved ? ["", truncateToWidth(theme.fg("dim", `  /agent --continue ${d.failed ? "tries again from the step that failed" : "goes on"}, with anything you want to say after it`), width)] : []),
 				// The commands that open its sessions, shown with ctrl+o. Reports from before agents had steps have one id

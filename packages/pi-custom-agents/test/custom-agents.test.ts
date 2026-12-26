@@ -39,7 +39,7 @@ for (const [line, label, prompt, model] of [
 		const seen: string[] = [];
 		const pi = await startPi({ extensions, replies: [(context: any) => (seen.push(JSON.stringify(context.messages.at(-1).content)), fauxAssistantMessage("I agree."))] });
 		await pi.command(line);
-		assert.match(pi.ui.widget("subagents")![0], new RegExp(`^  ${label} +0:0\\d$`));
+		assert.match(pi.ui.widget("subagents")![0], new RegExp(`^▸ ${label.replace("agent ", "")} +0:0\\d$`));
 		const message: any = await until(() => pi.session.messages.find((m: any) => m.customType === "subagent"));
 		const args = JSON.parse(message.content.split("\n\n")[1]);
 		assert.equal(args[args.indexOf("--mode") + 1], "json");
@@ -51,7 +51,7 @@ for (const [line, label, prompt, model] of [
 		await until(() => seen.length && !pi.session.isStreaming);
 		assert.match(seen[0], /finished\. Check its report/);
 		const shown = (expanded: boolean) => plain(pi.runner.getMessageRenderer("subagent")!(message, { expanded } as any, theme)!.render(100));
-		assert.match(shown(false)[0], new RegExp(`^  ${label}  done in 0:0\\d$`));
+		assert.match(shown(false)[0], new RegExp(`^  ${label.replace("agent ", "")}  done in 0:0\\d$`));
 		// The command that opens its session only shows with ctrl+o
 		assert.ok(!shown(false).join("\n").includes("pi --session"));
 		assert.equal(shown(true).at(-1), `  pi --session ${id}`);
@@ -99,17 +99,17 @@ test("clicking an agent's line shows what it's doing, and clicking its title clo
 	await pi.command("/agent fix the tests");
 	const click = (component: any, y: number) => component.handleMouse({ type: "click", button: "left", x: 0, y });
 	await until(() => pi.ui.widget("subagents")!.length);
-	assert.match(pi.ui.widget("subagents")!.join("\n"), /^▸ 2 agents  agent review +0:0\d\n$/);
+	assert.match(pi.ui.widget("subagents")!.join("\n"), /^▸ 2 agents  review +0:0\d\n$/);
 	click(pi.ui.widgets.get("subagents"), 0);
-	assert.match(pi.ui.widget("subagents")!.join("\n"), /^▾ 2 agents +0:0\d\n {2}agent review +0:0\d\n {2}agent "fix the tests" +0:0\d\n$/);
+	assert.match(pi.ui.widget("subagents")!.join("\n"), /^▾ 2 agents +0:0\d\n {2}▸ review +0:0\d\n {2}▸ "fix the tests" +0:0\d\n$/);
 	click(pi.ui.widgets.get("subagents"), 1);
 	// One that hangs stands out
 	const later = Date.now() + 5 * 60_000;
 	const clock = t.mock.method(Date, "now", () => later);
-	assert.match(pi.ui.widget("subagents")!.join("\n"), /agent "fix the tests" +5:0\d · quiet for [45] min\n$/);
+	assert.match(pi.ui.widget("subagents")!.join("\n"), /"fix the tests" +5:0\d · quiet for [45] min\n$/);
 	clock.mock.restore();
 	const view = await until(() => pi.ui.open && plain(pi.ui.open.component.render(60)));
-	assert.match(view[1], /^ ● agent review +running · 0:0\d$/);
+	assert.match(view[1], /^ ● review +running · 0:0\d$/);
 	await until(() => plain(pi.ui.open!.component.render(60)).includes("   read src/auth.ts"));
 	click(pi.ui.open!.component, 1);
 	assert.equal(pi.ui.open, undefined);
@@ -198,7 +198,7 @@ Check it:
 	);
 	const { lines, message, rows } = await run("/agent suite the $& diff");
 	// One of the two that run side by side can end a moment before the other
-	assert.deepEqual(lines.filter((line) => !/  (bugs|design)$/.test(line)), ["  agent suite the $& diff  read", "  agent suite the $& diff  bugs, design", "  agent suite the $& diff  verify"]);
+	assert.deepEqual(lines.filter((line) => !/  (bugs|design)$/.test(line)), ["▸ suite the $& diff  read", "▸ suite the $& diff  bugs, design", "▸ suite the $& diff  verify"]);
 
 	const { sessions, text } = message.details;
 	assert.deepEqual(sessions.map((s: any) => s.name), ["read", "bugs", "design", "verify"]);

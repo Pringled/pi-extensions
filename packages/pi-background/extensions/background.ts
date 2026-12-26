@@ -491,11 +491,12 @@ export default function (pi: ExtensionAPI) {
 					const cut = truncateToWidth(left, Math.max(0, width - visibleWidth(right) - 2));
 					return truncateToWidth(cut + " ".repeat(Math.max(1, width - visibleWidth(cut) - visibleWidth(right))) + right, width);
 				};
-				const row = (job: Job) => {
+				// ▸ on every line that a click opens
+				const row = (job: Job, indent = "") => {
 					const silent = silentFor(job);
 					const detail = silent >= SILENT_AFTER_MS ? ` · no output for ${duration(silent)}` : jobsLine() === "full" && job.lastLine ? ` · ${job.lastLine}` : "";
 					const eta = timeLeft([job]);
-					return spread(`  ${theme.fg("toolTitle", jobName(job))}${theme.fg("dim", `  ${job.id}${detail}`)}`, theme.fg("dim", elapsed(job) + (eta ? ` · ${eta}` : "")));
+					return spread(`${indent}${theme.fg("muted", "▸ ")}${theme.fg("toolTitle", jobName(job))}${theme.fg("dim", `  ${job.id}${detail}`)}`, theme.fg("dim", elapsed(job) + (eta ? ` · ${eta}` : "")));
 				};
 				let lines: string[];
 				if (live.length === 1) {
@@ -508,9 +509,9 @@ export default function (pi: ExtensionAPI) {
 					const left = timeLeft(live);
 					const longest = left ? live.reduce((a, b) => ((remaining(b) ?? 0) > (remaining(a) ?? 0) ? b : a)) : undefined;
 					const detail = silent.length > 1 ? theme.fg("warning", `  ${silent.length} silent for ${SILENT_AFTER_MS / 60_000}m+`) : silent.length ? theme.fg("warning", `  ${jobName(silent[0])}: no output for ${duration(silentFor(silent[0]))}`) : !jobsOpen && longest ? theme.fg("dim", `  ${jobName(longest)}`) : "";
-					const head = theme.fg("dim", jobsOpen ? "▾ " : "▸ ") + theme.fg("toolTitle", `${live.length} jobs`) + detail;
+					const head = theme.fg("muted", jobsOpen ? "▾ " : "▸ ") + theme.fg("toolTitle", `${live.length} jobs`) + detail;
 					rowTargets = ["", ...(jobsOpen ? live.map((job) => job.id) : [])];
-					lines = [spread(head, theme.fg("dim", left ?? "")), ...(jobsOpen ? live.map(row) : [])];
+					lines = [spread(head, theme.fg("dim", left ?? "")), ...(jobsOpen ? live.map((job) => row(job, "  ")) : [])];
 				} else {
 					rowTargets = [];
 					lines = [];

@@ -88,7 +88,7 @@ export default function (pi: ExtensionAPI) {
 			render(width: number) {
 				// ▸ when the goal is cut to one line, ▾ when it shows in full under it, like pi-background's jobs line. An empty
 				// line below keeps it apart from the task list or the input
-				const mark = theme.fg("dim", unfolded ? "▾ " : "▸ ") + theme.fg("toolTitle", "Goal");
+				const mark = theme.fg("muted", unfolded ? "▾ " : "▸ ") + theme.fg("toolTitle", "Goal");
 				const right = theme.fg(phase === "paused" ? "warning" : "dim", phase === "checking" ? "checking…" : phase === "paused" ? "paused, waiting for you" : usage(shown));
 				const head = (text: string) => {
 					const left = truncateToWidth(`${mark}${text}`, Math.max(0, width - visibleWidth(right) - 2));

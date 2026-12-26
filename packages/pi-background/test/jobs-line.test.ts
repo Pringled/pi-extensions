@@ -63,8 +63,8 @@ test("the jobs line shows a job's latest line without its text progress bar", as
 		writeFileSync(join(pi.cwd, "scripts/bar.sh"), `#!/bin/sh\nprintf '%s\\n' '${printed}'\nsleep 30\n`);
 		chmodSync(join(pi.cwd, "scripts/bar.sh"), 0o755);
 		await pi.session.prompt("run the job");
-		const line = await until(() => pi.ui.widget("background-jobs")?.find((line) => /^ {2}bar\.sh {2}bg1 · \S.* \ds$/.test(line)));
-		assert.equal(line!.replace(/^ {2}bar\.sh {2}bg1 · | +\ds$/g, ""), shown);
+		const line = await until(() => pi.ui.widget("background-jobs")?.find((line) => /^▸ bar\.sh {2}bg1 · \S.* \ds$/.test(line)));
+		assert.equal(line!.replace(/^▸ bar\.sh {2}bg1 · | +\ds$/g, ""), shown);
 		await pi.dispose();
 	}
 });

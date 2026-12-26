@@ -49,7 +49,7 @@ for (const [setting, key, data] of [[undefined, "ctrl+b", "\x02"], ["off", undef
 		assert.equal(pi.ui.input(data), true);
 		await prompt;
 		assert.match(text(last(pi, "toolResult")), /^Still running after \ds, so it moved to the background as bg1\./);
-		assert.match(pi.ui.widget("background-jobs")![0], /^ {2}sleep 30 {2}bg1 +\ds$/);
+		assert.match(pi.ui.widget("background-jobs")![0], /^▸ sleep 30 {2}bg1 +\ds$/);
 		await pi.dispose();
 	});
 }
@@ -74,7 +74,7 @@ test("/bg scrolls output, kills a running job on double-tap x or /bg kill, and r
 	jobsLine.handleMouse({ type: "click", button: "left", x: 2, y: 0 });
 	await until(() => {
 		const lines = pi.ui.widget("background-jobs");
-		return lines?.[0].trim() === "▾ 2 jobs" && lines.filter((line) => /^ {2}(first|second) wait {2}bg[23] · waiting +\ds$/.test(line)).length === 2;
+		return lines?.[0].trim() === "▾ 2 jobs" && lines.filter((line) => /^ {2}▸ (first|second) wait {2}bg[23] · waiting +\ds$/.test(line)).length === 2;
 	});
 	jobsLine.handleMouse({ type: "click", button: "left", x: 2, y: 0 });
 	assert.deepEqual(pi.ui.widget("background-jobs")!.map((line) => line.trim()), ["▸ 2 jobs", ""]);
