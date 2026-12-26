@@ -54,7 +54,7 @@ export function drawInput(lines: string[], theme: any, bash: boolean, prompt: st
 	// A grey between the theme's borders and its dim text, with a softened accent color at the start
 	const grey = mixColors(theme.colors.borderMuted, theme.colors.dim, 0.5, "srgb");
 	return lines.map((line, i) => {
-		if (i === 0) return fade(theme, stripTerminalSequences(line), mixColors(theme.colors[from], grey, 0.4, "srgb"), grey, 0.4);
+		if (i === 0) return fade(theme, stripTerminalSequences(line), mixColors(theme.colors[from], grey, 0.15, "srgb"), grey, 0.4);
 		if (i === 1) return `${theme.fg(from, prompt)} ${line.slice(2)}`;
 		// Only kept when it says how many lines are below
 		return i === bottom ? (/[^─]/.test(below) ? theme.fg("borderMuted", below) : "") : line;
