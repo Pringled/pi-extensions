@@ -85,6 +85,9 @@ test("an edit shows what changed as a diff under the row", async () => {
 	const raw = renderers.renderResult!(result as any, { expanded: false, isPartial: false }, theme, context as any).render(80);
 	const lines = plain(raw);
 	assert.deepEqual(plain(header.render(80)), ["  Edited app.py  +1 -1"]);
+	// Pi's mark for skipped lines isn't colored as code, unlike a line of code that is the same three dots
+	const skipped = renderers.renderResult!({ content: [], details: { diff: "+1 x\n 2 ...\n   ..." } } as any, { expanded: false, isPartial: false }, theme, { ...context, state: {} } as any).render(80);
+	assert.deepEqual(skipped.slice(1).map((line) => line.includes("\x1b[38;2;")), [true, false]);
 	// A new file is plain code: its lines have no background
 	const written = pi.runner.resolveToolRenderers("write", () => undefined)!.renderResult!({ content: [] } as any, { expanded: false, isPartial: false }, theme, { ...context, args: { path: "new.py", content: "x = 1\n" }, state: {} } as any).render(80);
 	assert.deepEqual(plain(written).map((line) => line.trim()), ["1 + x = 1"]);

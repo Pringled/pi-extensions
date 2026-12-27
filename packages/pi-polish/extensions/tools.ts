@@ -438,7 +438,8 @@ class DiffView implements Component {
 			return highlighted.length === index.length ? new Map(index.map((i, k) => [i, highlighted[k]])) : undefined;
 		};
 		const [before, after] = [side("+"), side("-")];
-		this.highlighted = bodies.map((b, i) => (lines[i][0] === "-" ? before : after)?.get(i) ?? theme.fg("toolTitle", b));
+		// Pi's "..." for skipped lines is the only line without a number
+		this.highlighted = bodies.map((b, i) => (/^\s+\.\.\.$/.test(lines[i]) ? theme.fg("dim", b) : ((lines[i][0] === "-" ? before : after)?.get(i) ?? theme.fg("toolTitle", b))));
 
 		for (let i = 0; i < lines.length; ) {
 			if (lines[i][0] !== "-") {
@@ -683,7 +684,7 @@ export default async function (pi: ExtensionAPI) {
 			const moveKey = (globalThis as any)[Symbol.for("pi-background.moveKey")]?.() ?? "ctrl+b";
 			const movable = (globalThis as any)[Symbol.for("pi-background.movable")]?.has(active.id) ? [theme.fg("dim", `  (${moveKey} to run in background)`)] : [];
 			const below = [theme.fg("dim", `  ${active.latest ?? active.label}`), ...movable];
-			return { invalidate() {}, render: (width) => [spread(groupHead(group, theme), took(group, theme), width), ...below.map((l) => truncateToWidth(l, width))] };
+			return { invalidate() {}, render: (width) => [spread(groupHead(group, theme), took(group, theme), width), ...below.map((l) => truncateToWidth(l, width, theme.fg("dim", "…")))] };
 		}
 		// Always the summary, even for one call ("Ran 1 shell command"), like Claude Code; a click or ctrl+o shows each one
 		const text = summary(group, false);

@@ -136,6 +136,7 @@ export default function (pi: ExtensionAPI) {
 		grep: "Searching",
 		find: "Searching",
 		tool_search: "Searching",
+		web_fetch: "Fetching",
 		bg_run: "Starting a background job",
 		questionnaire: "Waiting for your answer",
 	};

@@ -165,6 +165,7 @@ A set of extensions that make [Pi](https://pi.dev) nicer to use. They're minimal
 ```bash
 pi install npm:pi-polish
 pi install npm:pi-context-bar
+pi install npm:pi-ember
 pi install npm:pi-background
 pi install npm:pi-web-lookup
 pi install npm:pi-goal-loop

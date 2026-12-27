@@ -40,7 +40,7 @@ export function shimmer(theme: any, text: string, spinner: string[]): string[] {
 /** One line with something at its right edge, which stays when the left part has to be cut. */
 export function spread(left: string, right: string, width: number): string {
 	const room = Math.max(0, width - visibleWidth(right) - (right ? 2 : 0));
-	const cut = truncateToWidth(left, room);
+	const cut = truncateToWidth(left, room, currentTheme()?.fg("dim", "…") ?? "…");
 	return right ? truncateToWidth(cut + " ".repeat(Math.max(0, width - visibleWidth(cut) - visibleWidth(right))) + right, width) : cut;
 }
 

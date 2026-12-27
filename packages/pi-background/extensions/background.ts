@@ -488,7 +488,7 @@ export default function (pi: ExtensionAPI) {
 				const silentFor = (job: Job) => Date.now() - (job.lastOutput ?? job.started);
 				// The time stays at the right edge when the rest has to be cut
 				const spread = (left: string, right: string) => {
-					const cut = truncateToWidth(left, Math.max(0, width - visibleWidth(right) - 2));
+					const cut = truncateToWidth(left, Math.max(0, width - visibleWidth(right) - 2), theme.fg("dim", "…"));
 					return truncateToWidth(cut + " ".repeat(Math.max(1, width - visibleWidth(cut) - visibleWidth(right))) + right, width);
 				};
 				// ▸ on every line that a click opens

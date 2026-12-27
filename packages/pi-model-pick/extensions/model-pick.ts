@@ -190,7 +190,9 @@ export default function (pi: ExtensionAPI) {
 				listContainer.clear();
 
 				const curIdx = rows.findIndex((r) => r.model && key(r.model) === selectedKey);
-				const startIndex = Math.max(0, Math.min(curIdx - Math.floor(MAX_VISIBLE_ROWS / 2), rows.length - MAX_VISIBLE_ROWS));
+				let startIndex = Math.max(0, Math.min(curIdx - Math.floor(MAX_VISIBLE_ROWS / 2), rows.length - MAX_VISIBLE_ROWS));
+				// The search already has an empty line under it
+				if (rows[startIndex] && !rows[startIndex].model && !rows[startIndex].header) startIndex++;
 				const endIndex = Math.min(startIndex + MAX_VISIBLE_ROWS, rows.length);
 
 				// Columns line up across all listed models, not only the visible ones, so they don't shift while scrolling

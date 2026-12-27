@@ -23,3 +23,7 @@ cursor-color = #EFAF83
 selection-background = #524446
 selection-foreground = #FFF9F2
 ```
+
+## License
+
+MIT

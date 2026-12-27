@@ -150,8 +150,8 @@ const timing = (run: Run) => {
 const shortName = (label: string) => label.replace(/^agent /, "");
 
 /** One line with something at its right edge, which stays when the left part has to be cut. */
-function spread(left: string, right: string, width: number): string {
-	const cut = truncateToWidth(left, Math.max(0, width - visibleWidth(right) - 2));
+function spread(theme: any, left: string, right: string, width: number): string {
+	const cut = truncateToWidth(left, Math.max(0, width - visibleWidth(right) - 2), theme.fg("dim", "…"));
 	return truncateToWidth(cut + " ".repeat(Math.max(1, width - visibleWidth(cut) - visibleWidth(right))) + right, width);
 }
 
@@ -180,7 +180,7 @@ export default function (pi: ExtensionAPI) {
 				return steps || last ? `  ${[steps, last].filter(Boolean).join(" · ")}` : "";
 			};
 			// ▸ on every line that a click opens
-			const row = (run: Run, width: number, indent = "") => spread(`${indent}${theme.fg("muted", "▸ ")}${theme.fg("toolTitle", shortName(run.label))}${theme.fg("dim", doing(run))}`, theme.fg("dim", timing(run)), width);
+			const row = (run: Run, width: number, indent = "") => spread(theme, `${indent}${theme.fg("muted", "▸ ")}${theme.fg("toolTitle", shortName(run.label))}${theme.fg("dim", doing(run))}`, theme.fg("dim", timing(run)), width);
 			return {
 				invalidate() {},
 				// Clicking an agent's line shows what it's doing
@@ -205,7 +205,7 @@ export default function (pi: ExtensionAPI) {
 					const longest = live.reduce((a, b) => (b.started < a.started ? b : a));
 					const head = theme.fg("muted", agentsOpen ? "▾ " : "▸ ") + theme.fg("toolTitle", `${live.length} agents`) + theme.fg("dim", agentsOpen ? "" : `  ${shortName(longest.label)}`);
 					rows = ["fold", ...(agentsOpen ? live : [])];
-					return [spread(head, theme.fg("dim", elapsed(longest)), width), ...(agentsOpen ? live.map((run) => row(run, width, "  ")) : []), ...space];
+					return [spread(theme, head, theme.fg("dim", elapsed(longest)), width), ...(agentsOpen ? live.map((run) => row(run, width, "  ")) : []), ...space];
 				},
 			};
 		});

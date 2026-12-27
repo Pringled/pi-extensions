@@ -6,7 +6,7 @@ Set Height 980
 Set PlaybackSpeed 2
 
 Hide
-Type "cd $DEMO_HOME/stats && clear && exec $PI_PREFIX env HOME=$DEMO_HOME pi ${PI_FLAGS% -e *} 2>/dev/null"
+Type "cd $DEMO_HOME/stats && clear && exec $PI_PREFIX env HOME=$DEMO_HOME pi ${PI_FLAGS% -e * -e *} 2>/dev/null"
 Enter
 Sleep 4s
 Show

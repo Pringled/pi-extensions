@@ -91,7 +91,7 @@ export default function (pi: ExtensionAPI) {
 				const mark = theme.fg("muted", unfolded ? "▾ " : "▸ ") + theme.fg("toolTitle", "Goal");
 				const right = theme.fg(phase === "paused" ? "warning" : "dim", phase === "checking" ? "checking…" : phase === "paused" ? "paused, waiting for you" : usage(shown));
 				const head = (text: string) => {
-					const left = truncateToWidth(`${mark}${text}`, Math.max(0, width - visibleWidth(right) - 2));
+					const left = truncateToWidth(`${mark}${text}`, Math.max(0, width - visibleWidth(right) - 2), theme.fg("dim", "…"));
 					return truncateToWidth(left + " ".repeat(Math.max(1, width - visibleWidth(left) - visibleWidth(right))) + right, width);
 				};
 				if (unfolded) {
