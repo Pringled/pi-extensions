@@ -24,8 +24,8 @@ test("Pi sees its open todos on every request until they're done, and the list s
 	});
 	await pi.session.prompt("add a login page with tests");
 	// A todo result is one line, and every request carries the list until it's done
-	assert.match(seen[0], /Saved: 0 of 2 done\..*Your todo list.*◐ Add the login page \(in progress\).*○ Write tests/);
-	assert.match(seen[1], /Your todo list.*◐ Add the login page \(in progress\).*○ Write tests/);
+	assert.match(seen[0], /Saved: 0 of 2 done\..*Your todo list.*● Add the login page \(in progress\).*○ Write tests/);
+	assert.match(seen[1], /Your todo list.*● Add the login page \(in progress\).*○ Write tests/);
 	assert.doesNotMatch(seen[2], /Your todo list/);
 	// A finished list goes once Pi has replied
 	assert.equal(pi.ui.widget("tasklist"), undefined);
@@ -67,7 +67,7 @@ test("after the first list, Pi changes items by number, removes and adds items, 
 	});
 	await pi.session.prompt("work through the steps");
 	// The update changed items 1 and 2, took 8 off and added 9 at the end
-	assert.match(seen[1], /1\. ✓ Step 1 → fine\\n2\. ◐ Step 2 \(in progress\)\\n3\. ○ Step 3.*7\. ○ Step 7\\n8\. ○ Step 9/);
+	assert.match(seen[1], /1\. ✓ Step 1 → fine\\n2\. ● Step 2 \(in progress\)\\n3\. ○ Step 3.*7\. ○ Step 7\\n8\. ○ Step 9/);
 	// A wrong number changes nothing
 	assert.match(seen[2], /There's no item 12: the list has 8\. Nothing was changed\./);
 	// Of seven finished items Pi sees the last five, with their numbers
@@ -86,15 +86,15 @@ test("going back in the tree brings back the list as it was at that point, a lon
 	await pi.session.prompt("start");
 	await pi.session.prompt("go on");
 	// Done items are only in the count, and a single item isn't folded into "1 more"
-	assert.deepEqual(tasks(pi), ["▾ Tasks  1 of 6 done", "  ├ ◐ Write tests", "  ├ ○ Add docs", "  ├ ○ Benchmark", "  ├ ○ Profile", "  └ ○ Release"]);
+	assert.deepEqual(tasks(pi), ["▾ Tasks  1 of 6 done", "  ├ ● Write tests", "  ├ ○ Add docs", "  ├ ○ Benchmark", "  ├ ○ Profile", "  └ ○ Release"]);
 	// A click on the count unfolds the done items in place, and a click on one of those folds them back
 	click(9, 0);
 	assert.equal(tasks(pi)![1], "  ├ ✓ Add the login page");
 	click(0, 1);
-	assert.equal(tasks(pi)![1], "  ├ ◐ Write tests");
+	assert.equal(tasks(pi)![1], "  ├ ● Write tests");
 	const started = (pi.session.sessionManager.getEntries() as any[]).find((e) => e.type === "message" && e.message.role === "assistant" && JSON.stringify(e.message.content).includes("Started."));
 	await pi.session.navigateTree(started.id);
-	assert.deepEqual(tasks(pi), ["▾ Tasks  0 of 6 done", "  ├ ◐ Add the login page", "  ├ ○ Write tests", "  ├ ○ Add docs", "  ├ ○ Benchmark", "  └ ○ 2 more"]);
+	assert.deepEqual(tasks(pi), ["▾ Tasks  0 of 6 done", "  ├ ● Add the login page", "  ├ ○ Write tests", "  ├ ○ Add docs", "  ├ ○ Benchmark", "  └ ○ 2 more"]);
 	// and so does "○ 2 more"
 	click(0, 5);
 	assert.deepEqual(tasks(pi)!.slice(5), ["  ├ ○ Profile", "  └ ○ Release"]);
@@ -103,7 +103,7 @@ test("going back in the tree brings back the list as it was at that point, a lon
 	// A click on any other item does nothing. ▾ folds the list into one line with the item in progress, and ▸ shows it again
 	assert.equal(click(0, 1), undefined);
 	click(0, 0);
-	assert.deepEqual(tasks(pi), ["▸ Tasks  0/6  ◐ Add the login page"]);
+	assert.deepEqual(tasks(pi), ["▸ Tasks  0/6  ● Add the login page"]);
 	click(0, 0);
 	assert.equal(tasks(pi)!.length, 6);
 	// and the title opens the card, which goes back to the list as it was
@@ -126,7 +126,7 @@ test("a list Pi leaves alone for two of the user's prompts goes away, and doesn'
 	for (let i = 0; i < 3; i++) await pi.session.sendCustomMessage({ customType: "background-job", content: "bg1: still running", display: true }, { triggerTurn: true });
 	await until(() => seen.length === 3 && !pi.session.isStreaming);
 	assert.ok(pi.ui.widget("tasklist"));
-	assert.match(seen[2], /bg1: still running.*Your todo list.*◐ Add the login page/);
+	assert.match(seen[2], /bg1: still running.*Your todo list.*● Add the login page/);
 	await pi.session.prompt("what's 2 + 2?");
 	await pi.session.prompt("which python is this?");
 	assert.ok(pi.ui.widget("tasklist"));
@@ -163,7 +163,7 @@ test("finished items keep their result, which Pi sees on every request and a cli
 	const wide = plain(view.render(100)).map((line: string) => line.trimEnd());
 	// Without a goal beside it, the list and its results take the whole width, with no second column
 	const rows = wide.slice(2, 6).map((line: string) => line.slice(1).trim());
-	assert.deepEqual(rows.map((line: string) => line.replace(/\s*│$/, "")), ["✓ Set up the project", "builds in 40s", "◐ Add the login page", "○ Write the docs"]);
+	assert.deepEqual(rows.map((line: string) => line.replace(/\s*│$/, "")), ["✓ Set up the project", "builds in 40s", "● Add the login page", "○ Write the docs"]);
 	view.handleInput("\x1b");
 	await until(() => !pi.ui.open);
 	// and the list is back above the input
@@ -221,7 +221,7 @@ test("while pi-goal-loop has a goal set, Pi is asked for a list, the user's ques
 	assert.deepEqual(tasks(pi), ["✓ Tasks  1 of 1 done"]);
 	(globalThis as any)[Symbol.for("pi-goal-loop.active")] = active;
 	await pi.session.prompt("try the next idea");
-	assert.deepEqual(tasks(pi), ["▾ Tasks  1 of 2 done", "  └ ◐ Try a C extension"]);
+	assert.deepEqual(tasks(pi), ["▾ Tasks  1 of 2 done", "  └ ● Try a C extension"]);
 	await pi.dispose();
 });
 

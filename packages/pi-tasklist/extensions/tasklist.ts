@@ -19,7 +19,7 @@ function setWidgetInOrder(ui: { setWidget(key: string, content: any): void }, ke
 // result is what a finished item showed, such as a score, so the list doubles as a log of what was tried
 type Todo = { content: string; status: "pending" | "in_progress" | "completed"; result?: string };
 
-const MARKS = { completed: "✓", in_progress: "◐", pending: "○" };
+const MARKS = { completed: "✓", in_progress: "●", pending: "○" };
 
 // Numbered, so Pi can change an item by its number. A long goal can finish over a hundred items, so Pi sees only the
 // last few finished ones, which keeps every request and todo result short
@@ -56,7 +56,7 @@ function items(theme: Theme, todos: Todo[], width: number, since?: number, unfol
 	const more = folds && !unfolded.more ? pending.length - PENDING_SHOWN : 0;
 	const rows: { text: string; fold?: "done" | "more" }[] = [
 		...(unfolded.done ? done.map((todo) => ({ text: `${theme.fg("success", MARKS.completed)} ${theme.fg("dim", theme.strikethrough(todo.content))}`, fold: "done" as const })) : []),
-		...todos.filter((todo) => todo.status === "in_progress").map((todo) => ({ text: `${theme.fg("warning", MARKS.in_progress)} ${theme.bold(todo.content)}${theme.fg("dim", minutes(since))}` })),
+		...todos.filter((todo) => todo.status === "in_progress").map((todo) => ({ text: `${theme.fg("accent", MARKS.in_progress)} ${theme.bold(todo.content)}${theme.fg("dim", minutes(since))}` })),
 		...pending.slice(0, pending.length - more).map((todo, i) => ({ text: `${theme.fg("dim", MARKS.pending)} ${theme.fg("muted", todo.content)}`, fold: folds && i >= PENDING_SHOWN ? ("more" as const) : undefined })),
 		...(more ? [{ text: theme.fg("dim", `${MARKS.pending} ${more} more`), fold: "more" as const }] : []),
 	];
@@ -87,7 +87,7 @@ function card(theme: Theme, todos: Todo[], sections: Section[], width: number, s
 	const wide = sections.length > 0 && width >= 80;
 	const left = wide ? Math.floor(width * 0.52) : width;
 	const list = todos.flatMap((todo) => {
-		const mark = todo.status === "completed" ? theme.fg("success", MARKS.completed) : todo.status === "in_progress" ? theme.fg("warning", MARKS.in_progress) : theme.fg("dim", MARKS.pending);
+		const mark = todo.status === "completed" ? theme.fg("success", MARKS.completed) : todo.status === "in_progress" ? theme.fg("accent", MARKS.in_progress) : theme.fg("dim", MARKS.pending);
 		const text = todo.status === "in_progress" ? theme.bold(todo.content) + theme.fg("dim", minutes(since)) : todo.status === "completed" ? todo.content : theme.fg("muted", todo.content);
 		return [
 			...lines(text, left - 4).map((line, i) => (i ? "   " : ` ${mark} `) + line),
@@ -233,7 +233,7 @@ export default function (pi: ExtensionAPI) {
 				render(width: number) {
 					lastWidth = width;
 					const now = open(todos) && collapsed ? current(todos) : undefined;
-					const top = truncateToWidth(`${heading(theme, todos, open(todos) && collapsed)}${now ? `  ${theme.fg("warning", MARKS.in_progress)} ${theme.bold(now)}` : ""}`, width);
+					const top = truncateToWidth(`${heading(theme, todos, open(todos) && collapsed)}${now ? `  ${theme.fg("accent", MARKS.in_progress)} ${theme.bold(now)}` : ""}`, width);
 					// An empty line below, apart from the input
 					if (!open(todos) || collapsed) return [top, ""];
 					return [top, ...items(theme, todos, width, since, unfolded).map((row) => row.text), ""];
