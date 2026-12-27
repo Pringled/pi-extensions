@@ -1,17 +1,12 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { colorToOkhsl, foregroundAnsi, okhslColor, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
+import { colorToOkhsl, foregroundAnsi, okhslColor, truncateToWidth, type TuiMouseEvent, visibleWidth } from "@earendil-works/pi-tui";
 import { formatWindow, percent, trackCodexUsage } from "./codex.ts";
+import { fmtTokens, showContext } from "./context-card.ts";
 
 const BAR_WIDTH = 16;
 const MIN_BAR_WIDTH = 5;
 // What goes first when the window is too narrow for everything. The model and the context percentage always stay
 const DROPS = ["resets", "label", "weekly", "tokens", "bar", "usage", "thinking", "branch", "provider"] as const;
-
-function fmtTokens(n: number): string {
-	if (n < 1000) return `${n}`;
-	if (n < 1_000_000) return `${Math.round(n / 1000)}k`;
-	return `${Number((n / 1_000_000).toFixed(1))}M`;
-}
 
 /** The unused part of a bar, in the theme's border color, or a quieter one where that's so light that the bar looks full. */
 function track(theme: any, text: string): string {
@@ -26,15 +21,25 @@ export default function (pi: ExtensionAPI) {
 	pi.on("thinking_level_select", async () => redraw());
 	pi.on("session_shutdown", async () => { redraw = () => {}; });
 
+	pi.registerCommand("context", { description: "Show what fills the context", handler: async (_args, ctx) => showContext(pi, ctx) });
+
 	pi.on("session_start", async (_event, ctx) => {
 		if (!ctx.hasUI) return;
 		ctx.ui.setFooter((tui, theme, footerData) => {
 			redraw = () => tui.requestRender();
+			// Where the context is on the line, for clicks
+			let from = 0;
+			let to = 0;
 			const unsub = footerData.onBranchChange(() => tui.requestRender());
 
 			return {
 				dispose: unsub,
 				invalidate() {},
+				handleMouse(event: TuiMouseEvent) {
+					if (event.type !== "click" || event.button !== "left" || event.x < from || event.x >= to) return undefined;
+					void showContext(pi, ctx);
+					return { handled: true };
+				},
 				render(width: number): string[] {
 					let cost = 0;
 					for (const e of ctx.sessionManager.getBranch()) {
@@ -88,7 +93,11 @@ export default function (pi: ExtensionAPI) {
 								: [has("usage") && theme.fg("dim", "Codex usage unavailable")]
 							: [!free && has("usage") && theme.fg("success", `$${cost.toFixed(3)}`)];
 						const model = theme.fg("mdCode", `${has("provider") ? `${ctx.model?.provider ?? "?"}/` : ""}${ctx.model?.id ?? "none"}`) + (thinking && has("thinking") ? theme.fg("muted", ` · ${thinking}`) : "");
-						return [model, has("branch") && branchSeg, context.filter(Boolean).join(" "), ...spent].filter(Boolean).join(sep);
+						const before = [model, has("branch") && branchSeg, ""].filter((part) => part !== false).join(sep);
+						const shown = context.filter(Boolean).join(" ");
+						from = visibleWidth(before);
+						to = from + visibleWidth(shown);
+						return before + [shown, ...spent].filter(Boolean).join(sep);
 					};
 					// The bar shrinks before anything is left out
 					let dropped = 0;
