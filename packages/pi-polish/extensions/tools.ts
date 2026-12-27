@@ -4,13 +4,14 @@ import { relative, resolve } from "node:path";
 import {
 	getLanguageFromPath,
 	highlightCode,
-	keyHint,
+	keyText,
 	Theme,
 	type ExtensionAPI,
 	type ToolRenderers,
 } from "@earendil-works/pi-coding-agent";
 import { backgroundAnsi, colorToOklch, type Component, Container, MouseRegion, oklchColor, stripTerminalSequences, Text, truncateToWidth, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 import { shortCommand } from "./command.ts";
+import { spread, strong } from "./look.ts";
 import bash from "@shikijs/langs/shellscript";
 import css from "@shikijs/langs/css";
 import c from "@shikijs/langs/c";
@@ -41,7 +42,6 @@ import { diffWordsWithSpace } from "diff";
 import { createHighlighterCore, type HighlighterCore } from "shiki/core";
 import { createOnigurumaEngine } from "shiki/engine/oniguruma";
 
-const MARK = "●";
 
 // Some models default to shell heredocs and sed even with pi's built-in guidance; these make the file tools the default
 const FILE_TOOL_GUIDELINES: Record<string, string[]> = {
@@ -94,6 +94,7 @@ interface Member {
 interface Group {
 	members: Member[];
 	started: number;
+	ended?: number;
 	timer?: NodeJS.Timeout;
 	// Opened or folded by a click, overriding ctrl+o for this group until ctrl+o is toggled
 	open?: boolean;
@@ -110,10 +111,27 @@ function resultText(result: Result): string {
 }
 
 function shortPath(path: unknown, cwd: string): string {
-	const p = String(path ?? "?");
+	const p = String(path ?? "…");
 	const rel = relative(cwd, p);
 	return rel && !rel.startsWith("..") && !rel.startsWith("/") ? rel : p;
 }
+
+/** A file's path with its folder dim and its name bold. When there's no room for all of it, the folder loses its start. */
+function fileName(theme: any, path: string, room: number): string {
+	const at = Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\")) + 1;
+	const name = truncateToWidth(path.slice(at), Math.max(1, room));
+	const left = room - visibleWidth(name);
+	let folder = path.slice(0, at);
+	if (visibleWidth(folder) > left) {
+		const parts = folder.match(/[^/\\]*[/\\]/g) ?? [];
+		while (parts.length && visibleWidth(parts.join("")) + 2 > left) parts.shift();
+		folder = left >= 2 ? `…${path[at - 1]}${parts.join("")}` : "";
+	}
+	return theme.fg("dim", folder) + strong(theme, name);
+}
+
+/** A page's site and path. The query is left out, since it's often long and encoded; the opened row shows the whole address. */
+const page = (url: unknown) => String(url ?? "").replace(/^https?:\/\/(www\.)?/, "").replace(/[/?#]*(\?.*|#.*)?$/, "");
 
 function label(toolName: string, args: any, cwd: string): string {
 	switch (toolName) {
@@ -167,15 +185,19 @@ function clip(lines: string[]): [shown: string, more: string] {
 }
 
 const groupState = (group: Group) => ({ running: group.members.some((m) => !m.done), failed: group.members.filter((m) => m.error).length });
-const failNote = (theme: any, failed: number) => (failed ? theme.fg("error", ` · ${failed} failed`) : "");
+// Only failures get a dot, so they stand out while scrolling
+const failMark = (theme: any, failed: unknown) => (failed ? theme.fg("error", "● ") : "  ");
+const failNote = (theme: any, failed: number) => (failed ? theme.fg("dim", " · ") + theme.bold(theme.fg("error", `${failed} failed`)) : "");
 
-function groupHead(group: Group, theme: any, pulse = false): string {
+const seconds = (group: Group) => Math.round(((group.ended ?? Date.now()) - group.started) / 1000);
+
+function groupHead(group: Group, theme: any): string {
 	const { running, failed } = groupState(group);
-	const secs = Math.round((Date.now() - group.started) / 1000);
-	// The dot pulses once a second while the group runs, in step with the seconds counter
-	const color = pulse ? (secs % 2 ? "dim" : "accent") : failed ? "error" : running ? "accent" : "success";
-	return theme.fg(color, `${MARK} `) + theme.fg("toolTitle", `${summary(group, running)}${running ? "…" : ""}`) + (running ? theme.fg("dim", ` · ${secs}s`) : "") + failNote(theme, failed);
+	return failMark(theme, failed) + theme.fg("toolTitle", `${summary(group, running)}${running ? "…" : ""}`) + failNote(theme, failed);
 }
+
+/** How long a group took, at the end of its line. Unknown for calls from before Pi started. */
+const took = (group: Group, theme: any) => ((group.ended || group.members.some((m) => !m.done)) && seconds(group) ? theme.fg("dim", `${seconds(group)}s`) : "");
 
 function expandedBody(theme: any, text: string): string {
 	const [shown, more] = clip(text.split("\n"));
@@ -288,7 +310,7 @@ function diffBands(theme: any) {
 	if (l > 0.6) return { addedBg: band(l - 0.035, 0.045, green), removedBg: band(l - 0.055, 0.035, red), addedWordBg: band(l - 0.11, 0.1, green), removedWordBg: band(l - 0.13, 0.08, red) };
 	// Near black there's no room for color
 	const dark = Math.max(l, 0.2);
-	return { addedBg: band(dark + 0.025, 0.055, green), removedBg: band(dark + 0.025, 0.07, red), addedWordBg: band(dark + 0.13, 0.085, green), removedWordBg: band(dark + 0.13, 0.11, red) };
+	return { addedBg: band(dark + 0.034, 0.043, 163), removedBg: band(dark + 0.028, 0.053, 12), addedWordBg: band(dark + 0.13, 0.085, green), removedWordBg: band(dark + 0.13, 0.11, red) };
 }
 
 const PY_BUILTIN_TYPES = new Set(["bool", "bytearray", "bytes", "complex", "dict", "float", "frozenset", "int", "list", "object", "set", "str", "tuple", "type"]);
@@ -357,6 +379,17 @@ function changedSpans(before: string, after: string): [Span[], Span[]] | undefin
 		if (last && /^\s*$/.test((spans === removed ? before : after).slice(last[1], start))) last[1] = end;
 		else spans.push([start, end]);
 	};
+	// A word diff of values[1:]: to values: can keep the wrong colon, so text that was only added or removed is one piece
+	const [short, long, spans] = before.length < after.length ? [before, after, added] : [after, before, removed];
+	let start = 0;
+	while (start < short.length && short[start] === long[start]) start++;
+	const end = start + long.length - short.length;
+	const inWord = (at: number) => /^\w\w$/.test(long.slice(at - 1, at + 1));
+	if (end > start && long.slice(end) === short.slice(start) && !inWord(start) && !inWord(end)) {
+		if (short.trim().length < 0.3 * long.trim().length) return undefined;
+		spans.push([start, end]);
+		return [removed, added];
+	}
 	for (const part of diffWordsWithSpace(before, after)) {
 		const n = part.value.length;
 		if (part.removed) push(removed, b, (b += n));
@@ -404,6 +437,8 @@ class DiffView implements Component {
 		private theme: any,
 		private footer?: string,
 		path = "",
+		// Every line of a new file is added, so only the numbers and signs say so and the code stays easy to read
+		private isNew = false,
 	) {
 		const palette = paletteFor(theme);
 		const bands = (this.bands = diffBands(theme));
@@ -417,7 +452,8 @@ class DiffView implements Component {
 			return highlighted.length === index.length ? new Map(index.map((i, k) => [i, highlighted[k]])) : undefined;
 		};
 		const [before, after] = [side("+"), side("-")];
-		this.highlighted = bodies.map((b, i) => (lines[i][0] === "-" ? before : after)?.get(i) ?? theme.fg("toolTitle", b));
+		// Pi's "..." for skipped lines is the only line without a number
+		this.highlighted = bodies.map((b, i) => (/^\s+\.\.\.$/.test(lines[i]) ? theme.fg("dim", b) : ((lines[i][0] === "-" ? before : after)?.get(i) ?? theme.fg("toolTitle", b))));
 
 		for (let i = 0; i < lines.length; ) {
 			if (lines[i][0] !== "-") {
@@ -449,10 +485,9 @@ class DiffView implements Component {
 			const gutterText = `    ${num} ${sign === " " ? " " : sign} `;
 			// Line numbers and +/- signs tinted to match their band, like Claude Code, instead of dim gray
 			const gutter = this.theme.fg(sign === "+" ? "toolDiffAdded" : sign === "-" ? "toolDiffRemoved" : "dim", gutterText);
-			// Bands stop two columns short of the right edge, like Claude Code's
-			const inner = Math.max(10, width - 2);
+			const inner = Math.max(10, width);
 			const text = truncateToWidth(gutter + this.highlighted[i], inner);
-			if (sign === " ") return text;
+			if (sign === " " || this.isNew) return text;
 			const bg = sign === "+" ? addedBg : removedBg;
 			const pad = " ".repeat(Math.max(0, inner - visibleWidth(text)));
 			// Highlighter resets would end the band early, so restore the background after each one
@@ -468,13 +503,10 @@ class DiffView implements Component {
 	}
 }
 
-function lineCount(n: number): string {
-	return `${n} line${n === 1 ? "" : "s"}`;
-}
 
 function errorText(theme: any, text: string, expanded: boolean): Text {
 	const lines = text.trim().split("\n");
-	const body = expanded ? lines.join("\n    ") : lines[0] + (lines.length > 1 ? theme.fg("dim", `  (${keyHint("app.tools.expand", "details")})`) : "");
+	const body = expanded ? lines.join("\n    ") : lines[0] + (lines.length > 1 ? theme.fg("dim", `  (${keyText("app.tools.expand")} details)`) : "");
 	return new Text(theme.fg("error", `  └ ${body}`), 0, 0);
 }
 
@@ -482,12 +514,6 @@ function empty() {
 	return new Container();
 }
 
-function oneLine(lines: string[], suffix = ""): Component {
-	return {
-		invalidate() {},
-		render: (width: number) => lines.map((line, i) => (i === 0 ? truncateToWidth(line, Math.max(10, width - visibleWidth(suffix))) + suffix : truncateToWidth(line, width))),
-	};
-}
 
 export default async function (pi: ExtensionAPI) {
 	shiki ??= await createHighlighterCore({ themes: SHIKI_THEMES, langs: SHIKI_LANGS, engine: createOnigurumaEngine(import("shiki/wasm")) }).catch(() => undefined);
@@ -612,6 +638,7 @@ export default async function (pi: ExtensionAPI) {
 		member.done = true;
 		member.error = event.isError;
 		member.result = event.result;
+		group.ended = group.members.every((m) => m.done) ? Date.now() : undefined;
 		tick(group);
 		refresh(group);
 	});
@@ -626,7 +653,7 @@ export default async function (pi: ExtensionAPI) {
 		const commandLines = command.split("\n");
 		const [shown, more] = clip(commandLines);
 		const lines = wrapTextWithAnsi(theme.fg("toolTitle", shown + (more && `\n${more}`)), width);
-		if (!m.result) return m.latest ? [...lines, ...wrapTextWithAnsi(theme.fg("dim", m.latest), width)] : lines;
+		if (!m.result) return m.latest ? [...lines, ...wrapTextWithAnsi(theme.fg("muted", m.latest), width)] : lines;
 		const pis = pisResult.get(m.toolName);
 		if (pis) {
 			const context = { args: m.args, toolCallId: m.id, invalidate() {}, lastComponent: undefined, state: {}, cwd, executionStarted: true, argsComplete: true, isPartial: false, expanded: true, showImages: true, isError: m.error, outputPad: 0 };
@@ -643,10 +670,10 @@ export default async function (pi: ExtensionAPI) {
 	const tree = (group: Group, theme: any): Component => ({
 		invalidate() {},
 		render(width: number) {
-			const lines = [truncateToWidth(groupHead(group, theme), width)];
+			const lines = [spread(groupHead(group, theme), took(group, theme), width)];
 			group.members.forEach((m, i) => {
 				const last = i === group.members.length - 1;
-				const mark = theme.fg(m.error ? "error" : m.done ? "success" : "accent", `${MARK} `);
+				const mark = m.error ? failMark(theme, true) : "";
 				memberLines(m, theme, Math.max(10, width - 6)).forEach((line, j) => {
 					const branch = j === 0 ? (last ? "└ " : "├ ") : last ? "  " : "│ ";
 					lines.push(`  ${theme.fg("dim", branch)}${j === 0 ? mark : "  "}${line}`);
@@ -667,18 +694,15 @@ export default async function (pi: ExtensionAPI) {
 		const { running, failed } = groupState(group);
 		if (running) {
 			const active = [...group.members].reverse().find((m) => !m.done) ?? group.members[group.members.length - 1];
-			const head = groupHead(group, theme, true);
-			const latest = active.latest ? [theme.fg("dim", `    ${active.latest}`)] : [];
 			// pi-background marks commands that its shortcut (ctrl+b unless set otherwise) can move to the background
 			const moveKey = (globalThis as any)[Symbol.for("pi-background.moveKey")]?.() ?? "ctrl+b";
-			const movable = (globalThis as any)[Symbol.for("pi-background.movable")]?.has(active.id) ? [theme.fg("dim", `    (${moveKey} to run in background)`)] : [];
-			return oneLine([head, theme.fg("dim", `  └ ${active.label}`), ...latest, ...movable]);
+			const movable = (globalThis as any)[Symbol.for("pi-background.movable")]?.has(active.id) ? [theme.fg("muted", `  (${moveKey} to run in background)`)] : [];
+			const below = [theme.fg("muted", `  ${active.latest ?? (active.kind === "fetch" ? page(active.args?.url) : active.label)}`), ...movable];
+			return { invalidate() {}, render: (width) => [spread(groupHead(group, theme), took(group, theme), width), ...below.map((l) => truncateToWidth(l, width, theme.fg("muted", "…")))] };
 		}
-		// Finished rows go quiet, like Claude Code's: dim text, with a red ● only when something failed
-		const mark = failed ? theme.fg("error", `${MARK} `) : "  ";
 		// Always the summary, even for one call ("Ran 1 shell command"), like Claude Code; a click or ctrl+o shows each one
 		const text = summary(group, false);
-		return clickable(group, oneLine([mark + theme.fg("dim", text)], failNote(theme, failed)), context.expanded);
+		return clickable(group, { invalidate() {}, render: (width) => [spread(failMark(theme, failed) + theme.fg("dim", text) + failNote(theme, failed), took(group, theme), width)] }, context.expanded);
 	};
 
 	/** Whether a group shows as a tree: ctrl+o's state, unless a click changed it since ctrl+o was last toggled. */
@@ -692,16 +716,9 @@ export default async function (pi: ExtensionAPI) {
 			return { handled: true };
 		});
 
-	// The ● carries the status, like Claude Code: dim while arguments stream, accent while running, green or red when done.
-	// History rows redrawn after /reload have no execution state, so they count as done.
-	const status = (context: { isPartial?: boolean; isError?: boolean; executionStarted?: boolean }) => {
-		if (context.isError) return "error";
-		if (context.executionStarted && context.isPartial) return "accent";
-		if (!context.executionStarted && live) return "dim";
-		return "success";
-	};
-	const dot = (theme: any, context: any) => theme.fg(status(context), `${MARK} `);
-	const quietDot = (theme: any, context: any) => (status(context) === "success" ? "  " : dot(theme, context));
+	// Calls that are still being written or run are bright, and finished ones dim. History rows redrawn after /reload have
+	// no execution state, so they count as done
+	const finished = (context: { isPartial?: boolean; isError?: boolean; executionStarted?: boolean }) => !context.isError && (context.executionStarted ? !context.isPartial : !live);
 
 	const groupedTool = (toolName: string): ToolRenderers => ({
 		renderShell: "self",
@@ -714,9 +731,8 @@ export default async function (pi: ExtensionAPI) {
 			const prefix = toolName === "codemode" ? "codemode\n" : "$ ";
 			const [body, more] = lines ? clip(lines) : [];
 			const text = lines ? `${prefix}${body}${more && `\n${more}`}` : truncateToWidth(label(toolName, args, cwd), 400);
-			// Finished rows are dim without a dot; running and failed ones keep it
-			const done = status(context) === "success";
-			const mark = quietDot(theme, context);
+			const done = finished(context);
+			const mark = failMark(theme, context.isError);
 			// Wrapped lines continue under the text, past the dot, instead of at the left edge
 			return {
 				invalidate() {},
@@ -731,10 +747,15 @@ export default async function (pi: ExtensionAPI) {
 		},
 	});
 
-	const fileTool = (verb: string, diffOf: (result: any, args: any) => [stats: string, lines: string[]]): ToolRenderers => ({
+	const fileTool = (active: string, done: string, diffOf: (result: any, args: any) => string[], isNew = false): ToolRenderers => ({
 		renderShell: "self",
 		renderCall(args: any, theme, context) {
-			return new Text(dot(theme, context) + theme.fg("toolTitle", `${verb} ${shortPath(args?.path, cwd)}`), 0, 0);
+			// The numbers come from the result, which is drawn after this but before it renders
+			const { state } = context as any;
+			return { invalidate() {}, render(width) {
+				const [head, tail] = [`${failMark(theme, context.isError)}${theme.fg("dim", state.changes === undefined ? active : done)} `, `  ${state.changes ?? ""}`];
+				return [truncateToWidth(head + fileName(theme, shortPath(args?.path, cwd), width - visibleWidth(head + tail)) + tail, width)];
+			} };
 		},
 		renderResult(result, { expanded, isPartial }, theme, context) {
 			// Drawn again once the session has started and the code theme is loaded
@@ -742,13 +763,14 @@ export default async function (pi: ExtensionAPI) {
 			if (isPartial) return empty();
 			if (context.isError) return errorText(theme, resultText(result as Result), expanded);
 			const args = context.args as any;
-			const [stats, lines] = diffOf(result, args);
+			const lines = diffOf(result, args);
+			const changed = ([["+", "toolDiffAdded"], ["-", "toolDiffRemoved"]] as const).map(([sign, color]) => [lines.filter((l) => l.startsWith(sign)).length, sign, color] as const);
+			(context as any).state.changes = changed.filter(([n]) => n).map(([n, sign, color]) => theme.fg(color, sign + n)).join(" ");
 			const shown = expanded ? lines : lines.slice(0, DIFF_PREVIEW_LINES);
 			const more = lines.length - shown.length;
-			const footer = more > 0 ? theme.fg("dim", `    … +${more} lines (${keyHint("app.tools.expand", "expand")})`) : undefined;
+			const footer = more > 0 ? theme.fg("dim", `    … +${more} lines (${keyText("app.tools.expand")} expand)`) : undefined;
 			const box = new Container();
-			box.addChild(new Text(theme.fg("dim", `  └ ${stats}`), 0, 0));
-			box.addChild(new DiffView(shown, theme, footer, String(args?.path ?? "")));
+			box.addChild(new DiffView(shown, theme, footer, String(args?.path ?? ""), isNew));
 			return box;
 		},
 	});
@@ -759,17 +781,12 @@ export default async function (pi: ExtensionAPI) {
 		grep: groupedTool("grep"),
 		find: groupedTool("find"),
 		ls: groupedTool("ls"),
-		edit: fileTool("Update", (result) => {
-			const diff = String(result.details?.diff ?? "").split("\n").filter(Boolean);
-			const added = diff.filter((l) => l.startsWith("+")).length;
-			const removed = diff.filter((l) => l.startsWith("-")).length;
-			return [`Added ${lineCount(added)}, removed ${lineCount(removed)}`, diff];
-		}),
-		write: fileTool("Write", (_result, args) => {
+		edit: fileTool("Editing", "Edited", (result) => String(result.details?.diff ?? "").split("\n").filter(Boolean)),
+		write: fileTool("Writing", "Wrote", (_result, args) => {
 			const lines = String(args?.content ?? "").replace(/\n$/, "").split("\n");
 			const width = String(lines.length).length;
-			return [`Wrote ${lineCount(lines.length)}`, lines.map((line, i) => `+${String(i + 1).padStart(width)} ${line}`)];
-		}),
+			return lines.map((line, i) => `+${String(i + 1).padStart(width)} ${line}`);
+		}, true),
 	};
 	// Other extensions' tools keep their own drawing, without pi's colored box: indented under the status dot like
 	// the rows above. Their renderer gets back its own component, not the wrapper, to reuse.
@@ -783,7 +800,7 @@ export default async function (pi: ExtensionAPI) {
 	const otherTool = (toolName: string, own: ToolRenderers): ToolRenderers => ({
 		renderShell: "self",
 		renderCall(args: any, theme, context) {
-			const mark = quietDot(theme, context);
+			const mark = failMark(theme, context.isError);
 			const first = firstString(args);
 			const fallback = () => new Text(theme.fg("toolTitle", theme.bold(toolName)) + (first ? theme.fg("dim", ` ${first.split("\n")[0]}`) : ""), 0, 0);
 			return frame(own.renderCall ? own.renderCall(args, theme, unframed(context)) : fallback(), mark);

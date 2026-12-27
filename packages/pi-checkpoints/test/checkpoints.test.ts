@@ -34,6 +34,7 @@ test("going back in the tree puts files back as they were there, and removes the
 	assert.equal(readFileSync(file, "utf8"), "hello\n");
 
 	await pi.session.navigateTree(firstPrompt.id);
+	assert.match(String(pi.ui.dialogs[1].body), /^Delete these, .*\n.*notes\.txt$/);
 	assert.equal(existsSync(file), false);
 	assert.equal(existsSync(join(pi.cwd, "new")), false);
 	assert.deepEqual(pi.ui.notes.map((n) => n.message), ["Restored 1 file", "Restored 1 file"]);

@@ -14,22 +14,22 @@ Sleep 1s
 Type@20ms "Find the fastest way to compute variance in stats.py: make a todo list, try 4 implementations one at a time, time each one, and keep the fastest."
 Sleep 500ms
 Enter
-Wait+Screen@240s /Tasks .* [2-4]\/[4-6]/
-# click.py lets the tape click: ctrl+g, some text and ctrl+g again clicks that text on screen. The switch at the end of the
-# heading folds the list, shows it again and opens the card
+Wait+Screen@240s /Tasks +[2-4] of [4-6] done/
+# click.py lets the tape click: ctrl+g, some text and ctrl+g again clicks that text on screen. The triangle folds the
+# list and shows it again, and the title opens the card
 Sleep 1500ms
 Ctrl+G
-Type "−"
+Type "▾ Tasks"
 Ctrl+G
 Sleep 2500ms
 Ctrl+G
-Type "≡"
+Type "▸ Tasks"
 Ctrl+G
 Sleep 2000ms
 Ctrl+G
-Type "□"
+Type "Tasks  "
 Ctrl+G
 Sleep 5s
 Escape
-Wait+Screen@240s /Worked for/
+Wait+Screen@240s /\d+s · \d+:\d+ [AP]M/
 Sleep 6s

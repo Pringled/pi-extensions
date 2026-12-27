@@ -26,7 +26,7 @@ export default function (pi: ExtensionAPI) {
 	let lastRequest: AgentMessage[] = [];
 
 	// The label in the warning color, and the note in a softer color than pi's reply, wrapped to line up after the label.
-	// A blank line above keeps it apart from other widgets, such as pi-polish's turn summary
+	// A blank line below keeps it apart from other widgets or the input
 	const show = (ctx: ExtensionContext, note: string | undefined) =>
 		setWidgetInOrder(
 			ctx.ui,
@@ -35,12 +35,13 @@ export default function (pi: ExtensionAPI) {
 				? (_tui, theme) => ({
 						invalidate() {},
 						render(width: number) {
-							const indent = visibleWidth(LABEL);
+							const label = "  Heads-up  ";
+							const indent = visibleWidth(label);
 							return [
-								"",
 								...wrapTextWithAnsi(note, Math.max(10, width - indent - 1)).map(
-									(line, i) => (i === 0 ? theme.fg("warning", LABEL) : " ".repeat(indent)) + theme.fg("muted", line),
+									(line, i) => (i === 0 ? theme.fg("warning", label) : " ".repeat(indent)) + theme.fg("muted", line),
 								),
+								"",
 							];
 						},
 					})

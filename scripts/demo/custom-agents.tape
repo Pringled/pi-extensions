@@ -17,14 +17,15 @@ Tab
 Sleep 400ms
 Enter
 # The agent runs in the background; clicking its line shows what it's doing, and clicking the title closes it
-Wait+Screen@20s /⏵ agent review/
+Wait+Screen@20s /▸ review/
 Sleep 2500ms
 Ctrl+G
-Type "⏵ agent review"
+Type "▸ review"
 Ctrl+G
 Sleep 3500ms
 Ctrl+G
-Type "● agent review"
+Type "● review"
 Ctrl+G
-Wait+Screen@120s /agent review · done/
-Sleep 8s
+Wait+Screen@120s /review  done in/
+Wait+Screen@120s /\d+s · \d+:\d+ [AP]M/
+Sleep 6s

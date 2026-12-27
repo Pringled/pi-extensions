@@ -5,7 +5,7 @@ import { fauxAssistantMessage, fauxToolCall, startPi, until } from "../../../tes
 const extensions = ["packages/pi-heads-up/extensions/heads-up.ts"];
 const threeCalls = fauxAssistantMessage([1, 2, 3].map((n) => fauxToolCall("bash", { command: `echo ${n}` })));
 
-for (const [reply, shown] of [["The tests weren't run.", ["", "✦ heads-up: The tests weren't run."]], ["NONE", undefined]] as const) {
+for (const [reply, shown] of [["The tests weren't run.", ["  Heads-up  The tests weren't run.", ""]], ["NONE", undefined]] as const) {
 	test(`after real work, a heads-up reply of "${reply}" ${shown ? "shows under the reply" : "shows nothing"}`, async () => {
 		const pi = await startPi({ extensions, replies: [threeCalls, fauxAssistantMessage("All done."), fauxAssistantMessage(reply)] });
 		await pi.session.prompt("do it");

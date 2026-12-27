@@ -16,7 +16,7 @@ pi install npm:pi-heads-up
 When there's something worth knowing, a note shows above the input:
 
 ```
-✦ heads-up: The rename removed spread() outright with no alias, so any code outside this folder that imports spread will break.
+  Heads-up  The rename removed spread() outright with no alias, so any code outside this folder that imports spread will break.
 ```
 
 Quick questions don't get a second look, only tasks where Pi used a few tools. The note clears when you send your next message.

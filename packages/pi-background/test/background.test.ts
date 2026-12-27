@@ -45,11 +45,11 @@ for (const [setting, key, data] of [[undefined, "ctrl+b", "\x02"], ["off", undef
 			await prompt;
 			return await pi.dispose();
 		}
-		assert.deepEqual(pi.ui.widget("background-jobs"), [`  ${key} to run in background`]);
+		assert.deepEqual(pi.ui.widget("background-jobs"), [`  ${key} to run in background`, ""]);
 		assert.equal(pi.ui.input(data), true);
 		await prompt;
 		assert.match(text(last(pi, "toolResult")), /^Still running after \ds, so it moved to the background as bg1\./);
-		assert.match(pi.ui.widget("background-jobs")![0], /^▸ bg1 sleep 30 · \ds$/);
+		assert.match(pi.ui.widget("background-jobs")![0], /^▸ sleep 30 {2}bg1 +\ds$/);
 		await pi.dispose();
 	});
 }
@@ -69,15 +69,15 @@ test("/bg scrolls output, kills a running job on double-tap x or /bg kill, and r
 	await pi.session.prompt("run jobs");
 	// bg1 has printed its 40 lines and exited, so its footer has no "x kill"
 	// Several jobs share one line, which a click unfolds into a row per job and another click folds again
-	await until(() => pi.ui.widget("background-jobs")?.[0] === "▸ 2 jobs");
+	await until(() => pi.ui.widget("background-jobs")?.[0].trim() === "▸ 2 jobs");
 	const jobsLine = pi.ui.widgets.get("background-jobs");
 	jobsLine.handleMouse({ type: "click", button: "left", x: 2, y: 0 });
 	await until(() => {
 		const lines = pi.ui.widget("background-jobs");
-		return lines?.[0] === "▾ 2 jobs" && lines.filter((line) => /^ {2}bg[23] (first|second) wait · \ds · waiting$/.test(line)).length === 2;
+		return lines?.[0].trim() === "▾ 2 jobs" && lines.filter((line) => /^ {2}▸ (first|second) wait {2}bg[23] · waiting +\ds$/.test(line)).length === 2;
 	});
 	jobsLine.handleMouse({ type: "click", button: "left", x: 2, y: 0 });
-	assert.deepEqual(pi.ui.widget("background-jobs"), ["▸ 2 jobs"]);
+	assert.deepEqual(pi.ui.widget("background-jobs")!.map((line) => line.trim()), ["▸ 2 jobs", ""]);
 
 	// Open bg1 (40 lines) and test scrolling + back-to-list -> pick bg2 -> double-tap x to kill
 	const bgCommand = pi.command("/bg bg1");

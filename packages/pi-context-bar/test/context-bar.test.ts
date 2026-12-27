@@ -10,7 +10,7 @@ test("the footer shows the model, branch, context and other extensions' statuses
 	pi.ui.footerData.getExtensionStatuses = () => new Map([["b-ext", "second"], ["a-ext", "first\n  status"]]);
 	await pi.session.prompt("hello");
 	const [line] = plain(pi.ui.footer.render(200));
-	assert.match(line, /^faux\/faux-1 │ ⎇ main │ Context: \[█*░*\] [\d.]+k\/128\.0k \(\d+%\) │ first status │ second$/);
+	assert.match(line, /^faux\/faux-1 │ ⎇ main │ Context ━+ \d+k?\/128k \(<?\d+%\) │ first status │ second$/);
 	await pi.dispose();
 });
 
@@ -41,8 +41,8 @@ test("switching between API, local and Codex models changes the footer and refre
 	await pi.session.setModel(priced);
 	assert.match(plain(pi.ui.footer.render(200))[0], /\$1\.250/);
 	await pi.session.setModel({ ...priced, provider: "openai-codex" });
-	await until(() => plain(pi.ui.footer.render(200))[0].includes("5h: 2.0%"));
-	assert.match(plain(pi.ui.footer.render(200))[0], /5h: 2\.0% · reset .* │ 7d: 8\.0% · reset/);
+	await until(() => plain(pi.ui.footer.render(200))[0].includes("5h 2%"));
+	assert.match(plain(pi.ui.footer.render(200))[0], /5h 2% · reset .* │ 7d 8% · reset/);
 	assert.doesNotMatch(plain(pi.ui.footer.render(200))[0], /\$/);
 	const codexMessage = structuredClone(fauxAssistantMessage("subscription reply"));
 	codexMessage.provider = "openai-codex";
@@ -51,7 +51,7 @@ test("switching between API, local and Codex models changes the footer and refre
 	await pi.session.setModel(priced);
 	assert.match(plain(pi.ui.footer.render(200))[0], /\$1\.250/);
 	await pi.session.setModel(model);
-	assert.doesNotMatch(plain(pi.ui.footer.render(200))[0], /\$|5h:/);
+	assert.doesNotMatch(plain(pi.ui.footer.render(200))[0], /\$|5h /);
 	fail = true;
 	await pi.session.setModel({ ...priced, provider: "openai-codex" });
 	await until(() => calls === 2);
@@ -79,13 +79,19 @@ test("a delayed Codex response cannot overwrite a newer model's footer", async (
 	await pi.dispose();
 });
 
-test("in a narrow terminal the bar shrinks and statuses that don't fit are left out", async () => {
+test("in a narrower terminal the bar shrinks, then details go, but never the model and the context percentage", async () => {
 	const pi = await startPi({ extensions });
 	pi.ui.footerData.getExtensionStatuses = () => new Map([["a-ext", "a long status that will not fit"]]);
-	const [wide] = plain(pi.ui.footer.render(200));
-	const [narrow] = plain(pi.ui.footer.render(60));
-	assert.ok(visibleWidth(narrow) <= 60);
-	assert.match(narrow, /Context: \[░{5,19}\] .*\(0%\)$/);
-	assert.ok(wide.includes("a long status") && !narrow.includes("a long status"));
+	for (const [width, shown] of [
+		[200, /^faux\/faux-1 │ ⎇ main │ Context ━{16} 0\/128k \(0%\) │ a long status that will not fit$/],
+		[50, /^faux\/faux-1 │ ⎇ main │ Context ━{5,15} 0\/128k \(0%\)$/],
+		[42, /^faux\/faux-1 │ ⎇ main │ ━{5,16} 0\/128k \(0%\)$/],
+		[27, /^faux\/faux-1 │ ⎇ main │ (━+ )?0%$/],
+		[12, /^faux-1 │ 0%$/],
+	] as const) {
+		const [line] = plain(pi.ui.footer.render(width));
+		assert.match(line, shown);
+		assert.ok(visibleWidth(line) <= width);
+	}
 	await pi.dispose();
 });

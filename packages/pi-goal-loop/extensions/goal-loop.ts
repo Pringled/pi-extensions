@@ -37,7 +37,7 @@ const clock = (ms: number) => {
 };
 
 const judgePrompt = (condition: string) =>
-	`[Goal check] The user set this goal for the work in this conversation: "${condition}". The user's later messages count too, where they add to it or change it. Judge only from what the conversation shows, such as commands that were run and their output, not from what the assistant says it did or says is left to try. Open items on the assistant's task list are unfinished work. Check the outcome the goal asks for, using the latest evidence: instructions about how to do the work aren't part of the check, since earlier steps may have been summarized away, but what the user said about when to stop is. A goal to keep going until nothing more can be tried isn't met because the assistant has run out of ideas: there are always more to find, such as related work to search for or approaches from neighbouring problems. Has the goal been met? Reply with one of these on the first line, then one or two plain sentences: MET, with the evidence; NOT MET, with what's still missing or failing, or for such an open-ended goal the directions not yet tried, so the assistant knows what to do next; or STUCK, if the work can't go on without the user, such as a decision only they can make or access the assistant doesn't have, with what's needed from them. A target the assistant argues is out of reach is NOT MET, with the directions not yet tried, since such an argument is often wrong.`;
+	`[Goal check] The user set this goal for the work in this conversation: "${condition}". The user's later messages count too, where they add to it or change it. Judge only from what the conversation shows, such as commands that were run and their output, not from what the assistant says it did or says is left to try. Open items on the assistant's task list are unfinished work. Check the outcome the goal asks for, using the latest evidence: instructions about how to do the work aren't part of the check, since earlier steps may have been summarized away, but what the user said about when to stop is. A goal to keep going until nothing more can be tried isn't met because the assistant has run out of ideas: there are always more to find, such as related work to search for or approaches from neighbouring problems. Has the goal been met? Reply with one of these on the first line, then one or two plain sentences: MET, with the evidence in one short sentence of at most 15 words; NOT MET, with what's still missing or failing, or for such an open-ended goal the directions not yet tried, so the assistant knows what to do next; or STUCK, if the work can't go on without the user, such as a decision only they can make or access the assistant doesn't have, with what's needed from them. A target the assistant argues is out of reach is NOT MET, with the directions not yet tried, since such an argument is often wrong.`;
 // Runs in a row without a single tool call before the goal pauses, since Pi is then talking rather than working
 const QUIET_RUNS = 3;
 // Waits before trying a failed check again
@@ -86,16 +86,20 @@ export default function (pi: ExtensionAPI) {
 				return { handled: true };
 			},
 			render(width: number) {
-				// ▸ when the goal is cut to one line, ▾ when it shows in full under it, like pi-background's jobs line
-				const mark = theme.fg(phase === "paused" ? "warning" : "accent", unfolded ? "▾ " : "▸ ") + theme.fg("toolTitle", "Goal");
-				const right = theme.fg("dim", ` · ${phase === "checking" ? "checking…" : phase === "paused" ? "paused, waiting for you" : usage(shown)}`);
+				// ▸ when the goal is cut to one line, ▾ when it shows in full under it, like pi-background's jobs line. An empty
+				// line below keeps it apart from the task list or the input
+				const mark = theme.fg("muted", unfolded ? "▾ " : "▸ ") + theme.fg("toolTitle", "Goal");
+				const right = theme.fg(phase === "paused" ? "warning" : "dim", phase === "checking" ? "checking…" : phase === "paused" ? "paused, waiting for you" : usage(shown));
+				const head = (text: string) => {
+					const left = truncateToWidth(`${mark}${text}`, Math.max(0, width - visibleWidth(right) - 2), theme.fg("dim", "…"));
+					return truncateToWidth(left + " ".repeat(Math.max(1, width - visibleWidth(left) - visibleWidth(right))) + right, width);
+				};
 				if (unfolded) {
 					const full = shown.condition.split("\n").flatMap((text) => wrapTextWithAnsi(text, Math.max(10, width - 2)));
-					return [truncateToWidth(mark + right, width), ...full.map((text) => "  " + theme.fg("muted", text))];
+					return [head(""), ...full.map((text) => "  " + theme.fg("muted", text)), ""];
 				}
-				const room = Math.max(10, width - visibleWidth(mark) - 1 - visibleWidth(right));
 				// A goal written over several lines still shows on one
-				return [truncateToWidth(`${mark} ${theme.fg("muted", truncateToWidth(shown.condition.replace(/\s+/g, " "), room))}${right}`, width)];
+				return [head(`  ${theme.fg("muted", shown.condition.replace(/\s+/g, " "))}`), ""];
 			},
 		}));
 	};
@@ -113,12 +117,12 @@ export default function (pi: ExtensionAPI) {
 		invalidate() {},
 		render(width: number) {
 			const { kind } = (message.details ?? {}) as { kind?: string };
-			const mark = kind === "met" ? theme.fg("success", "✓ ") : kind === "stopped" ? theme.fg("warning", "◎ ") : theme.fg("accent", "◎ ");
 			// The label up to the first colon stands out, the rest is softer, like pi-heads-up's note
-			const content = String(message.content);
-			const cut = content.indexOf(":") + 1;
-			const text = theme.fg("toolTitle", content.slice(0, cut)) + theme.fg("muted", content.slice(cut));
-			return wrapTextWithAnsi(text, Math.max(10, width - 2)).map((line, i) => (i === 0 ? mark : "  ") + line);
+			const content = String(message.content).replace(/\*\*(.+?)\*\*/g, (_, bold: string) => theme.bold(bold));
+			const cut = Math.max(0, content.indexOf(":"));
+			const label = theme.fg(kind === "met" ? "success" : kind === "stopped" ? "warning" : "toolTitle", content.slice(0, cut));
+			const text = `${label}${cut ? "  " : ""}${theme.fg("muted", content.slice(cut).replace(/^:\s*/, ""))}`;
+			return wrapTextWithAnsi(text, Math.max(10, width - 2)).map((line) => "  " + line);
 		},
 	}));
 

@@ -8,8 +8,10 @@ command -v vhs >/dev/null || { echo "vhs not found, install it with: brew instal
 command -v pi >/dev/null || { echo "pi not found, see https://pi.dev" >&2; exit 1; }
 agent="${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}"
 [ -f "$agent/auth.json" ] || { echo "No pi login at $agent/auth.json, run pi and /login first" >&2; exit 1; }
-provider="${DEMO_PROVIDER:-github-copilot}"
-model="${DEMO_MODEL:-claude-opus-5.5}"
+provider="${DEMO_PROVIDER:-openai-codex}"
+model="${DEMO_MODEL:-gpt-6-luna}"
+# Luna is so fast that it hardly updates its task list along the way, and in the full demo it starts the training twice
+steady_model="${DEMO_MODEL:-gpt-6.1-terra}"
 demos=("$@")
 [ $# -eq 0 ] && demos=(full polish background model-pick context-bar checkpoints next-prompt away heads-up custom-agents web-lookup tasklist goal-loop memo compress)
 
@@ -22,7 +24,7 @@ root=$(cd "$root" && pwd -P)
 (cd packages/pi-polish && npm install --omit=peer --no-audit --no-fund --silent)
 cp -R packages "$root/packages"
 export PI_PREFIX="${PI_PREFIX:-}"
-export PI_FLAGS="--no-session --no-extensions -e $root/packages/pi-polish -e $root/packages/pi-background -e $root/packages/pi-model-pick -e $root/packages/pi-context-bar -e $root/packages/pi-checkpoints -e $root/packages/pi-next-prompt -e $root/packages/pi-away -e $root/packages/pi-heads-up -e $root/packages/pi-custom-agents -e $root/packages/pi-web-lookup -e $root/packages/pi-tasklist -e $root/packages/pi-goal-loop -e $root/packages/pi-memo -e $root/packages/pi-compress"
+export PI_FLAGS="--no-session --no-extensions -e $root/packages/pi-ember -e $root/packages/pi-polish -e $root/packages/pi-background -e $root/packages/pi-model-pick -e $root/packages/pi-context-bar -e $root/packages/pi-checkpoints -e $root/packages/pi-next-prompt -e $root/packages/pi-away -e $root/packages/pi-heads-up -e $root/packages/pi-custom-agents -e $root/packages/pi-web-lookup -e $root/packages/pi-tasklist -e $root/packages/pi-goal-loop -e $root/packages/pi-memo -e $root/packages/pi-compress"
 # VHS can't click, so the custom-agents demo runs pi through click.py, which clicks text the tape names
 export CLICK="uv run -q --with pyte python $PWD/scripts/demo/click.py"
 
@@ -36,14 +38,22 @@ for theme in ${THEMES:-dark light}; do for demo in "${demos[@]}"; do
   # Reuse pi's fd and rg so a fresh home doesn't download them on screen
   [ -d "$agent/bin" ] && ln -s "$agent/bin" "$home/.pi/agent/bin"
   # The compress demo's threshold is 14k tokens, so the background summary starts right after its sweep's output. That's for
-  # a model with a 500k window, such as openai-codex/gpt-6.1-terra
+  # a model with a 272k window, such as openai-codex/gpt-6-luna
   extra=""
-  [ "$demo" = compress ] && extra=', "compaction": {"reserveTokens": 486000, "keepRecentTokens": 3000}'
+  demo_model="$model"
+  # The dark demos use pi-ember
+  pi_theme="$theme"
+  [ "$theme" = dark ] && pi_theme=ember
+  [[ "$demo" = tasklist || "$demo" = full ]] && demo_model="$steady_model"
+  [ "$demo" = compress ] && extra=', "compaction": {"reserveTokens": 258000, "keepRecentTokens": 3000}'
+  # The full and polish demos start with pi-polish's header
+  quiet=true
+  [[ "$demo" = full || "$demo" = polish ]] && quiet='"header"'
   cat > "$home/.pi/agent/settings.json" <<EOF
-{"quietStartup": true, "theme": "$theme", "defaultProvider": "$provider", "defaultModel": "$model", "defaultThinkingLevel": "medium", "hideThinkingBlock": true$extra}
+{"quietStartup": $quiet, "theme": "$pi_theme", "defaultProvider": "$provider", "defaultModel": "$demo_model", "defaultThinkingLevel": "medium", "hideThinkingBlock": true$extra}
 EOF
   cat > "$home/.pi/agent/model-picker-state.json" <<EOF
-{"favorites": ["$provider/claude-sonnet-5.5", "$provider/claude-opus-5.5"], "recents": ["$provider/gpt-6.1-sol", "$provider/claude-haiku-5.5"]}
+{"favorites": ["github-copilot/claude-sonnet-5.5", "github-copilot/claude-opus-5.5"], "recents": ["$provider/$model", "github-copilot/claude-haiku-5.5"]}
 EOF
   cp -R scripts/demo/agents "$home/.pi/agent/agents"
   cp -R scripts/demo/stats "$home/stats"

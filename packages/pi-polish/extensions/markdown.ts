@@ -1,11 +1,12 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Markdown, stripTerminalSequences, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 
+import { currentTheme, keepTheme, strong } from "./look.ts";
+
 const patched = Symbol.for("pi-polish.markdown");
-// The UI theme, kept globally: after /reload the prototype is already patched by the first load, which reads it from here
-const uiTheme = Symbol.for("pi-polish.markdownTheme");
-// A cell that is only a number, such as 42, -3.5, 1,234, $12, 98%, 1.2k or 30ms, which a table aligns right
-const NUMBER = /^[-+]?[$€£]?\d[\d,.]*\s?(%|[kKMBx]|ms|s)?$/;
+// A cell that is only a number, such as 42, -3.5, 1,234, $12, 98%, 1.2k, 1.2e-5, 8/10, 12.4 MB, 2.3×, 30ms or 2m 5s, which a
+// table aligns right
+const NUMBER = /^[-+]?[$€£]?\d[\d,.]*(e[-+]?\d+)?(\/\d[\d,.]*)?\s?(%|[x×]|[kKMBT]|[kKMGT]?i?B|[nµμu]?s|ms|min|m|h)?$|^\d+[hm] ?\d+[ms]$/;
 // A cell that stands for a missing value, which doesn't stop a column of numbers aligning right
 const MISSING = /^([-–—?]|n\/?a|none|null|nan)$/i;
 const plain = (s: string) => stripTerminalSequences(s).trim();
@@ -31,7 +32,7 @@ function wrap(text: string, width: number): string[] {
 }
 
 /**
- * A table in a muted rounded grid, with a bold header in the accent colour.
+ * A table in a muted rounded grid, with a bold header.
  * Numbers never wrap and sit right; text cells wrap first, then headers onto as few lines as fit.
  * Undefined when even that doesn't fit, so Pi draws the table its own way.
  */
@@ -41,6 +42,8 @@ function table(md: any, theme: any, token: any, width: number, styleContext: any
 	const rows: string[][] = token.rows.map((r: any[]) => r.map(cell));
 	const numeric = (s: string) => !s || NUMBER.test(s) || MISSING.test(s);
 	const right = head.map((_, i) => token.align[i] === "right" || rows.every((r) => numeric(plain(r[i] ?? ""))));
+	// What the table asks for goes before what its cells look like
+	const align = head.map((_, i): string => token.align[i] ?? (right[i] ? "right" : "left"));
 	// Each column takes its width plus " │ " between columns and "│ " and " │" at the edges
 	const total = (w: number[]) => w.reduce((a, b) => a + b, 0) + 3 * w.length + 1;
 	const body = (i: number) => Math.max(0, ...rows.map((r) => visibleWidth(r[i] ?? "")));
@@ -74,18 +77,21 @@ function table(md: any, theme: any, token: any, width: number, styleContext: any
 		return Array.from({ length: height }, (_, k) => {
 			const row = w.map((cw, i) => {
 				const s = parts[i][k] ?? "";
-				const pad = " ".repeat(Math.max(0, cw - visibleWidth(s)));
-				return style(right[i] ? pad + s : s + pad);
+				const pad = Math.max(0, cw - visibleWidth(s));
+				const before = align[i] === "right" ? pad : align[i] === "center" ? Math.floor(pad / 2) : 0;
+				return style(" ".repeat(before) + s + " ".repeat(pad - before));
 			});
 			return border("│ ") + row.join(border(" │ ")) + border(" │");
 		});
 	};
 	const rule = (left: string, middle: string, end: string) => border(left + w.map((cw) => "─".repeat(cw + 2)).join(middle) + end);
+	const drawn = rows.map((r) => lines(r));
 	return [
 		rule("╭", "┬", "╮"),
-		...lines(head, (s) => theme.bold(theme.fg("accent", s)), true),
+		...lines(head, (s) => strong(theme, s), true),
 		rule("├", "┼", "┤"),
-		...rows.flatMap((r, k) => (k ? [rule("├", "┼", "┤"), ...lines(r)] : lines(r))),
+		// Rows of one line need no line between them; one that wraps does, or its text runs into the next row
+		...drawn.flatMap((r, k) => (k && Math.max(r.length, drawn[k - 1].length) > 1 ? [rule("├", "┼", "┤"), ...r] : r)),
 		rule("╰", "┴", "╯"),
 	];
 }
@@ -93,7 +99,7 @@ function table(md: any, theme: any, token: any, width: number, styleContext: any
 export default function (pi: ExtensionAPI) {
 	// Pi's markdown theme has no muted border colour, so the table takes its colours from the UI theme
 	pi.on("session_start", async (_event, ctx) => {
-		if (ctx.hasUI) (globalThis as any)[uiTheme] = ctx.ui.theme;
+		if (ctx.hasUI) keepTheme(ctx.ui.theme);
 	});
 
 	const proto = Markdown.prototype as any;
@@ -103,7 +109,7 @@ export default function (pi: ExtensionAPI) {
 	const renderToken = proto.renderToken;
 
 	proto.renderTable = function (this: any, token: any, width: number, nextTokenType: string | undefined, styleContext: any) {
-		const theme = (globalThis as any)[uiTheme];
+		const theme = currentTheme();
 		const lines = theme && table(this, theme, token, width, styleContext);
 		if (!lines) return renderTable.call(this, token, width, nextTokenType, styleContext);
 		return nextTokenType && nextTokenType !== "space" ? [...lines, ""] : lines;

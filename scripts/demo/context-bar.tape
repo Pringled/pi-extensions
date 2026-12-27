@@ -11,5 +11,5 @@ Show
 
 Type "Say hi in five words."
 Enter
-Wait+Screen@90s /[1-9][.0-9]*k\/1/
+Wait+Screen@90s /\d+s · \d+:\d+ [AP]M/
 Sleep 5s
