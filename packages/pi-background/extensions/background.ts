@@ -496,7 +496,7 @@ export default function (pi: ExtensionAPI) {
 					const silent = silentFor(job);
 					const detail = silent >= SILENT_AFTER_MS ? ` · no output for ${duration(silent)}` : jobsLine() === "full" && job.lastLine ? ` · ${job.lastLine}` : "";
 					const eta = timeLeft([job]);
-					return spread(`${indent}${theme.fg("muted", "▸ ")}${theme.fg("toolTitle", jobName(job))}${theme.fg("dim", `  ${job.id}${detail}`)}`, theme.fg("dim", elapsed(job) + (eta ? ` · ${eta}` : "")));
+					return spread(`${indent}${theme.fg("muted", "▸ ")}${theme.fg("toolTitle", jobName(job))}${theme.fg("muted", `  ${job.id}${detail}`)}`, theme.fg("dim", elapsed(job) + (eta ? ` · ${eta}` : "")));
 				};
 				let lines: string[];
 				if (live.length === 1) {
@@ -517,7 +517,7 @@ export default function (pi: ExtensionAPI) {
 					lines = [];
 				}
 				const key = moveKey();
-				if (key && hinted.size > 0 && !(globalThis as any)[Symbol.for("pi-polish.showsMoveHint")]) lines.push(theme.fg("dim", `  ${key} to run in background`));
+				if (key && hinted.size > 0 && !(globalThis as any)[Symbol.for("pi-polish.showsMoveHint")]) lines.push(theme.fg("muted", `  ${key} to run in background`));
 				// An empty line below the last of the agents, jobs and goal, apart from the task list or the input
 				return lines.length && !(ctx.ui as any)[Symbol.for("pi-extensions.widgets")]?.has("goal") ? [...lines, ""] : lines;
 			},

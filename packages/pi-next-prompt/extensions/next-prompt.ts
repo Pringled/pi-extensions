@@ -94,7 +94,7 @@ export default function (pi: ExtensionAPI) {
 				const blank = suggestion && editor.getText() === "" ? lines[1]?.match(/ {3,}$/)?.[0] : undefined;
 				if (blank) {
 					const ghost = truncateToWidth(suggestion, blank.length - 2, "…");
-					lines[1] = lines[1].slice(0, -blank.length) + ctx.ui.theme.fg("dim", ghost) + " ".repeat(blank.length - visibleWidth(ghost));
+					lines[1] = lines[1].slice(0, -blank.length) + ctx.ui.theme.fg("muted", ghost) + " ".repeat(blank.length - visibleWidth(ghost));
 				}
 				return lines;
 			};

@@ -40,7 +40,7 @@ export default function (pi: ExtensionAPI) {
 							const indent = visibleWidth(label);
 							return [
 								...wrapTextWithAnsi(recap, Math.max(10, width - indent - 1)).map((line, i) =>
-									(i === 0 ? theme.fg("toolTitle", label) : " ".repeat(indent)) + theme.fg("dim", line),
+									(i === 0 ? theme.fg("toolTitle", label) : " ".repeat(indent)) + theme.fg("muted", line),
 								),
 								"",
 							];

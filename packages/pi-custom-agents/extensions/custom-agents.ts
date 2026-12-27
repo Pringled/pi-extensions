@@ -180,7 +180,7 @@ export default function (pi: ExtensionAPI) {
 				return steps || last ? `  ${[steps, last].filter(Boolean).join(" · ")}` : "";
 			};
 			// ▸ on every line that a click opens
-			const row = (run: Run, width: number, indent = "") => spread(theme, `${indent}${theme.fg("muted", "▸ ")}${theme.fg("toolTitle", shortName(run.label))}${theme.fg("dim", doing(run))}`, theme.fg("dim", timing(run)), width);
+			const row = (run: Run, width: number, indent = "") => spread(theme, `${indent}${theme.fg("muted", "▸ ")}${theme.fg("toolTitle", shortName(run.label))}${theme.fg("muted", doing(run))}`, theme.fg("dim", timing(run)), width);
 			return {
 				invalidate() {},
 				// Clicking an agent's line shows what it's doing
@@ -246,7 +246,7 @@ export default function (pi: ExtensionAPI) {
 						theme.fg("borderMuted", "─".repeat(width)),
 						title + " ".repeat(Math.max(1, width - visibleWidth(title) - visibleWidth(status))) + status,
 						...(shown.length ? shown.map((line) => `   ${line}`) : [theme.fg("dim", theme.italic("   starting…"))]),
-						theme.fg("dim", " esc to close"),
+						theme.fg("muted", " esc to close"),
 						theme.fg("borderMuted", "─".repeat(width)),
 					].map((line) => truncateToWidth(line, width));
 				},
@@ -381,7 +381,7 @@ export default function (pi: ExtensionAPI) {
 			render: (width: number) => [
 				truncateToWidth(`${d.failed ? theme.fg("error", "● ") : "  "}${theme.fg("toolTitle", shortName(d.label))}  ${d.failed ? theme.bold(theme.fg("error", "failed")) : theme.fg(paused ? "warning" : "dim", paused ? "paused" : "done")}${theme.fg("dim", ` ${d.failed ? "after" : "in"} ${d.time}`)}`, width),
 				...text.render(Math.max(10, width - 2)).map((line) => "  " + line),
-				...(d.saved ? ["", truncateToWidth(theme.fg("dim", `  /agent --continue ${d.failed ? "tries again from the step that failed" : "goes on"}, with anything you want to say after it`), width)] : []),
+				...(d.saved ? ["", truncateToWidth(theme.fg("muted", `  /agent --continue ${d.failed ? "tries again from the step that failed" : "goes on"}, with anything you want to say after it`), width)] : []),
 				// The commands that open its sessions, shown with ctrl+o. Reports from before agents had steps have one id
 				...(expanded ? (d.sessions ?? [{ id: d.id, name: undefined }]).map(({ name, id }) => theme.fg("dim", `  pi --session ${id}${name ? ` · ${name}` : ""}`)) : []),
 			],

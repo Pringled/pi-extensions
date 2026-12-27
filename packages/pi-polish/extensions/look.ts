@@ -72,7 +72,7 @@ const LOGO = ["█▀█ ", "█▀ █"];
 function header(theme: any, width: number): string[] {
 	const text = [
 		`${strong(theme, basename(process.cwd()) || "Pi")}  ${theme.fg("dim", `Pi ${VERSION}`)}`,
-		theme.fg("dim", `${keyText("app.interrupt")} to interrupt · / for commands · ! for shell · ${keyText("app.tools.expand")} for details`),
+		theme.fg("muted", `${keyText("app.interrupt")} to interrupt · / for commands · ! for shell · ${keyText("app.tools.expand")} for details`),
 	];
 	return ["", ...LOGO.map((row, i) => truncateToWidth(`  ${fade(theme, row, theme.colors.accent, theme.colors.mdLink, 0, 1, "oklch")}  ${text[i]}`, width)), ""];
 }

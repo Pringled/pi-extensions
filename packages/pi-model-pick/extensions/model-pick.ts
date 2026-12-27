@@ -248,7 +248,7 @@ export default function (pi: ExtensionAPI) {
 					container.addChild(new Spacer(1));
 					container.addChild(listContainer);
 					container.addChild(new Spacer(1));
-					container.addChild(new Text(theme.fg("dim", "type to search · ↑↓ navigate · tab favorite · enter select · esc cancel"), 0, 0));
+					container.addChild(new Text(theme.fg("muted", "type to search · ↑↓ navigate · tab favorite · enter select · esc cancel"), 0, 0));
 					container.addChild(new Text(border, 0, 0));
 					return container.render(width);
 				},

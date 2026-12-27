@@ -91,7 +91,7 @@ function card(theme: Theme, todos: Todo[], sections: Section[], width: number, s
 		const text = todo.status === "in_progress" ? theme.bold(todo.content) + theme.fg("dim", minutes(since)) : todo.status === "completed" ? todo.content : theme.fg("muted", todo.content);
 		return [
 			...lines(text, left - 4).map((line, i) => (i ? "   " : ` ${mark} `) + line),
-			...(todo.result ? lines(todo.result, left - 6).map((line) => "     " + theme.fg("dim", line)) : []),
+			...(todo.result ? lines(todo.result, left - 6).map((line) => "     " + theme.fg("muted", line)) : []),
 		];
 	});
 	const side = (room: number, fit: number) =>
@@ -182,7 +182,7 @@ export default function (pi: ExtensionAPI) {
 						const frame = (text: string) => theme.fg("border", text);
 						const row = (line: string) => frame("│ ") + truncateToWidth(line, inner) + "\x1b[0m" + " ".repeat(Math.max(0, inner - visibleWidth(line))) + frame(" │");
 						const head = ` ${title(theme, todos)} `;
-						const hint = `${theme.fg("dim", body.length > page() ? ` ↑↓ ${top + 1}–${top + shown.length} of ${body.length} ·` : "")}${theme.fg("dim", " esc to close")} `;
+						const hint = `${theme.fg("dim", body.length > page() ? ` ↑↓ ${top + 1}–${top + shown.length} of ${body.length} ·` : "")}${theme.fg("muted", " esc to close")} `;
 						return [
 							frame("╭─") + head + frame("─".repeat(Math.max(1, width - 4 - visibleWidth(head) - visibleWidth(hint)))) + hint + frame("─╮"),
 							row(""),

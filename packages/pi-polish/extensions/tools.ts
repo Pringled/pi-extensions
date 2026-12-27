@@ -111,7 +111,7 @@ function resultText(result: Result): string {
 }
 
 function shortPath(path: unknown, cwd: string): string {
-	const p = String(path ?? "?");
+	const p = String(path ?? "…");
 	const rel = relative(cwd, p);
 	return rel && !rel.startsWith("..") && !rel.startsWith("/") ? rel : p;
 }
@@ -129,6 +129,9 @@ function fileName(theme: any, path: string, room: number): string {
 	}
 	return theme.fg("dim", folder) + strong(theme, name);
 }
+
+/** A page's site and path. The query is left out, since it's often long and encoded; the opened row shows the whole address. */
+const page = (url: unknown) => String(url ?? "").replace(/^https?:\/\/(www\.)?/, "").replace(/[/?#]*(\?.*|#.*)?$/, "");
 
 function label(toolName: string, args: any, cwd: string): string {
 	switch (toolName) {
@@ -376,6 +379,17 @@ function changedSpans(before: string, after: string): [Span[], Span[]] | undefin
 		if (last && /^\s*$/.test((spans === removed ? before : after).slice(last[1], start))) last[1] = end;
 		else spans.push([start, end]);
 	};
+	// A word diff of values[1:]: to values: can keep the wrong colon, so text that was only added or removed is one piece
+	const [short, long, spans] = before.length < after.length ? [before, after, added] : [after, before, removed];
+	let start = 0;
+	while (start < short.length && short[start] === long[start]) start++;
+	const end = start + long.length - short.length;
+	const inWord = (at: number) => /^\w\w$/.test(long.slice(at - 1, at + 1));
+	if (end > start && long.slice(end) === short.slice(start) && !inWord(start) && !inWord(end)) {
+		if (short.trim().length < 0.3 * long.trim().length) return undefined;
+		spans.push([start, end]);
+		return [removed, added];
+	}
 	for (const part of diffWordsWithSpace(before, after)) {
 		const n = part.value.length;
 		if (part.removed) push(removed, b, (b += n));
@@ -639,7 +653,7 @@ export default async function (pi: ExtensionAPI) {
 		const commandLines = command.split("\n");
 		const [shown, more] = clip(commandLines);
 		const lines = wrapTextWithAnsi(theme.fg("toolTitle", shown + (more && `\n${more}`)), width);
-		if (!m.result) return m.latest ? [...lines, ...wrapTextWithAnsi(theme.fg("dim", m.latest), width)] : lines;
+		if (!m.result) return m.latest ? [...lines, ...wrapTextWithAnsi(theme.fg("muted", m.latest), width)] : lines;
 		const pis = pisResult.get(m.toolName);
 		if (pis) {
 			const context = { args: m.args, toolCallId: m.id, invalidate() {}, lastComponent: undefined, state: {}, cwd, executionStarted: true, argsComplete: true, isPartial: false, expanded: true, showImages: true, isError: m.error, outputPad: 0 };
@@ -682,9 +696,9 @@ export default async function (pi: ExtensionAPI) {
 			const active = [...group.members].reverse().find((m) => !m.done) ?? group.members[group.members.length - 1];
 			// pi-background marks commands that its shortcut (ctrl+b unless set otherwise) can move to the background
 			const moveKey = (globalThis as any)[Symbol.for("pi-background.moveKey")]?.() ?? "ctrl+b";
-			const movable = (globalThis as any)[Symbol.for("pi-background.movable")]?.has(active.id) ? [theme.fg("dim", `  (${moveKey} to run in background)`)] : [];
-			const below = [theme.fg("dim", `  ${active.latest ?? active.label}`), ...movable];
-			return { invalidate() {}, render: (width) => [spread(groupHead(group, theme), took(group, theme), width), ...below.map((l) => truncateToWidth(l, width, theme.fg("dim", "…")))] };
+			const movable = (globalThis as any)[Symbol.for("pi-background.movable")]?.has(active.id) ? [theme.fg("muted", `  (${moveKey} to run in background)`)] : [];
+			const below = [theme.fg("muted", `  ${active.latest ?? (active.kind === "fetch" ? page(active.args?.url) : active.label)}`), ...movable];
+			return { invalidate() {}, render: (width) => [spread(groupHead(group, theme), took(group, theme), width), ...below.map((l) => truncateToWidth(l, width, theme.fg("muted", "…")))] };
 		}
 		// Always the summary, even for one call ("Ran 1 shell command"), like Claude Code; a click or ctrl+o shows each one
 		const text = summary(group, false);

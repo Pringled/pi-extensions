@@ -99,6 +99,11 @@ test("an edit shows what changed as a diff under the row", async () => {
 	// Removed lines get a red background and added ones a green one
 	const [removed, added] = [raw[0], raw[1]].map((line) => /\x1b\[48;2;(\d+);(\d+)/.exec(line)!.slice(1).map(Number));
 	assert.ok(removed[0] > removed[1] + 20 && added[1] > added[0] + 20, `${removed} ${added}`);
+	// Text that was only removed is marked as one piece, also when the character next to it appears twice
+	const slice = renderers.renderResult!({ content: [], details: { diff: "-1 for v in values[1:]:\n+1 for v in values:" } } as any, { expanded: false, isPartial: false }, theme, { ...context, state: {} } as any).render(80);
+	const band = /^\x1b\[48;[\d;]*m/.exec(slice[0])![0];
+	const marked = [...slice[0].matchAll(/(\x1b\[48;[\d;]*m)(.*?)(?=\x1b\[48;)/g)].filter(([, bg]) => bg !== band);
+	assert.deepEqual(plain(marked.map(([, , text]) => text)), ["[1:]"]);
 	assert.deepEqual(lines.map((line) => line.trim()), ["1 - print('hello')", "1 + print('bye')", "2   print('done')"]);
 	await pi.dispose();
 });
