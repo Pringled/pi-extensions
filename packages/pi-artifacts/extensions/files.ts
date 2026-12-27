@@ -1,0 +1,121 @@
+import { readdirSync, realpathSync, statSync } from "node:fs";
+import { homedir } from "node:os";
+import { basename, dirname, extname, isAbsolute, join, relative, resolve } from "node:path";
+import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+
+const KINDS: Record<string, string> = {
+	png: "image", jpg: "image", jpeg: "image", gif: "image", webp: "image", svg: "image",
+	html: "page", htm: "page", pdf: "PDF", csv: "table", tsv: "table", xlsx: "table",
+	md: "text", ipynb: "notebook", docx: "document", pptx: "slides", mp4: "video",
+};
+const SKIP_DIRS = new Set(["node_modules", "venv", "env", "__pycache__", "site-packages", "dist", "build", "target", "vendor", "coverage", "htmlcov", "playwright-report", "test-results"]);
+// Documents of the project itself, not something made to look at
+const SKIP_FILES = /^(readme|changelog|contributing|license|agents|claude|skill|todo)\b/i;
+const MAX_DEPTH = 5;
+// Keeps a look around quick in a very large folder
+const MAX_ENTRIES = 20_000;
+const MAX_IN_FOLDER = 2000;
+const PATHS = process.platform === "win32" ? /(?:\b[a-z]:)?[\w@.+/~\\-]+/gi : /[\w@.+/~-]+/g;
+
+export type Found = { path: string; at: number; size: number };
+
+export const kindOf = (path: string) => KINDS[extname(path).slice(1).toLowerCase()];
+export const isArtifact = (path: string) => Boolean(kindOf(path)) && !(kindOf(path) === "text" && SKIP_FILES.test(basename(path)));
+/** In a hidden folder, such as an agent's notes, or in one with other people's files. */
+const inSkipped = (path: string) => path.split(/[\\/]/).slice(0, -1).some((part) => SKIP_DIRS.has(part) || /^\.\w/.test(part));
+
+/** A file of its own, told apart from a changed one and found again after a move. */
+export const mark = (file: Found) => `${file.at}:${file.size}`;
+
+export function look(path: string): Found | undefined {
+	try {
+		const stat = statSync(path);
+		return stat.isFile() && stat.size > 0 ? { path, at: stat.mtimeMs, size: stat.size } : undefined;
+	} catch {
+		return undefined;
+	}
+}
+
+/** The one name of a folder that can also be reached through a link, such as /tmp on macOS. */
+export function realFolder(path: string): string {
+	try {
+		return realpathSync.native(path);
+	} catch {
+		return path;
+	}
+}
+
+function absolute(path: string, cwd: string): string {
+	const full = path.startsWith("~/") ? join(homedir(), path.slice(2)) : resolve(cwd, path);
+	return join(realFolder(dirname(full)), basename(full));
+}
+
+// On Windows, the path to another drive is a whole path
+const isOutside = (path: string) => /^\.\.([\\/]|$)/.test(path) || isAbsolute(path);
+
+/** The file at a path that Pi wrote, if it's one to look at. */
+export function written(path: string, cwd: string): Found | undefined {
+	const full = absolute(path, cwd);
+	const inside = relative(realFolder(cwd), full);
+	return isArtifact(full) && !inSkipped(isOutside(inside) ? full : inside) ? look(full) : undefined;
+}
+
+/** All files to look at in this folder and the ones below. */
+function filesIn(root: string): Found[] {
+	const found: Found[] = [];
+	// The home folder and the ones above it hold everything, and macOS asks for permission to read parts of it
+	if (!isOutside(relative(root, realFolder(homedir())))) return found;
+	let entries = 0;
+	let level = [root];
+	for (let depth = 0; depth < MAX_DEPTH && level.length; depth++) {
+		const next: string[] = [];
+		for (const dir of level) {
+			let list;
+			try {
+				list = readdirSync(dir, { withFileTypes: true });
+			} catch {
+				continue;
+			}
+			// Another project inside this one, such as a clone, or a Python environment under any name
+			if (dir !== root && list.some((entry) => entry.name === ".git" || entry.name === "pyvenv.cfg")) continue;
+			for (const entry of list.slice(0, MAX_IN_FOLDER)) {
+				if (++entries > MAX_ENTRIES) return found;
+				if (entry.isDirectory()) {
+					if (!entry.name.startsWith(".") && !SKIP_DIRS.has(entry.name)) next.push(join(dir, entry.name));
+				} else if (isArtifact(entry.name)) {
+					const file = look(join(dir, entry.name));
+					if (file) found.push(file);
+				}
+			}
+		}
+		level = next;
+	}
+	return found;
+}
+
+/** What was made since then: changed files in the project, and ones elsewhere that a command names. */
+export function madeSince(cwd: string, since: number, text: string, moved: Set<string>): Found[] {
+	const found = new Map(filesIn(realFolder(cwd)).map((file) => [file.path, file]));
+	// A path in a command or its output may be outside the project
+	for (const word of new Set(text.slice(0, 100_000).match(PATHS))) {
+		const name = word.replace(/\.+$/, "");
+		if (!isArtifact(name) || inSkipped(name)) continue;
+		const file = look(absolute(name, cwd));
+		if (file) found.set(file.path, file);
+	}
+	return [...found.values()].filter((file) => file.at >= since || moved.has(mark(file)));
+}
+
+/** Leaves out files that git tracks: a checkout or an edit changes those too, and they belong to the project. */
+export async function untracked(pi: ExtensionAPI, files: Found[], cwd: string): Promise<Found[]> {
+	if (!files.length) return files;
+	const git = async (args: string[], cwd: string) => {
+		const { code, stdout } = await pi.exec("git", args, { cwd, timeout: 5000 });
+		return code ? "" : stdout;
+	};
+	const top = realFolder((await git(["rev-parse", "--show-toplevel"], cwd)).trim() || cwd);
+	// Asks by extension, since a checkout can change more files than fit on a command line
+	const types = new Set(files.map((file) => `:(icase)*${extname(file.path)}`));
+	const known = new Set((await git(["ls-files", "-z", "--", ...types], top)).split("\0"));
+	return files.filter((file) => !known.has(relative(top, file.path).replaceAll("\\", "/")));
+}

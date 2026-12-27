@@ -44,6 +44,7 @@ A set of extensions that make [Pi](https://pi.dev) nicer to use. They're minimal
 | [`pi-custom-agents`](packages/pi-custom-agents) | Write your own subagents as markdown files and run them in the background with `/agent`. | [![npm](https://img.shields.io/npm/v/pi-custom-agents)](https://www.npmjs.com/package/pi-custom-agents) |
 | [`pi-model-pick`](packages/pi-model-pick) | A model picker with favorite and recent models first. | [![npm](https://img.shields.io/npm/v/pi-model-pick)](https://www.npmjs.com/package/pi-model-pick) |
 | [`pi-checkpoints`](packages/pi-checkpoints) | Rewind the files Pi edited along with the conversation. | [![npm](https://img.shields.io/npm/v/pi-checkpoints)](https://www.npmjs.com/package/pi-checkpoints) |
+| [`pi-artifacts`](packages/pi-artifacts) | A list of the plots, pages and reports Pi made, to open with a click. | [![npm](https://img.shields.io/npm/v/pi-artifacts)](https://www.npmjs.com/package/pi-artifacts) |
 
 <details>
 <summary>Demos</summary>
@@ -88,6 +89,13 @@ A set of extensions that make [Pi](https://pi.dev) nicer to use. They're minimal
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Pringled/pi-extensions/main/assets/images/pi-checkpoints-dark.gif">
   <img src="https://raw.githubusercontent.com/Pringled/pi-extensions/main/assets/images/pi-checkpoints-light.gif" alt="pi-checkpoints demo">
+</picture>
+
+**pi-artifacts**
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Pringled/pi-extensions/main/assets/images/pi-artifacts-dark.gif">
+  <img src="https://raw.githubusercontent.com/Pringled/pi-extensions/main/assets/images/pi-artifacts-light.gif" alt="pi-artifacts demo">
 </picture>
 
 </details>
@@ -172,6 +180,7 @@ pi install npm:pi-goal-loop
 pi install npm:pi-custom-agents
 pi install npm:pi-model-pick
 pi install npm:pi-checkpoints
+pi install npm:pi-artifacts
 pi install npm:pi-memo
 pi install npm:pi-tasklist
 pi install npm:pi-compress
