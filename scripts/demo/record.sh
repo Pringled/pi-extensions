@@ -24,7 +24,7 @@ root=$(cd "$root" && pwd -P)
 (cd packages/pi-polish && npm install --omit=peer --no-audit --no-fund --silent)
 cp -R packages "$root/packages"
 export PI_PREFIX="${PI_PREFIX:-}"
-export PI_FLAGS="--no-session --no-extensions -e $root/packages/pi-polish -e $root/packages/pi-background -e $root/packages/pi-model-pick -e $root/packages/pi-context-bar -e $root/packages/pi-checkpoints -e $root/packages/pi-next-prompt -e $root/packages/pi-away -e $root/packages/pi-heads-up -e $root/packages/pi-custom-agents -e $root/packages/pi-web-lookup -e $root/packages/pi-tasklist -e $root/packages/pi-goal-loop -e $root/packages/pi-memo -e $root/packages/pi-compress"
+export PI_FLAGS="--no-session --no-extensions -e $root/packages/pi-ember -e $root/packages/pi-polish -e $root/packages/pi-background -e $root/packages/pi-model-pick -e $root/packages/pi-context-bar -e $root/packages/pi-checkpoints -e $root/packages/pi-next-prompt -e $root/packages/pi-away -e $root/packages/pi-heads-up -e $root/packages/pi-custom-agents -e $root/packages/pi-web-lookup -e $root/packages/pi-tasklist -e $root/packages/pi-goal-loop -e $root/packages/pi-memo -e $root/packages/pi-compress"
 # VHS can't click, so the custom-agents demo runs pi through click.py, which clicks text the tape names
 export CLICK="uv run -q --with pyte python $PWD/scripts/demo/click.py"
 
@@ -41,7 +41,7 @@ for theme in ${THEMES:-dark light}; do for demo in "${demos[@]}"; do
   # a model with a 272k window, such as openai-codex/gpt-6-luna
   extra=""
   demo_model="$model"
-  # The dark demos show pi-polish's own theme
+  # The dark demos use pi-ember
   pi_theme="$theme"
   [ "$theme" = dark ] && pi_theme=ember
   [[ "$demo" = tasklist || "$demo" = full ]] && demo_model="$steady_model"

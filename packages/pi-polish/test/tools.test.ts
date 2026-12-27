@@ -89,10 +89,10 @@ test("an edit shows what changed as a diff under the row", async () => {
 	const written = pi.runner.resolveToolRenderers("write", () => undefined)!.renderResult!({ content: [] } as any, { expanded: false, isPartial: false }, theme, { ...context, args: { path: "new.py", content: "x = 1\n" }, state: {} } as any).render(80);
 	assert.deepEqual(plain(written).map((line) => line.trim()), ["1 + x = 1"]);
 	assert.doesNotMatch(written[0], /\x1b\[48;/);
-	// A long path loses the start of its folder, never the file's name or the counts
-	const long = renderers.renderCall!({ path: "src/some/long/folder/app.py" }, theme, context as any);
-	assert.deepEqual(plain(long.render(38)), ["  Edited …/long/folder/app.py  +1 -1"]);
-	assert.deepEqual(plain(long.render(24)), ["  Edited …/app.py  +1 -1"]);
+	// A long path loses the start of its folder, never the file's name or the counts, and keeps its own kind of slash
+	const long = renderers.renderCall!({ path: String.raw`C:\some\long\folder\app.py` }, theme, context as any);
+	assert.deepEqual(plain(long.render(38)), [String.raw`  Edited …\long\folder\app.py  +1 -1`]);
+	assert.deepEqual(plain(long.render(24)), [String.raw`  Edited …\app.py  +1 -1`]);
 	// Removed lines get a red background and added ones a green one
 	const [removed, added] = [raw[0], raw[1]].map((line) => /\x1b\[48;2;(\d+);(\d+)/.exec(line)!.slice(1).map(Number));
 	assert.ok(removed[0] > removed[1] + 20 && added[1] > added[0] + 20, `${removed} ${added}`);

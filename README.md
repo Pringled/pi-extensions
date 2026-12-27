@@ -13,6 +13,7 @@ A set of extensions that make [Pi](https://pi.dev) nicer to use. They're minimal
 | --- | --- | --- |
 | [`pi-polish`](packages/pi-polish) | A calm, clean look that follows your theme, with folded tool calls, colored diffs and cleaner tables. | [![npm](https://img.shields.io/npm/v/pi-polish)](https://www.npmjs.com/package/pi-polish) |
 | [`pi-context-bar`](packages/pi-context-bar) | A one-line footer with the model, branch, context bar and cost. | [![npm](https://img.shields.io/npm/v/pi-context-bar)](https://www.npmjs.com/package/pi-context-bar) |
+| [`pi-ember`](packages/pi-ember) | A calm, warm dark theme for a slate background. | [![npm](https://img.shields.io/npm/v/pi-ember)](https://www.npmjs.com/package/pi-ember) |
 
 <details>
 <summary>Demos</summary>

@@ -125,7 +125,7 @@ function fileName(theme: any, path: string, room: number): string {
 	if (visibleWidth(folder) > left) {
 		const parts = folder.match(/[^/\\]*[/\\]/g) ?? [];
 		while (parts.length && visibleWidth(parts.join("")) + 2 > left) parts.shift();
-		folder = left >= 2 ? `…/${parts.join("")}` : "";
+		folder = left >= 2 ? `…${path[at - 1]}${parts.join("")}` : "";
 	}
 	return theme.fg("dim", folder) + strong(theme, name);
 }

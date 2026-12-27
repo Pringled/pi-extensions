@@ -1,6 +1,6 @@
 # pi-polish
 
-A calm, clean look for [Pi](https://pi.dev) that follows your theme: folded tool calls, colored diffs, cleaner tables and code blocks, and a simpler input and start screen.
+A calm, clean look for [Pi](https://pi.dev) that follows your theme: folded tool calls, colored diffs, cleaner tables and code blocks, and a simpler input and start screen. If you want a theme to go with it, see [pi-ember](../pi-ember).
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Pringled/pi-extensions/main/assets/images/pi-polish-dark.gif">
@@ -21,18 +21,6 @@ pi install npm:pi-polish
 - Pi starts with a small header that shows the folder, Pi's version and the main keys.
 - Tables in Pi's replies get a muted rounded grid with numbers aligned right, and headings and code blocks lose their markdown symbols, so they're easier to read.
 - Pi is asked to change files with its edit and write tools rather than `sed -i`, so changes show as diffs.
-
-## Theme
-
-pi-polish comes with a dark theme of its own, `ember`. Pick it under Theme in `/settings`. It's made for a slate background, which you set in your terminal; in Ghostty:
-
-```
-background = #212733
-foreground = #D9D7CE
-cursor-color = #EFAF83
-selection-background = #524446
-selection-foreground = #FFF9F2
-```
 
 ## Settings
 
