@@ -198,7 +198,9 @@ Check it:
 	);
 	const { lines, message, rows } = await run("/agent suite the $& diff");
 	// One of the two that run side by side can end a moment before the other
-	assert.deepEqual(lines.filter((line) => !/  (bugs|design)$/.test(line)), ["▸ suite the $& diff  read", "▸ suite the $& diff  bugs, design", "▸ suite the $& diff  verify"]);
+	assert.ok(lines.includes("▸ suite the $& diff  read · read src/auth.ts"), lines.join("\n"));
+	const steps = [...new Set(lines.map((line) => line.replace(/ · .*/, "")))];
+	assert.deepEqual(steps.filter((line) => !/  (bugs|design)$/.test(line)), ["▸ suite the $& diff  read", "▸ suite the $& diff  bugs, design", "▸ suite the $& diff  verify"]);
 
 	const { sessions, text } = message.details;
 	assert.deepEqual(sessions.map((s: any) => s.name), ["read", "bugs", "design", "verify"]);

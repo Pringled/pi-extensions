@@ -11,7 +11,7 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import { backgroundAnsi, colorToOklch, type Component, Container, MouseRegion, oklchColor, stripTerminalSequences, Text, truncateToWidth, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 import { shortCommand } from "./command.ts";
-import { spread } from "./look.ts";
+import { spread, strong } from "./look.ts";
 import bash from "@shikijs/langs/shellscript";
 import css from "@shikijs/langs/css";
 import c from "@shikijs/langs/c";
@@ -114,6 +114,20 @@ function shortPath(path: unknown, cwd: string): string {
 	const p = String(path ?? "?");
 	const rel = relative(cwd, p);
 	return rel && !rel.startsWith("..") && !rel.startsWith("/") ? rel : p;
+}
+
+/** A file's path with its folder dim and its name bold. When there's no room for all of it, the folder loses its start. */
+function fileName(theme: any, path: string, room: number): string {
+	const at = Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\")) + 1;
+	const name = truncateToWidth(path.slice(at), Math.max(1, room));
+	const left = room - visibleWidth(name);
+	let folder = path.slice(0, at);
+	if (visibleWidth(folder) > left) {
+		const parts = folder.match(/[^/\\]*[/\\]/g) ?? [];
+		while (parts.length && visibleWidth(parts.join("")) + 2 > left) parts.shift();
+		folder = left >= 2 ? `…/${parts.join("")}` : "";
+	}
+	return theme.fg("dim", folder) + strong(theme, name);
 }
 
 function label(toolName: string, args: any, cwd: string): string {
@@ -293,7 +307,7 @@ function diffBands(theme: any) {
 	if (l > 0.6) return { addedBg: band(l - 0.035, 0.045, green), removedBg: band(l - 0.055, 0.035, red), addedWordBg: band(l - 0.11, 0.1, green), removedWordBg: band(l - 0.13, 0.08, red) };
 	// Near black there's no room for color
 	const dark = Math.max(l, 0.2);
-	return { addedBg: band(dark + 0.025, 0.055, green), removedBg: band(dark + 0.025, 0.07, red), addedWordBg: band(dark + 0.13, 0.085, green), removedWordBg: band(dark + 0.13, 0.11, red) };
+	return { addedBg: band(dark + 0.034, 0.043, 163), removedBg: band(dark + 0.028, 0.053, 12), addedWordBg: band(dark + 0.13, 0.085, green), removedWordBg: band(dark + 0.13, 0.11, red) };
 }
 
 const PY_BUILTIN_TYPES = new Set(["bool", "bytearray", "bytes", "complex", "dict", "float", "frozenset", "int", "list", "object", "set", "str", "tuple", "type"]);
@@ -409,6 +423,8 @@ class DiffView implements Component {
 		private theme: any,
 		private footer?: string,
 		path = "",
+		// Every line of a new file is added, so only the numbers and signs say so and the code stays easy to read
+		private isNew = false,
 	) {
 		const palette = paletteFor(theme);
 		const bands = (this.bands = diffBands(theme));
@@ -456,7 +472,7 @@ class DiffView implements Component {
 			const gutter = this.theme.fg(sign === "+" ? "toolDiffAdded" : sign === "-" ? "toolDiffRemoved" : "dim", gutterText);
 			const inner = Math.max(10, width);
 			const text = truncateToWidth(gutter + this.highlighted[i], inner);
-			if (sign === " ") return text;
+			if (sign === " " || this.isNew) return text;
 			const bg = sign === "+" ? addedBg : removedBg;
 			const pad = " ".repeat(Math.max(0, inner - visibleWidth(text)));
 			// Highlighter resets would end the band early, so restore the background after each one
@@ -716,12 +732,15 @@ export default async function (pi: ExtensionAPI) {
 		},
 	});
 
-	const fileTool = (active: string, done: string, diffOf: (result: any, args: any) => string[]): ToolRenderers => ({
+	const fileTool = (active: string, done: string, diffOf: (result: any, args: any) => string[], isNew = false): ToolRenderers => ({
 		renderShell: "self",
 		renderCall(args: any, theme, context) {
 			// The numbers come from the result, which is drawn after this but before it renders
 			const { state } = context as any;
-			return { invalidate() {}, render: (width) => [truncateToWidth(`${failMark(theme, context.isError)}${theme.fg("dim", state.changes === undefined ? active : done)} ${theme.fg("toolTitle", shortPath(args?.path, cwd))}  ${state.changes ?? ""}`, width)] };
+			return { invalidate() {}, render(width) {
+				const [head, tail] = [`${failMark(theme, context.isError)}${theme.fg("dim", state.changes === undefined ? active : done)} `, `  ${state.changes ?? ""}`];
+				return [truncateToWidth(head + fileName(theme, shortPath(args?.path, cwd), width - visibleWidth(head + tail)) + tail, width)];
+			} };
 		},
 		renderResult(result, { expanded, isPartial }, theme, context) {
 			// Drawn again once the session has started and the code theme is loaded
@@ -736,7 +755,7 @@ export default async function (pi: ExtensionAPI) {
 			const more = lines.length - shown.length;
 			const footer = more > 0 ? theme.fg("dim", `    … +${more} lines (${keyText("app.tools.expand")} expand)`) : undefined;
 			const box = new Container();
-			box.addChild(new DiffView(shown, theme, footer, String(args?.path ?? "")));
+			box.addChild(new DiffView(shown, theme, footer, String(args?.path ?? ""), isNew));
 			return box;
 		},
 	});
@@ -752,7 +771,7 @@ export default async function (pi: ExtensionAPI) {
 			const lines = String(args?.content ?? "").replace(/\n$/, "").split("\n");
 			const width = String(lines.length).length;
 			return lines.map((line, i) => `+${String(i + 1).padStart(width)} ${line}`);
-		}),
+		}, true),
 	};
 	// Other extensions' tools keep their own drawing, without pi's colored box: indented under the status dot like
 	// the rows above. Their renderer gets back its own component, not the wrapper, to reuse.

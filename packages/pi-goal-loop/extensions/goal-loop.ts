@@ -118,7 +118,7 @@ export default function (pi: ExtensionAPI) {
 		render(width: number) {
 			const { kind } = (message.details ?? {}) as { kind?: string };
 			// The label up to the first colon stands out, the rest is softer, like pi-heads-up's note
-			const content = String(message.content);
+			const content = String(message.content).replace(/\*\*(.+?)\*\*/g, (_, bold: string) => theme.bold(bold));
 			const cut = Math.max(0, content.indexOf(":"));
 			const label = theme.fg(kind === "met" ? "success" : kind === "stopped" ? "warning" : "toolTitle", content.slice(0, cut));
 			const text = `${label}${cut ? "  " : ""}${theme.fg("muted", content.slice(cut).replace(/^:\s*/, ""))}`;

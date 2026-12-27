@@ -97,8 +97,7 @@ export default function (pi: ExtensionAPI) {
 				// The same mark as in the input
 				body[0] = OSC133_START + markFirstLine(body[0], currentTheme()?.fg("accent", PROMPT) ?? PROMPT);
 				body[body.length - 1] += OSC133_END;
-				// Room above, so the start of each turn is easy to find
-				return ["", ...body];
+				return body;
 			},
 		);
 	} catch (err) {

@@ -10,6 +10,7 @@
   },
   "files": [
     "extensions",
+    "themes",
     "README.md",
     "LICENSE"
   ],
@@ -33,6 +34,9 @@
       "./extensions/tools.ts",
       "./extensions/chrome.ts",
       "./extensions/markdown.ts"
+    ],
+    "themes": [
+      "./themes/ember.json"
     ],
     "image": "https://raw.githubusercontent.com/Pringled/pi-extensions/main/assets/images/pi-polish-dark.gif"
   },

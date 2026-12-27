@@ -9,4 +9,4 @@ Set BorderRadius 12
 Set WindowBar Colorful
 Set WindowBarSize 36
 Set TypingSpeed 35ms
-Set Theme { "background": "#1e1e1e", "foreground": "#d4d4d4", "black": "#1e1e1e", "red": "#f14c4c", "green": "#23d18b", "yellow": "#f5f543", "blue": "#3b8eea", "magenta": "#d670d6", "cyan": "#29b8db", "white": "#e5e5e5", "brightBlack": "#666666", "brightRed": "#f14c4c", "brightGreen": "#23d18b", "brightYellow": "#f5f543", "brightBlue": "#3b8eea", "brightMagenta": "#d670d6", "brightCyan": "#29b8db", "brightWhite": "#e5e5e5", "cursor": "#d4d4d4", "selection": "#264f78" }
+Set Theme { "background": "#212733", "foreground": "#D9D7CE", "black": "#191E2A", "red": "#E86F69", "green": "#A5C48A", "yellow": "#DDB97D", "blue": "#95B8DE", "magenta": "#BCBDE8", "cyan": "#88C0B5", "white": "#D9D7CE", "brightBlack": "#939DAF", "brightRed": "#eda69c", "brightGreen": "#b7d0a1", "brightYellow": "#e4c797", "brightBlue": "#aac6e5", "brightMagenta": "#c9caed", "brightCyan": "#a0cdc4", "brightWhite": "#FFFFFF", "cursor": "#EFAF83", "selection": "#524446" }

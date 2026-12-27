@@ -16,7 +16,7 @@ const editor: any = () => ({
 
 test("messages, replies and the input get their markers", async () => {
 	const pi = await startPi({ extensions, editor });
-	assert.deepEqual(plain(new UserMessageComponent("fix it\nnow").render(12)), ["", "❯ fix it", "  now"]);
+	assert.deepEqual(plain(new UserMessageComponent("fix it\nnow").render(12)), ["❯ fix it", "  now"]);
 	const reply = new AssistantMessageComponent(fauxAssistantMessage("**Fixed:**\n\n- one\n\n> Thanks!") as any);
 	assert.deepEqual(plain(reply.render(40)).filter(Boolean), ["● Fixed:", "  • one", "  ▎ Thanks!"]);
 	assert.deepEqual(plain(pi.ui.editor({}, {}, {}).render(12)), ["────────────", "❯ hi", ""]);

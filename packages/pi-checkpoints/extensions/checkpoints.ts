@@ -80,9 +80,11 @@ async function offerRestore(ctx: ExtensionContext, from: SessionEntry[], to: Ses
 	if (changes.length === 0) return;
 
 	const note = "  (changed since Pi's last edit; restoring discards those changes)";
-	const list = changes.map(([path, , edited]) => `  ${relative(ctx.cwd, path)}${edited ? note : ""}`).join("\n");
+	const list = (deleted: boolean) => changes.filter(([, target]) => (target.blob === null) === deleted).map(([path, , edited]) => `\n  ${relative(ctx.cwd, path)}${edited ? note : ""}`).join("");
+	const [back, gone] = [list(false), list(true)];
+	const body = [back && `Put these back to how they were at this point:${back}`, gone && `Delete these, which didn't exist yet at this point:${gone}`].filter(Boolean).join("\n");
 	const noun = changes.length === 1 ? "file" : "files";
-	if (!(await ctx.ui.confirm(`Restore ${changes.length} ${noun}?`, `Put these back to how they were at this point:\n${list}`))) return;
+	if (!(await ctx.ui.confirm(`Restore ${changes.length} ${noun}?`, body))) return;
 	for (const [path, target] of changes) await restore(path, target);
 	ctx.ui.notify(`Restored ${changes.length} ${noun}`, "info");
 }

@@ -38,16 +38,19 @@ for theme in ${THEMES:-dark light}; do for demo in "${demos[@]}"; do
   # Reuse pi's fd and rg so a fresh home doesn't download them on screen
   [ -d "$agent/bin" ] && ln -s "$agent/bin" "$home/.pi/agent/bin"
   # The compress demo's threshold is 14k tokens, so the background summary starts right after its sweep's output. That's for
-  # a model with a 500k window, such as openai-codex/gpt-6.1-terra
+  # a model with a 272k window, such as openai-codex/gpt-6-luna
   extra=""
   demo_model="$model"
+  # The dark demos show pi-polish's own theme
+  pi_theme="$theme"
+  [ "$theme" = dark ] && pi_theme=ember
   [[ "$demo" = tasklist || "$demo" = full ]] && demo_model="$steady_model"
   [ "$demo" = compress ] && extra=', "compaction": {"reserveTokens": 258000, "keepRecentTokens": 3000}'
   # The full and polish demos start with pi-polish's header
   quiet=true
   [[ "$demo" = full || "$demo" = polish ]] && quiet='"header"'
   cat > "$home/.pi/agent/settings.json" <<EOF
-{"quietStartup": $quiet, "theme": "$theme", "defaultProvider": "$provider", "defaultModel": "$demo_model", "defaultThinkingLevel": "medium", "hideThinkingBlock": true$extra}
+{"quietStartup": $quiet, "theme": "$pi_theme", "defaultProvider": "$provider", "defaultModel": "$demo_model", "defaultThinkingLevel": "medium", "hideThinkingBlock": true$extra}
 EOF
   cat > "$home/.pi/agent/model-picker-state.json" <<EOF
 {"favorites": ["github-copilot/claude-sonnet-5.5", "github-copilot/claude-opus-5.5"], "recents": ["$provider/$model", "github-copilot/claude-haiku-5.5"]}

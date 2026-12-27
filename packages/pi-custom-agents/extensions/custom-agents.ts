@@ -171,9 +171,16 @@ export default function (pi: ExtensionAPI) {
 			redraw = () => tui.requestRender();
 			// The agent on each rendered row, or "fold" for the "N agents" line
 			let rows: (Run | "fold")[] = [];
-			// join("") is empty for an agent without steps, which runs as one step without a name
+			// The step that's running and the last thing it did, or only the names of several side by side. An agent without steps
+			// runs as one step without a name, so join("") is empty for it
+			const doing = (run: Run) => {
+				const steps = run.steps.join("") ? run.steps.join(", ") : "";
+				const own = steps ? `${steps}: ` : "";
+				const last = run.steps.length > 1 ? undefined : run.activity.filter((line) => line.startsWith(own)).at(-1)?.slice(own.length).replace(/\s+/g, " ");
+				return steps || last ? `  ${[steps, last].filter(Boolean).join(" · ")}` : "";
+			};
 			// ▸ on every line that a click opens
-			const row = (run: Run, width: number, indent = "") => spread(`${indent}${theme.fg("muted", "▸ ")}${theme.fg("toolTitle", shortName(run.label))}${theme.fg("dim", run.steps.join("") ? `  ${run.steps.join(", ")}` : "")}`, theme.fg("dim", timing(run)), width);
+			const row = (run: Run, width: number, indent = "") => spread(`${indent}${theme.fg("muted", "▸ ")}${theme.fg("toolTitle", shortName(run.label))}${theme.fg("dim", doing(run))}`, theme.fg("dim", timing(run)), width);
 			return {
 				invalidate() {},
 				// Clicking an agent's line shows what it's doing

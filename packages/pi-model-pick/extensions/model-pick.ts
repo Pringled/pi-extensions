@@ -3,7 +3,7 @@ import { homedir } from "node:os";
 import { dirname, join, resolve, sep } from "node:path";
 import type { Api, Model } from "@earendil-works/pi-ai";
 import { type ExtensionAPI, type ExtensionContext, getAgentDir, SettingsManager } from "@earendil-works/pi-coding-agent";
-import { Container, fuzzyFilter, getKeybindings, Input, Key, Spacer, Text, truncateToWidth } from "@earendil-works/pi-tui";
+import { Container, fuzzyFilter, getKeybindings, Input, Key, Spacer, Text, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 
 const STATE_PATH = join(getAgentDir(), "model-picker-state.json");
 const MAX_RECENTS = 8;
@@ -138,6 +138,8 @@ export default function (pi: ExtensionAPI) {
 		for (const [title, models] of [["Favorites", favorites], ["Recent", recents], ["All", rest]] as const) {
 			const matches = query ? fuzzyFilter(models, query, (m) => `${m.name ?? ""} ${m.id} ${m.provider}`) : models;
 			if (matches.length === 0) continue;
+			// An empty line above every section but the first
+			if (rows.length) rows.push({});
 			rows.push({ header: title });
 			for (const m of matches) rows.push({ model: m });
 		}
@@ -180,7 +182,7 @@ export default function (pi: ExtensionAPI) {
 		let redraw = () => {};
 		const result = await ctx.ui.custom<Model<Api> | null>((tui, theme, _kb, done) => {
 			redraw = () => tui.requestRender();
-			const searchInput = new Input();
+			const searchInput = new Input({ prompt: `${theme.fg("accent", "❯")} ` });
 			searchInput.focused = true;
 			const listContainer = new Container();
 
@@ -203,16 +205,16 @@ export default function (pi: ExtensionAPI) {
 
 				for (let i = startIndex; i < endIndex; i++) {
 					const row = rows[i];
-					if (row.header) {
-						listContainer.addChild(new Text(theme.fg("dim", theme.bold(`── ${row.header} ──`)), 0, 0));
+					if (!row.model) {
+						listContainer.addChild(row.header ? new Text(theme.fg("text", theme.bold(row.header)), 0, 0) : new Spacer(1));
 						continue;
 					}
 
-					const m = row.model as Model<Api>;
+					const m = row.model;
 					const isSelected = key(m) === selectedKey;
 					const isActive = ctx.model ? key(m) === key(ctx.model) : false;
 
-					const prefix = isSelected ? "→ " : "  ";
+					const prefix = isSelected ? theme.fg("accent", "→ ") : "  ";
 					const name = truncateToWidth(label(m), nameWidth, "…").padEnd(nameWidth);
 					const meta = theme.fg("muted", `  ${m.provider.padEnd(providerWidth)}  ${formatContextWindow(m.contextWindow).padStart(contextWidth)}`);
 					const check = isActive ? theme.fg("success", " ✓") : "  ";
@@ -220,7 +222,8 @@ export default function (pi: ExtensionAPI) {
 
 					const plain = `${prefix}${name}${meta}${check}${tags}`;
 					const line = truncateToWidth(plain, Math.max(1, width - 2), "");
-					listContainer.addChild(new Text(isSelected ? theme.fg("accent", line) : line, 0, 0));
+					// The highlighted row is filled to the right edge
+					listContainer.addChild(new Text(isSelected ? theme.bg("selectedBg", line + " ".repeat(Math.max(0, width - visibleWidth(line)))) : line, 0, 0));
 				}
 
 				if (rows.length > MAX_VISIBLE_ROWS) {
@@ -237,13 +240,13 @@ export default function (pi: ExtensionAPI) {
 					const container = new Container();
 					container.addChild(new Text(border, 0, 0));
 					container.addChild(new Spacer(1));
-					container.addChild(new Text(theme.fg("accent", theme.bold("Select Model")), 0, 0));
+					container.addChild(new Text(theme.fg("accent", theme.bold("Select model")), 0, 0));
 					container.addChild(new Spacer(1));
 					container.addChild(searchInput);
 					container.addChild(new Spacer(1));
 					container.addChild(listContainer);
 					container.addChild(new Spacer(1));
-					container.addChild(new Text(theme.fg("dim", "type to search • ↑↓ navigate • tab favorite • enter select • esc cancel"), 0, 0));
+					container.addChild(new Text(theme.fg("dim", "type to search · ↑↓ navigate · tab favorite · enter select · esc cancel"), 0, 0));
 					container.addChild(new Text(border, 0, 0));
 					return container.render(width);
 				},

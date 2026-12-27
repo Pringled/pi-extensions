@@ -6,15 +6,14 @@ type Window = { used_percent: number; limit_window_seconds: number; reset_at: nu
 
 export const percent = (n: number) => (n > 0 && n < 1 ? "<1%" : `${n.toFixed(0)}%`);
 
-export function formatWindow(window: Window, withReset = true): string {
+/** How much of a limit is used, and when it resets. */
+export function formatWindow(window: Window): [used: string, reset: string] {
 	const hours = window.limit_window_seconds / 3600;
 	const label = hours % 24 === 0 ? `${hours / 24}d` : `${hours}h`;
-	const used = `${label} ${percent(window.used_percent)}`;
-	if (!withReset) return used;
 	const minutes = Math.max(0, Math.ceil((window.reset_at * 1000 - Date.now()) / 60_000));
 	const days = Math.floor(minutes / 1440);
 	const remaining = days ? `${days}d ${Math.floor((minutes % 1440) / 60)}h` : `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
-	return `${used} · reset ${remaining}`;
+	return [`${label} ${percent(window.used_percent)}`, `reset ${remaining}`];
 }
 
 async function codexUsage(ctx: ExtensionContext): Promise<Window[]> {

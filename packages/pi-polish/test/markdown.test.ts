@@ -13,7 +13,6 @@ for (const [width, expected] of [
 		"│ Model           │ Mean score │ Notes                 │",
 		"├─────────────────┼────────────┼───────────────────────┤",
 		"│ blink-8M        │      46.71 │ fast                  │",
-		"├─────────────────┼────────────┼───────────────────────┤",
 		"│ potion-base-32M │      40.35 │ a larger static model │",
 		"╰─────────────────┴────────────┴───────────────────────╯",
 	]],
@@ -62,6 +61,8 @@ test("a table too wide to fit keeps Pi's own fallback, a missing number still al
 	assert.equal(render(TABLE, 20)[0], "┌────────┬────┬────┐");
 	// A missing value such as "–" doesn't stop a column of numbers aligning right
 	assert.deepEqual(render("| Run | Loss |\n|---|---|\n| a | 0.48 |\n| b | – |", 40).filter((l) => l.startsWith("│ ")).slice(1), ["│ a   │ 0.48 │", "│ b   │    – │"]);
+	// Sizes, times, ratios and small numbers count as numbers, and an alignment the table asks for goes first
+	assert.deepEqual(render("| A | B | C | D |\n|---|---|:--|:-:|\n| 12.4 MB | 1.2e-5 | 42 | 1 |\n| 2.3× | 8/10 | 7 | 100 |\n| 9 µs | 2m 5s | 1 | 5 |", 60).slice(3, -1), ["│ 12.4 MB │ 1.2e-5 │ 42 │  1  │", "│    2.3× │   8/10 │ 7  │ 100 │", "│    9 µs │  2m 5s │ 1  │  5  │"]);
 	assert.deepEqual(render("### What changed\n\n```python\nx = 1\n```\n\nDone.", 40), ["What changed", "", "  x = 1", "", "Done."]);
 	await pi.dispose();
 });

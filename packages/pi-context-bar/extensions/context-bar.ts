@@ -5,7 +5,7 @@ import { formatWindow, percent, trackCodexUsage } from "./codex.ts";
 const BAR_WIDTH = 16;
 const MIN_BAR_WIDTH = 5;
 // What goes first when the window is too narrow for everything. The model and the context percentage always stay
-const DROPS = ["label", "resets", "weekly", "tokens", "bar", "usage", "thinking", "branch", "provider"] as const;
+const DROPS = ["resets", "label", "weekly", "tokens", "bar", "usage", "thinking", "branch", "provider"] as const;
 
 function fmtTokens(n: number): string {
 	if (n < 1000) return `${n}`;
@@ -81,10 +81,13 @@ export default function (pi: ExtensionAPI) {
 						const limits = (usage ?? []).filter((window, i) => window.used_percent >= 80 || has(i ? "weekly" : "usage"));
 						const spent = codex
 							? usage?.length
-								? limits.map((window) => theme.fg(window.used_percent >= 95 ? "error" : window.used_percent >= 80 ? "warning" : "success", formatWindow(window, has("resets"))))
+								? limits.map((window) => {
+										const [used, reset] = formatWindow(window);
+										return theme.fg(window.used_percent >= 95 ? "error" : window.used_percent >= 80 ? "warning" : "success", used) + (has("resets") ? theme.fg("muted", ` · ${reset}`) : "");
+									})
 								: [has("usage") && theme.fg("dim", "Codex usage unavailable")]
 							: [!free && has("usage") && theme.fg("success", `$${cost.toFixed(3)}`)];
-						const model = theme.fg("accent", `${has("provider") ? `${ctx.model?.provider ?? "?"}/` : ""}${ctx.model?.id ?? "none"}`) + (thinking && has("thinking") ? theme.fg("muted", ` · ${thinking}`) : "");
+						const model = theme.fg("mdCode", `${has("provider") ? `${ctx.model?.provider ?? "?"}/` : ""}${ctx.model?.id ?? "none"}`) + (thinking && has("thinking") ? theme.fg("muted", ` · ${thinking}`) : "");
 						return [model, has("branch") && branchSeg, context.filter(Boolean).join(" "), ...spent].filter(Boolean).join(sep);
 					};
 					// The bar shrinks before anything is left out

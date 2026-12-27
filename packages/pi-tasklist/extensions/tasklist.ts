@@ -1,6 +1,6 @@
 import { StringEnum } from "@earendil-works/pi-ai";
 import type { ExtensionAPI, ExtensionContext, Theme } from "@earendil-works/pi-coding-agent";
-import { colorToOkhsl, foregroundAnsi, Key, matchesKey, okhslColor, truncateToWidth, type TuiMouseEvent, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
+import { Key, matchesKey, truncateToWidth, type TuiMouseEvent, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
 
 // Pi puts a line at the bottom of the stack above the input each time it's set, so setting one sets the lines that
@@ -35,7 +35,6 @@ const open = (todos: Todo[]) => todos.some((todo) => todo.status !== "completed"
 const progress = (todos: Todo[]) => `${todos.filter((todo) => todo.status === "completed").length}/${todos.length}`;
 const current = (todos: Todo[]) => todos.find((todo) => todo.status === "in_progress")?.content;
 
-const BAR = 16;
 // A long goal, such as one with a list of ideas, is cut to the height of the list beside it, but never below this many
 // lines; the goal line above the input unfolds all of it
 const GOAL_LINES = 4;
@@ -48,54 +47,30 @@ const minutes = (since?: number) => (since && Date.now() - since >= 60_000 ? ` �
 // Pending items shown after the ones in progress; the rest fold into "N more"
 const PENDING_SHOWN = 3;
 
-// One line per item, with which fold it belongs to. Unless unfolded, done items fold into a count and pending ones past the
-// first few into another
+// One line per item, with which fold it belongs to. Unless unfolded, done items are only in the heading's count and pending
+// ones past the first few fold into "N more", which never stands for a single item, since that fits on the same line
 function items(theme: Theme, todos: Todo[], width: number, since?: number, unfolded = { done: true, more: true }) {
 	const done = todos.filter((todo) => todo.status === "completed");
 	const pending = todos.filter((todo) => todo.status === "pending");
-	const more = unfolded.more ? 0 : Math.max(0, pending.length - PENDING_SHOWN);
+	const folds = pending.length > PENDING_SHOWN + 1;
+	const more = folds && !unfolded.more ? pending.length - PENDING_SHOWN : 0;
 	const rows: { text: string; fold?: "done" | "more" }[] = [
-		...(unfolded.done ? done.map((todo) => ({ text: `${theme.fg("success", MARKS.completed)} ${theme.fg("dim", theme.strikethrough(todo.content))}`, fold: "done" as const })) : done.length ? [{ text: theme.fg("dim", `${MARKS.completed} ${done.length} done`), fold: "done" as const }] : []),
+		...(unfolded.done ? done.map((todo) => ({ text: `${theme.fg("success", MARKS.completed)} ${theme.fg("dim", theme.strikethrough(todo.content))}`, fold: "done" as const })) : []),
 		...todos.filter((todo) => todo.status === "in_progress").map((todo) => ({ text: `${theme.fg("warning", MARKS.in_progress)} ${theme.bold(todo.content)}${theme.fg("dim", minutes(since))}` })),
-		...pending.slice(0, pending.length - more).map((todo, i) => ({ text: `${theme.fg("dim", MARKS.pending)} ${todo.content}`, fold: i >= PENDING_SHOWN && pending.length > PENDING_SHOWN ? ("more" as const) : undefined })),
+		...pending.slice(0, pending.length - more).map((todo, i) => ({ text: `${theme.fg("dim", MARKS.pending)} ${theme.fg("muted", todo.content)}`, fold: folds && i >= PENDING_SHOWN ? ("more" as const) : undefined })),
 		...(more ? [{ text: theme.fg("dim", `${MARKS.pending} ${more} more`), fold: "more" as const }] : []),
 	];
 	return rows.map((row, i) => ({ ...row, text: truncateToWidth(theme.fg("dim", i === rows.length - 1 ? "  └ " : "  ├ ") + row.text, width) }));
 }
 
-/** The unused part of a bar, in the theme's border color, or a quieter one where that's so light that the bar looks full. */
-function track(theme: any, text: string): string {
-	const { h, s, l } = colorToOkhsl(theme.colors.borderMuted);
-	const quiet = okhslColor(h, s, theme.appearance === "light" ? Math.max(l, 0.84) : Math.min(l, 0.36));
-	return `${foregroundAnsi(quiet, theme.getColorMode())}${text}\x1b[39m`;
-}
+const TITLE = "Tasks";
+const title = (theme: Theme, todos: Todo[], short = false) => `${theme.bold(theme.fg("toolTitle", TITLE))}  ${theme.fg("dim", short ? progress(todos) : `${progress(todos).replace("/", " of ")} done`)}`;
 
-function heading(theme: Theme, todos: Todo[]) {
-	const done = todos.filter((todo) => todo.status === "completed").length;
-	const filled = Math.round((done / Math.max(1, todos.length)) * BAR);
-	const bar = theme.fg(done === todos.length ? "success" : "warning", "━".repeat(filled)) + track(theme, "━".repeat(BAR - filled));
-	return `  ${theme.fg("toolTitle", "Tasks")} ${bar} ${theme.fg("dim", `${done}/${todos.length}`)}`;
+// ▾ and ▸ fold and unfold the list, as on the other lines above the input; a finished one has nothing left to fold
+function heading(theme: Theme, todos: Todo[], folded = false) {
+	const mark = !open(todos) ? theme.fg("success", MARKS.completed) : theme.fg("muted", folded ? "▸" : "▾");
+	return `${mark} ${title(theme, todos, folded)}`;
 }
-
-// The size switch at the end of the heading: − folds the list into one line, ≡ shows it, and □ opens the card, with the
-// current size highlighted. A finished list has only the card. Each button knows how far from the right edge it ends, for clicks
-const SIZES = [
-	{ name: "folded", label: " − " },
-	{ name: "list", label: " ≡ " },
-	{ name: "card", label: " □ " },
-] as const;
-function buttons(theme: Theme, sizes: readonly (typeof SIZES)[number][], current: string) {
-	let end = 0;
-	return [...sizes]
-		.reverse()
-		.map(({ name, label }) => {
-			const button = { name, text: name === current ? theme.bold(theme.fg("text", label)) : theme.fg("dim", label), width: visibleWidth(label), end: end + visibleWidth(label) };
-			end = button.end + 1;
-			return button;
-		})
-		.reverse();
-}
-const switchFor = (theme: Theme, open: boolean, current: string) => buttons(theme, open ? SIZES : SIZES.slice(2), current);
 
 // Items, results and the goal may run over several lines
 const lines = (text: string, width: number) => text.split("\n").flatMap((line) => wrapTextWithAnsi(line, Math.max(10, width)));
@@ -174,7 +149,6 @@ export default function (pi: ExtensionAPI) {
 		try {
 			await ctx.ui.custom<void>((tui, theme, _kb, done) => {
 				let top = 0;
-				let cardWidth = 100;
 				// For the timer on the item in progress
 				const timer = setInterval(() => tui.requestRender(), 30_000);
 				const page = () => Math.max(5, Math.floor(tui.terminal.rows * 0.7) - 4);
@@ -195,14 +169,10 @@ export default function (pi: ExtensionAPI) {
 					handleMouse: (event: TuiMouseEvent) => {
 						if (event.type === "wheel" && event.wheelDelta) return scroll(event.wheelDelta), { handled: true };
 						if (event.type !== "click" || event.button !== "left" || event.y !== 0) return undefined;
-						// The switch ends before the frame's "─╮" and a space; − and ≡ also set the list's size for when the card closes
-						const button = switchFor(theme, true, "").find((b) => event.x >= cardWidth - 3 - b.end && event.x < cardWidth - 3 - b.end + b.width);
-						if (button && button.name !== "card") collapsed = button.name === "folded";
 						done();
 						return { handled: true };
 					},
 					render(width: number) {
-						cardWidth = width;
 						const goalNow = goal();
 						const sections = [...(goalNow ? [{ title: "Goal", text: goalNow.condition, foot: goalNow.usage, cut: true }] : [])];
 						const inner = width - 4;
@@ -211,8 +181,8 @@ export default function (pi: ExtensionAPI) {
 						const shown = body.slice(top, top + page());
 						const frame = (text: string) => theme.fg("border", text);
 						const row = (line: string) => frame("│ ") + truncateToWidth(line, inner) + "\x1b[0m" + " ".repeat(Math.max(0, inner - visibleWidth(line))) + frame(" │");
-						const head = ` ${heading(theme, todos).trimStart()} `;
-						const hint = `${theme.fg("dim", body.length > page() ? ` ↑↓ ${top + 1}–${top + shown.length} of ${body.length} ·` : "")}${switchFor(theme, true, "card").map((b) => b.text).join(" ")} `;
+						const head = ` ${title(theme, todos)} `;
+						const hint = `${theme.fg("dim", body.length > page() ? ` ↑↓ ${top + 1}–${top + shown.length} of ${body.length} ·` : "")}${theme.fg("dim", " esc to close")} `;
 						return [
 							frame("╭─") + head + frame("─".repeat(Math.max(1, width - 4 - visibleWidth(head) - visibleWidth(hint)))) + hint + frame("─╮"),
 							row(""),
@@ -232,7 +202,7 @@ export default function (pi: ExtensionAPI) {
 	pi.registerShortcut(Key.alt("t"), { description: "Show the task list with each item's result and the goal", handler: (ctx) => showCard(ctx) });
 
 	// Open, it's the list; collapsed, one line with the item in progress. Once everything is done, only the heading with
-	// its full bar stays, until the run ends
+	// its count stays, until the run ends
 	// Pi's shared ui from session_start: a shortcut such as alt+t gets a ui object of its own, and the lines' order is kept
 	// on the shared one
 	let ui: ExtensionContext["ui"] | undefined;
@@ -243,15 +213,15 @@ export default function (pi: ExtensionAPI) {
 			let lastWidth = 100;
 			return {
 				invalidate() {},
-				// The size switch at the end of the heading folds the list into one line, shows it, or opens the card. "✓ N done"
-				// and "○ N more" unfold what they stand for in place, and a click on one of those items folds it back
+				// "Tasks" opens the card, the count unfolds the done items, and the rest of the heading folds the list into one line or
+				// shows it again. "N more" unfolds in place, and a click on an unfolded item folds it back
 				handleMouse(event: { type: string; button?: string; x: number; y: number }) {
 					if (event.type !== "click" || event.button !== "left") return undefined;
 					if (event.y === 0) {
-						const button = switchFor(theme, open(todos), "").find((b) => event.x >= lastWidth - b.end && event.x < lastWidth - b.end + b.width);
-						if (!button) return undefined;
-						if (button.name === "card") void showCard(ctx);
-						else collapsed = button.name === "folded";
+						const count = 2 + TITLE.length + 2;
+						if (!open(todos) || (event.x >= 2 && event.x < count - 1)) void showCard(ctx);
+						else if (!collapsed && event.x >= count && event.x < visibleWidth(heading(theme, todos)) && progress(todos)[0] !== "0") unfolded = { ...unfolded, done: !unfolded.done };
+						else collapsed = !collapsed;
 					} else {
 						const fold = !collapsed && items(theme, todos, lastWidth, since, unfolded)[event.y - 1]?.fold;
 						if (!fold) return undefined;
@@ -263,10 +233,7 @@ export default function (pi: ExtensionAPI) {
 				render(width: number) {
 					lastWidth = width;
 					const now = open(todos) && collapsed ? current(todos) : undefined;
-					const head = `${heading(theme, todos)}${now ? theme.fg("dim", " · ") + theme.fg("warning", MARKS.in_progress) + " " + theme.bold(now) : ""}`;
-					const right = switchFor(theme, open(todos), !open(todos) ? "" : collapsed ? "folded" : "list").map((b) => b.text).join(" ");
-					const left = truncateToWidth(head, Math.max(0, width - visibleWidth(right) - 2));
-					const top = truncateToWidth(`${left}${" ".repeat(Math.max(1, width - visibleWidth(left) - visibleWidth(right)))}${right}`, width);
+					const top = truncateToWidth(`${heading(theme, todos, open(todos) && collapsed)}${now ? `  ${theme.fg("warning", MARKS.in_progress)} ${theme.bold(now)}` : ""}`, width);
 					// An empty line below, apart from the input
 					if (!open(todos) || collapsed) return [top, ""];
 					return [top, ...items(theme, todos, width, since, unfolded).map((row) => row.text), ""];
@@ -309,7 +276,7 @@ export default function (pi: ExtensionAPI) {
 		}
 		untouched++;
 	});
-	// A finished list shows its full bar until Pi's reply, which sums up the work, then goes
+	// A finished list shows its count until Pi's reply, which sums up the work, then goes
 	pi.on("agent_end", async (_event, ctx) => {
 		if (!todos.length || open(todos) || goalSet()) return;
 		set([]);

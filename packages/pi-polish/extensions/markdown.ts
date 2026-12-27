@@ -4,8 +4,9 @@ import { Markdown, stripTerminalSequences, visibleWidth, wrapTextWithAnsi } from
 import { currentTheme, keepTheme, strong } from "./look.ts";
 
 const patched = Symbol.for("pi-polish.markdown");
-// A cell that is only a number, such as 42, -3.5, 1,234, $12, 98%, 1.2k or 30ms, which a table aligns right
-const NUMBER = /^[-+]?[$€£]?\d[\d,.]*\s?(%|[kKMBx]|ms|s)?$/;
+// A cell that is only a number, such as 42, -3.5, 1,234, $12, 98%, 1.2k, 1.2e-5, 8/10, 12.4 MB, 2.3×, 30ms or 2m 5s, which a
+// table aligns right
+const NUMBER = /^[-+]?[$€£]?\d[\d,.]*(e[-+]?\d+)?(\/\d[\d,.]*)?\s?(%|[x×]|[kKMBT]|[kKMGT]?i?B|[nµμu]?s|ms|min|m|h)?$|^\d+[hm] ?\d+[ms]$/;
 // A cell that stands for a missing value, which doesn't stop a column of numbers aligning right
 const MISSING = /^([-–—?]|n\/?a|none|null|nan)$/i;
 const plain = (s: string) => stripTerminalSequences(s).trim();
@@ -41,6 +42,8 @@ function table(md: any, theme: any, token: any, width: number, styleContext: any
 	const rows: string[][] = token.rows.map((r: any[]) => r.map(cell));
 	const numeric = (s: string) => !s || NUMBER.test(s) || MISSING.test(s);
 	const right = head.map((_, i) => token.align[i] === "right" || rows.every((r) => numeric(plain(r[i] ?? ""))));
+	// What the table asks for goes before what its cells look like
+	const align = head.map((_, i): string => token.align[i] ?? (right[i] ? "right" : "left"));
 	// Each column takes its width plus " │ " between columns and "│ " and " │" at the edges
 	const total = (w: number[]) => w.reduce((a, b) => a + b, 0) + 3 * w.length + 1;
 	const body = (i: number) => Math.max(0, ...rows.map((r) => visibleWidth(r[i] ?? "")));
@@ -74,18 +77,21 @@ function table(md: any, theme: any, token: any, width: number, styleContext: any
 		return Array.from({ length: height }, (_, k) => {
 			const row = w.map((cw, i) => {
 				const s = parts[i][k] ?? "";
-				const pad = " ".repeat(Math.max(0, cw - visibleWidth(s)));
-				return style(right[i] ? pad + s : s + pad);
+				const pad = Math.max(0, cw - visibleWidth(s));
+				const before = align[i] === "right" ? pad : align[i] === "center" ? Math.floor(pad / 2) : 0;
+				return style(" ".repeat(before) + s + " ".repeat(pad - before));
 			});
 			return border("│ ") + row.join(border(" │ ")) + border(" │");
 		});
 	};
 	const rule = (left: string, middle: string, end: string) => border(left + w.map((cw) => "─".repeat(cw + 2)).join(middle) + end);
+	const drawn = rows.map((r) => lines(r));
 	return [
 		rule("╭", "┬", "╮"),
 		...lines(head, (s) => strong(theme, s), true),
 		rule("├", "┼", "┤"),
-		...rows.flatMap((r, k) => (k ? [rule("├", "┼", "┤"), ...lines(r)] : lines(r))),
+		// Rows of one line need no line between them; one that wraps does, or its text runs into the next row
+		...drawn.flatMap((r, k) => (k && Math.max(r.length, drawn[k - 1].length) > 1 ? [rule("├", "┼", "┤"), ...r] : r)),
 		rule("╰", "┴", "╯"),
 	];
 }
