@@ -24,6 +24,18 @@ selection-background = #524446
 selection-foreground = #FFF9F2
 ```
 
+In [Kitty](https://sw.kovidgoyal.net/kitty), add this to `kitty.conf`:
+
+```
+background #212733
+foreground #D9D7CE
+cursor #EFAF83
+selection_background #524446
+selection_foreground #FFF9F2
+```
+
+Other terminals have the same settings, so you can use these colors there too.
+
 ## License
 
 MIT
