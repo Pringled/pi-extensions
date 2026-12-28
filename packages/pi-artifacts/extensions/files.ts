@@ -1,5 +1,5 @@
 import { readdirSync, realpathSync, statSync } from "node:fs";
-import { homedir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { basename, dirname, extname, isAbsolute, join, relative, resolve } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
@@ -55,11 +55,15 @@ function absolute(path: string, cwd: string): string {
 // On Windows, the path to another drive is a whole path
 const isOutside = (path: string) => /^\.\.([\\/]|$)/.test(path) || isAbsolute(path);
 
+/** Markdown in a temporary folder outside the project is mostly a draft, such as the text of a pull request. */
+const isDraft = (path: string, cwd: string) =>
+	kindOf(path) === "text" && isOutside(relative(realFolder(cwd), path)) && [tmpdir(), "/tmp"].some((folder) => !isOutside(relative(realFolder(folder), path)));
+
 /** The file at a path that Pi wrote, if it's one to look at. */
 export function written(path: string, cwd: string): Found | undefined {
 	const full = absolute(path, cwd);
 	const inside = relative(realFolder(cwd), full);
-	return isArtifact(full) && !inSkipped(isOutside(inside) ? full : inside) ? look(full) : undefined;
+	return isArtifact(full) && !isDraft(full, cwd) && !inSkipped(isOutside(inside) ? full : inside) ? look(full) : undefined;
 }
 
 /** All files to look at in this folder and the ones below. */
@@ -104,7 +108,7 @@ export function madeSince(cwd: string, since: number, text: string, moved: Set<s
 		const name = word.replace(/\.+$/, "");
 		if (!isArtifact(name) || inSkipped(name)) continue;
 		const file = look(absolute(name, cwd));
-		if (file) found.set(file.path, file);
+		if (file && !isDraft(file.path, cwd)) found.set(file.path, file);
 	}
 	return [...found.values()].filter((file) => file.at >= since || moved.has(mark(file)));
 }

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -9,7 +9,7 @@ import { madeSince, written } from "../extensions/files.ts";
 import { fauxAssistantMessage, fauxToolCall, plain, startPi, until } from "../../../test/harness.mts";
 
 const extensions = ["packages/pi-artifacts/extensions/artifacts.ts"];
-const call = (name: string, args: Record<string, string>) => fauxAssistantMessage(fauxToolCall(name, args), { stopReason: "toolUse" });
+const call = (name: string, args: Parameters<typeof fauxToolCall>[1]) => fauxAssistantMessage(fauxToolCall(name, args), { stopReason: "toolUse" });
 const bash = (command: string) => call("bash", { command });
 const write = (path: string, content: string) => call("write", { path, content });
 
@@ -29,6 +29,8 @@ test("files made by Pi, commands and background jobs are listed, and the project
 			write("report.html", "<h1>hi</h1>"),
 			write("stats.py", "x = 1"),
 			write(".notes/plan.md", "# Plan"),
+			call("edit", { path: "notes.md", edits: [{ oldText: "old", newText: "new" }] }),
+			call("edit", { path: "report.html", edits: [{ oldText: "hi", newText: "hello" }] }),
 			bash('cd "$PWD" && echo a > plots/loss.svg; echo b > node_modules/junk.html; echo c > tracked.csv; echo d > README.md'),
 			fauxAssistantMessage("done"),
 			bash("ls > /dev/null"),
@@ -38,7 +40,7 @@ test("files made by Pi, commands and background jobs are listed, and the project
 	});
 	mkdirSync(join(pi.cwd, "plots"));
 	mkdirSync(join(pi.cwd, "node_modules"));
-	for (const name of ["tracked.csv", "old.png"]) {
+	for (const name of ["tracked.csv", "old.png", "notes.md"]) {
 		writeFileSync(join(pi.cwd, name), "old");
 		utimesSync(join(pi.cwd, name), 1, 1);
 	}
@@ -49,6 +51,7 @@ test("files made by Pi, commands and background jobs are listed, and the project
 	writeFileSync(join(pi.cwd, "late.csv"), "a,b");
 	await new Promise((resolve) => setTimeout(resolve, 1100));
 	await pi.session.prompt("go on");
+	assert.equal(readFileSync(join(pi.cwd, "notes.md"), "utf8"), "new");
 	const { rows, component } = await open(pi);
 	assert.equal(rows().filter((row) => /plots\/\d+\.png/.test(row)).length, 10);
 	const others = rows().filter((row) => !row.includes(".png"));
@@ -107,12 +110,16 @@ test("a preview shows a table or text, also when the file goes away while the li
 	for (const name of names) {
 		previews[name] = rows().join("\n");
 		assert.ok(rows().length <= 20, previews[name]);
-		component.handleInput("\x1b[B");
+		component.handleInput("\x1b[C");
 	}
+	// The names of the columns stay when the table scrolls
+	component.handleInput("\x1b[6~");
+	assert.match(rows().join("\n"), /run.*loss.*note/);
+	assert.doesNotMatch(rows().join("\n"), /two lines/);
 	assert.match(previews["report.md"], /All good\./);
 	assert.match(previews["runs.csv"], /run.*loss.*note[^]*1.*0\.5.*two lines, one cell[^]*2.*0\.4/);
 	await pi.session.prompt("clean up");
-	component.handleInput("\x1b[A");
+	component.handleInput("\x1b[D");
 	assert.ok(component.render(100).length);
 	component.handleInput("\x1b");
 	assert.equal(rows().length, 2);
@@ -121,4 +128,32 @@ test("a preview shows a table or text, also when the file goes away while the li
 	const again = await open(pi);
 	assert.match(again.rows().join("\n"), /^▸ ● new\.csv.*$/);
 	await pi.dispose();
+});
+
+test("enter opens Markdown and tables in Pi, where they scroll, and Markdown drafts in a temporary folder aren't listed", async () => {
+	const folder = mkdtempSync(join(tmpdir(), "artifacts-"));
+	const lines = Array.from({ length: 100 }, (_, i) => `line ${i + 1}`).join("\n\n");
+	const pi = await startPi({
+		extensions,
+		replies: [write("long.md", lines), write(join(folder, "draft.md"), "# Draft"), bash(`echo a > '${join(folder, "other.md")}'; echo a > '${join(folder, "plot.svg")}'`), fauxAssistantMessage("done")],
+	});
+	await pi.session.prompt("go");
+	const { component, rows } = await open(pi);
+	assert.deepEqual(rows().map((row) => /[\w.]+\.\w+/.exec(row)![0]), ["plot.svg", "long.md"]);
+	component.handleInput("\x1b[B");
+	component.handleInput("\r");
+	const height = rows().length;
+	assert.equal(rows()[0], "line 1");
+	component.handleInput("\x1b[B");
+	component.handleInput("\x1b[B");
+	assert.equal(rows()[0], "line 2");
+	for (let i = 0; i < 50; i++) component.handleInput("\x1b[6~");
+	assert.equal(rows().at(-1), "line 100");
+	assert.equal(rows().length, height);
+	assert.match(plain(component.render(100)).at(-1)!, /-199 of 199 lines ─╯$/);
+	// Back at once from the very end
+	component.handleInput("\x1b[A");
+	assert.equal(rows().at(-1), "");
+	await pi.dispose();
+	rmSync(folder, { recursive: true });
 });

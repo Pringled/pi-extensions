@@ -19,13 +19,14 @@ Type "/artifacts"
 Sleep 500ms
 Enter
 Sleep 2500ms
-Space
+Enter
 Sleep 3500ms
 Escape
 Sleep 700ms
-Down
-Sleep 500ms
-Down
-Sleep 700ms
-Space
-Sleep 6s
+# The table is made first, so it is the last one, also when Pi makes more files
+Down@400ms 5
+Sleep 300ms
+Enter
+Sleep 2s
+Down@150ms 12
+Sleep 4s

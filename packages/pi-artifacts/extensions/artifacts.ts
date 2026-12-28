@@ -5,14 +5,17 @@ import { getCapabilities, getImageDimensions, Image, Key, Markdown, matchesKey, 
 import { type Found, kindOf, look, madeSince, mark, realFolder, untracked, written } from "./files.ts";
 
 type Artifact = Found & { from: string };
-/** The lines of a preview. An image is drawn as one block, so it has no frame at the sides. */
-type Preview = ((width: number) => readonly string[]) & { image?: boolean };
+/** The lines of a preview. An image is drawn as one block, so it has no frame at the sides. The head of a table stays when it scrolls. */
+type Preview = ((width: number) => readonly string[]) & { image?: boolean; head?: number };
 type Run = { since: number; until: number };
 
 const ENTRY = "artifacts";
 // A script that writes more files than this at once makes data, so only its newest ones are listed
 const MAX_AT_ONCE = 10;
 const MAX_CELL = 30;
+// What a preview shows of a long file
+const MAX_ROWS = 200;
+const MAX_CHARS = 100_000;
 // The clock of files can differ this many milliseconds from ours
 const MARGIN = 10;
 const COLORS: Record<string, ThemeColor> = { image: "accent", page: "mdLink", table: "warning", text: "text", PDF: "success" };
@@ -23,6 +26,9 @@ const ago = (at: number) => {
 	const minutes = Math.floor((Date.now() - at) / 60_000);
 	return minutes < 1 ? "just now" : minutes < 60 ? `${minutes}m ago` : minutes < 1440 ? `${Math.floor(minutes / 60)}h ago` : `${Math.floor(minutes / 1440)}d ago`;
 };
+
+/** A file that can be read in Pi itself. */
+const isReadable = (file: Found) => /\.(csv|tsv|md)$/i.test(file.path) && file.size <= 5_000_000;
 
 /** A name on one line, whatever is in it. */
 const oneLine = (text: string) => stripTerminalSequences(text).replace(/[\s\x00-\x1f\x7f]+/g, " ");
@@ -42,15 +48,15 @@ function mainCommand(command: string): string {
 }
 
 /** The first rows of a CSV file as a Markdown table, with the columns that fit and what is left out. */
-function table(csv: string, separator: string, width: number, most: number): { text: string; note: string } {
+function table(csv: string, separator: string, width: number, cut: boolean): { text: string; note: string } {
 	const rows: string[][] = [];
 	// A cell in quotes can hold separators and line breaks
 	const cells = separator === "," ? /(,|\r?\n)(?:"((?:[^"]|"")*)"|([^,\r\n]*))/g : /(\t|\r?\n)(?:"((?:[^"]|"")*)"|([^\t\r\n]*))/g;
 	for (const [, before, quoted, plain] of `\n${csv.replace(/^\uFEFF?[\r\n]*|[\r\n]+$/g, "")}`.matchAll(cells)) {
-		if (before !== separator && rows.push([]) > most) break;
+		if (before !== separator && rows.push([]) > MAX_ROWS + 1) break;
 		rows.at(-1)!.push(truncateToWidth((quoted?.replaceAll('""', '"') ?? plain).replace(/\s+/g, " ").trim(), MAX_CELL, "…"));
 	}
-	const more = rows.length > most;
+	const more = rows.length > MAX_ROWS + 1;
 	if (more) rows.pop();
 	const columns = Math.max(...rows.map((row) => row.length));
 	let shown = 0;
@@ -60,7 +66,7 @@ function table(csv: string, separator: string, width: number, most: number): { t
 	}
 	const line = (cells: string[]) => `| ${cells.join(" | ")} |`;
 	const text = rows.map((row) => line(Array.from({ length: shown }, (_, i) => stripTerminalSequences(row[i] ?? "").replace(/[\\`*_[\]<>|~]/g, "\\$&"))));
-	return { text: [text[0], line(Array(shown).fill("---")), ...text.slice(1)].join("\n"), note: [more && (most === 2 ? "First row" : `First ${most - 1} rows`), columns > shown && `${columns - shown} more ${columns - shown === 1 ? "column" : "columns"}`].filter(Boolean).join(" · ") };
+	return { text: [text[0], line(Array(shown).fill("---")), ...text.slice(1)].join("\n"), note: [(more || cut) && `First ${rows.length - 1} rows`, columns > shown && `${columns - shown} more ${columns - shown === 1 ? "column" : "columns"}`].filter(Boolean).join(" · ") };
 }
 
 export default function (pi: ExtensionAPI) {
@@ -131,6 +137,8 @@ export default function (pi: ExtensionAPI) {
 			const file = written(input.path, ctx.cwd);
 			if (!file) return;
 			seen.set(file.path, mark(file));
+			// An edit to a file from before this session doesn't make it one of this session
+			if (event.toolName === "edit" && !artifacts.some((known) => known.path === file.path)) return;
 			const files = await untracked(pi, [file], ctx.cwd);
 			if (!files.length) return;
 			add(files, "written by Pi");
@@ -163,7 +171,7 @@ export default function (pi: ExtensionAPI) {
 		void pi.exec(command, [file.path]).then(({ code }) => code && process.platform !== "win32" && ctx.ui.notify(`Couldn't open ${file.path}`, "warning"));
 	};
 
-	/** The start of a text file, or an image where the terminal can show one. */
+	/** A text file or table, or an image where the terminal can show one. */
 	const preview = (file: Artifact, theme: Theme, rows: number): Preview => {
 		const note = (text: string): Preview => (width) => [theme.fg("muted", stripTerminalSequences(truncateToWidth(` ${text}`, width, "…")))];
 		try {
@@ -175,26 +183,20 @@ export default function (pi: ExtensionAPI) {
 				const image = new Image(data, mime, { fallbackColor: (text) => theme.fg("muted", text) }, { maxHeightCells: rows, maxWidthCells: 100, filename: basename(file.path) });
 				return Object.assign((width: number) => image.render(width), { image: true });
 			}
-			if (!/\.(csv|tsv|md)$/i.test(file.path) || file.size > 5_000_000) return note("No preview. Enter to open.");
-			const content = stripTerminalSequences(readFileSync(file.path, "utf8").slice(0, 100_000));
-			if (!content.trim()) return note("Nothing in it yet.");
+			if (!isReadable(file)) return note("No preview. Enter to open.");
+			const whole = stripTerminalSequences(readFileSync(file.path, "utf8"));
+			if (!whole.trim()) return note("Nothing in it yet.");
+			// Up to the end of a line
+			const cut = whole.length > MAX_CHARS;
+			const content = cut ? whole.slice(0, Math.max(whole.lastIndexOf("\n", MAX_CHARS), 0) || MAX_CHARS) : whole;
 			const markdown = (text: string, width: number) => new Markdown(text, 1, 0, getMarkdownTheme()).render(width);
-			if (/\.md$/i.test(file.path)) {
-				return (width) => {
-					const source = content.split("\n");
-					const lines = markdown(source.slice(0, 3 * rows).join("\n"), width);
-					return lines.length > rows || source.slice(3 * rows).some((line) => line.trim()) ? [...lines.slice(0, rows - 1), ...note("…")(width)] : lines;
-				};
-			}
-			return (width) => {
-				// Without pi-polish, there's a line between all rows
-				for (let most = rows - 4; ; ) {
-					const { text, note: rest } = table(content, /\.tsv$/i.test(file.path) ? "\t" : ",", width - 4, most);
-					const lines = [...markdown(text, width), ...(rest ? note(rest)(width) : [])];
-					if (lines.length <= rows || most <= 2) return lines;
-					most = Math.max(2, most - Math.ceil((lines.length - rows) / 2));
-				}
+			if (/\.md$/i.test(file.path)) return (width) => [...markdown(content, width), ...(cut ? ["", ...note("Only the start is shown. Enter to open.")(width)] : [])];
+			const draw = (width: number) => {
+				const { text, note: rest } = table(content, /\.tsv$/i.test(file.path) ? "\t" : ",", width - 4, cut);
+				return [...markdown(text, width), ...(rest ? note(rest)(width) : [])];
 			};
+			// Its top border, the names of the columns and the line below
+			return Object.assign(draw, { head: 3 });
 		} catch {
 			return note("Couldn't read this file.");
 		}
@@ -215,21 +217,37 @@ export default function (pi: ExtensionAPI) {
 				let top = 0;
 				let previewed: Preview | undefined;
 				let previewRows = 0;
+				let scroll = 0;
+				let drawn: { width: number; lines: readonly string[] } | undefined;
 				// Without empty lines where the terminal is low
 				const gap = () => (tui.terminal.rows < 20 ? [] : [""]);
 				const page = () => Math.max(3, Math.floor(tui.terminal.rows * 0.6) - 4);
 				const load = () => {
-					// Room for a table with at least one row
-					previewRows = Math.max(6, page());
+					previewRows = page();
 					previewed = preview(files[at], theme, previewRows);
+					drawn = undefined;
 				};
 				const move = (delta: number) => {
 					at = Math.max(0, Math.min(files.length - 1, at + delta));
+					scroll = 0;
 					if (previewed) load();
 					tui.requestRender();
 				};
+				const scrollBy = (delta: number) => {
+					scroll = Math.max(0, scroll + delta);
+					tui.requestRender();
+				};
+				const showPreview = () => {
+					scroll = 0;
+					load();
+					tui.requestRender();
+				};
+				// What can be read here opens here first, and the rest in its app
+				const openHere = () => (!previewed && isReadable(files[at]) ? showPreview() : openFile(files[at], ctx));
 				return {
-					invalidate() {},
+					invalidate() {
+						drawn = undefined;
+					},
 					handleInput: (data: string) => {
 						if (matchesKey(data, Key.alt("a"))) return done();
 						if (matchesKey(data, Key.escape) || matchesKey(data, Key.ctrl("c")) || data === "q") {
@@ -237,25 +255,30 @@ export default function (pi: ExtensionAPI) {
 							previewed = undefined;
 							return tui.requestRender();
 						}
-						if (matchesKey(data, Key.up) || matchesKey(data, Key.left)) return move(-1);
-						if (matchesKey(data, Key.down) || matchesKey(data, Key.right)) return move(1);
-						if (matchesKey(data, Key.enter)) return openFile(files[at], ctx);
+						if (matchesKey(data, Key.left)) return move(-1);
+						if (matchesKey(data, Key.right)) return move(1);
+						const step = previewed ? scrollBy : move;
+						if (matchesKey(data, Key.up)) return step(-1);
+						if (matchesKey(data, Key.down)) return step(1);
+						if (matchesKey(data, Key.pageUp)) return step(-page());
+						if (matchesKey(data, Key.pageDown)) return step(page());
+						if (matchesKey(data, Key.enter)) return openHere();
 						if (matchesKey(data, Key.space)) {
-							if (previewed) previewed = undefined;
-							else load();
+							if (!previewed) return showPreview();
+							previewed = undefined;
 							tui.requestRender();
 						}
 					},
 					// A click on a file opens it, and one on the title closes the card
 					handleMouse: (event: TuiMouseEvent) => {
-						if (event.type === "wheel" && event.wheelDelta) return move(Math.sign(event.wheelDelta)), { handled: true };
+						if (event.type === "wheel" && event.wheelDelta) return (previewed ? scrollBy : move)(Math.sign(event.wheelDelta)), { handled: true };
 						if (event.type !== "click" || event.button !== "left") return undefined;
 						const first = 1 + gap().length;
 						const row = top + event.y - first;
 						if (event.y === 0) done();
 						else if (!previewed && event.y >= first && event.y < first + page() && files[row]) {
 							at = row;
-							openFile(files[row], ctx);
+							openHere();
 							tui.requestRender();
 						} else return undefined;
 						return { handled: true };
@@ -272,11 +295,20 @@ export default function (pi: ExtensionAPI) {
 						const foot = frame(`╰${"─".repeat(Math.max(0, width - 2))}╯`);
 						const file = files[at];
 						if (previewed) {
-							if (previewRows !== Math.max(6, page())) load();
+							if (previewRows !== page()) load();
 							const name = ` ${theme.fg(COLORS[kindOf(file.path)] ?? "muted", "●")} ${theme.bold(theme.fg("toolTitle", truncateToWidth(oneLine(basename(file.path)), Math.max(1, width - 10), "…")))} `;
 							const count = theme.fg("muted", ` ${at + 1} of ${files.length} `);
-							const lines = previewed.image ? [...gap(), ...previewed(width), ...gap()] : [...gap(), ...previewed(inner), ...gap()].map(row);
-							return [title([[name + count, " ← → browse · enter open · esc back "], [name + count, " esc back "], [name, " esc back "], [name, ""]]), ...lines, foot];
+							const room = previewed.image ? width : inner;
+							if (drawn?.width !== room) drawn = { width: room, lines: previewed(room) };
+							const all = drawn.lines;
+							const scrolls = !previewed.image && all.length > previewRows;
+							scroll = scrolls ? Math.min(scroll, all.length - previewRows) : 0;
+							const head = previewRows < 8 ? 0 : (previewed.head ?? 0);
+							const part = scrolls ? [...all.slice(0, head), ...all.slice(scroll + head, scroll + previewRows)] : all;
+							const lines = previewed.image ? [...gap(), ...part, ...gap()] : [...gap(), ...part, ...gap()].map(row);
+							const place = ` ${scroll + 1}-${scroll + previewRows} of ${all.length} lines `;
+							const end = scrolls && place.length < width - 4 ? frame(`╰${"─".repeat(width - 3 - place.length)}`) + theme.fg("dim", place) + frame("─╯") : foot;
+							return [title([[name + count, ` ${scrolls ? "↑↓ scroll · " : ""}← → browse · enter open · esc back `], [name + count, " ← → browse · enter open · esc back "], [name + count, " esc back "], [name, " esc back "], [name, ""]]), ...lines, end];
 						}
 						top = Math.max(0, Math.min(at, Math.max(top, at - page() + 1)));
 						const name = (artifact: Artifact) => {
