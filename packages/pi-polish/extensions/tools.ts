@@ -69,6 +69,9 @@ const CLOSING = /^\s*[)\]}]/;
 const MODIFIERS = String.raw`(?:(?:export|default|async|abstract|final|static|public|private|protected|pub(?:\(\w+\))?|unsafe) )*`;
 // The last part is a method in JavaScript and alike, or a test
 const DECLARATION = new RegExp(String.raw`^\s*${MODIFIERS}(?:(?:def|class|function|func|fn|interface|struct|enum|impl|trait|record)\b[^:]|type \w+.* (?:=|struct|interface)|const \w+ = (?:async )?(?:function\b|\(.*=>|\w+ =>))|^\s*${MODIFIERS}(?!(?:if|for|while|switch|catch|with|return)\b)(?:[gs]et )?[\w$#]+(?:<[^()]*>)?\(.*\{$`);
+const PROGRAM = /\.(?:py|[cm]?[jt]sx?|go|rs|rb|java|kt|swift|sh|bash|zsh|lua|c|cc|cpp|h|hpp|php|r|jl)$/i;
+const COMMENT = /^(?:#(?!\[|include\b|define\b)|\/\/)/;
+const IMPORT = /^(?:import\b(?!\s*[(.])|from\s+\S+\s+import\b|use\s|using\s|package\s|#include\b|["']use |(?:const|var|let) .*= require\()/;
 const HTML_PART = /<(?:title|h[1-3]|form|table)\b/i;
 // Pi's diff takes seconds on longer files that changed completely
 const MAX_REWRITE_LINES = 3000;
@@ -106,6 +109,8 @@ interface Member {
 	label: string;
 	done: boolean;
 	error: boolean;
+	// By the user, with escape
+	stopped?: boolean;
 	latest?: string;
 	result?: Result;
 }
@@ -210,11 +215,15 @@ const groupState = (group: Group) => ({ running: group.members.some((m) => !m.do
 const failMark = (theme: any, failed: unknown) => (failed ? theme.fg("error", "● ") : "  ");
 const failNote = (theme: any, failed: number) => (failed ? theme.fg("dim", " · ") + theme.bold(theme.fg("error", `${failed} failed`)) : "");
 
+/** Whether a call ended because the user pressed escape, which Pi reports as an error. */
+const wasStopped = (result?: Result) => /(?:^|\n)(?:Operation|Command) aborted$/.test(result ? resultText(result).trimEnd() : "");
+const stopNote = (theme: any, group: Group) => (group.members.some((m) => m.stopped) ? theme.fg("dim", " · stopped") : "");
+
 const seconds = (group: Group) => Math.round(((group.ended ?? Date.now()) - group.started) / 1000);
 
 function groupHead(group: Group, theme: any): string {
 	const { running, failed } = groupState(group);
-	return failMark(theme, failed) + theme.fg("toolTitle", `${summary(group, running)}${running ? "…" : ""}`) + failNote(theme, failed);
+	return failMark(theme, failed) + theme.fg("toolTitle", `${summary(group, running)}${running ? "…" : ""}`) + failNote(theme, failed) + stopNote(theme, group);
 }
 
 /** How long a group took, at the end of its line while it runs or is open. Unknown for calls from before Pi started. */
@@ -482,13 +491,39 @@ function withoutCodeBlocks(code: string[]): string[] {
 function previewOfFile(lines: string[], path: string): Array<number | string> {
 	const all = lines.map((_, i) => i);
 	if (lines.length <= MAX_FILE_ROWS) return all;
-	const more = (rows: number[]) => [...rows, `⋯ ${lines.length - rows.length} more lines`];
+	// "More" would sound like they all come after these rows
+	const more = (rows: number[]) => [...rows, `⋯ ${lines.length - rows.length} ${rows[0] > lines.findIndex(hasCode) ? "lines hidden" : "more lines"}`];
 	const codes = lines.map(codeOf);
 	const names = isMarkdown(path) ? withoutCodeBlocks(codes).flatMap((code, i) => (HEADING.test(code) ? [i] : [])) : all.filter((i) => DECLARATION.test(codes[i]) || (/\.html?$/i.test(path) && HTML_PART.test(codes[i])));
 	if (names.length > 1) return more(names.slice(0, MAX_FILE_NAMES));
 	const code = all.filter((i) => hasCode(lines[i]));
+	if (!names.length && PROGRAM.test(path)) {
+		const first = firstStatement(codes);
+		return more(code.filter((i) => i >= first).slice(0, NEW_FILE_ROWS));
+	}
 	const start = Math.max(0, code.indexOf(names[0]));
 	return more(code.slice(Math.max(0, Math.min(start, code.length - NEW_FILE_ROWS))).slice(0, NEW_FILE_ROWS));
+}
+
+/** Where a program does something, after its opening comments, docstring and imports, which say little about it. */
+function firstStatement(codes: string[]): number {
+	const skipTo = (i: number, end: (code: string) => boolean) => {
+		while (i < codes.length && !end(codes[i])) i++;
+		return i;
+	};
+	for (let i = 0; i < codes.length; i++) {
+		const code = codes[i].trim();
+		const quotes = /^[rbu]?("""|''')/i.exec(code)?.[1];
+		if (quotes) {
+			if (code.split(quotes).length < 3) i = skipTo(i + 1, (line) => line.includes(quotes));
+		} else if (code.startsWith("/*")) {
+			i = skipTo(i, (line) => line.includes("*/"));
+		} else if (code && !COMMENT.test(code)) {
+			if (!IMPORT.test(code)) return i;
+			if (/[({]$/.test(code)) i = skipTo(i + 1, (line) => /^\s*[)}]/.test(line));
+		}
+	}
+	return 0;
 }
 
 /** The function, class or heading that code with this indent is in, looking up from the line before it. */
@@ -849,7 +884,7 @@ export default async function (pi: ExtensionAPI) {
 
 	const assign = (id: string, toolName: string, args: unknown, done = false, error = false, result?: Result): Group => {
 		current ??= { members: [], started: Date.now() };
-		current.members.push({ id, kind: kindOf(toolName)!, toolName, args, label: label(toolName, args, cwd), done, error, result });
+		current.members.push({ id, kind: kindOf(toolName)!, toolName, args, label: label(toolName, args, cwd), done, error: error && !wasStopped(result), stopped: error && wasStopped(result), result });
 		groupOf.set(id, current);
 		return current;
 	};
@@ -943,7 +978,8 @@ export default async function (pi: ExtensionAPI) {
 		const member = group?.members.find((m) => m.id === event.toolCallId);
 		if (!group || !member) return;
 		member.done = true;
-		member.error = event.isError;
+		member.stopped = event.isError && wasStopped(event.result);
+		member.error = event.isError && !member.stopped;
 		member.result = event.result;
 		group.ended = group.members.every((m) => m.done) ? Date.now() : undefined;
 		tick(group);
@@ -1012,7 +1048,7 @@ export default async function (pi: ExtensionAPI) {
 		}
 		// Always the summary, even for one call ("Ran 1 shell command"), like Claude Code; a click or ctrl+o shows each one
 		const text = summary(group, false);
-		return clickable(group, { invalidate() {}, render: (width) => [spread(failMark(theme, failed) + theme.fg("dim", text) + failNote(theme, failed), "", width)] }, context.expanded);
+		return clickable(group, { invalidate() {}, render: (width) => [spread(failMark(theme, failed) + theme.fg("dim", text) + failNote(theme, failed) + stopNote(theme, group), "", width)] }, context.expanded);
 	};
 
 	/** Whether a group shows as a tree: ctrl+o's state, unless a click changed it since ctrl+o was last toggled. */
@@ -1098,7 +1134,9 @@ export default async function (pi: ExtensionAPI) {
 			// The numbers come from the result, which is drawn after this but before it renders
 			const { state } = context as any;
 			return { invalidate() {}, render(width) {
-				const [head, tail] = [`${failMark(theme, context.isError)}${theme.fg("dim", state.changes === undefined ? active : state.isRewrite ? "Rewrote" : done)} `, `  ${state.changes ?? ""}`];
+				const failed = context.isError && !state.stopped;
+				const verb = state.stopped ? `Stopped ${active.toLowerCase()}` : failed ? `Couldn't ${active === "Editing" ? "edit" : "write"}` : state.changes === undefined ? active : state.isRewrite ? "Rewrote" : done;
+				const [head, tail] = [`${failMark(theme, failed)}${theme.fg("dim", verb)} `, `  ${state.changes ?? ""}`];
 				return [truncateToWidth(head + fileName(theme, shortPath(args?.path, cwd), width - visibleWidth(head + tail)) + tail, width)];
 			} };
 		},
@@ -1106,9 +1144,11 @@ export default async function (pi: ExtensionAPI) {
 			// Drawn again once the session has started and the code theme is loaded
 			if (!ready) rowInvalidate.set(context.toolCallId, context.invalidate);
 			if (isPartial) return empty();
+			const { state } = context as any;
+			state.stopped = context.isError && wasStopped(result as Result);
+			if (state.stopped) return empty();
 			if (context.isError) return errorText(theme, resultText(result as Result), expanded);
 			const args = context.args as any;
-			const { state } = context as any;
 			// A file that was written over shows what changed, or what's in it now if little is left of the old one
 			state.isRewrite = isNew && typeof (result as any).details?.diff === "string";
 			const file = diffOf(result, args);

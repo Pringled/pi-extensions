@@ -69,12 +69,12 @@ test("files made by Pi, commands and background jobs are listed, and the project
 	// Each run that made something leaves a line in the conversation, and a click on it opens the list or closes it
 	const made: any[] = pi.session.sessionManager.getBranch().filter((entry: any) => entry.customType === "artifacts-made");
 	const lines = made.map((entry) => pi.session.extensionRunner.getEntryRenderer("artifacts-made")!(entry, { expanded: false } as any, theme) as any);
-	assert.deepEqual(plain(lines[0].render(80)), ["  Artifacts  loss.svg, report.html · alt+a"]);
+	assert.deepEqual(plain(lines[0].render(80)), ["  Artifacts   loss.svg, report.html · alt+a"]);
 	assert.equal(readFileSync(join(other, "tracked.csv"), "utf8").trim(), "b");
 	rmSync(other, { recursive: true });
 	assert.ok(made[1].data.includes("late.csv") && !made[1].data.some((name: string) => /mine|gone|tracked/.test(name)));
-	assert.match(plain(lines[1].render(80))[0], /^ {2}Artifacts {2}\d+\.png, .* and \d+ more · alt\+a$/);
-	assert.match(plain(lines[1].render(30))[0], /^ {2}Artifacts {2}\d+ files · alt\+a$/);
+	assert.match(plain(lines[1].render(80))[0], /^ {2}Artifacts {3}\d+\.png, .* and \d+ more · alt\+a$/);
+	assert.match(plain(lines[1].render(30))[0], /^ {2}Artifacts {3}\d+ files · alt\+a$/);
 	lines[0].handleMouse({ type: "click", button: "left" });
 	await until(() => pi.ui.open);
 	lines[0].handleMouse({ type: "click", button: "left" });

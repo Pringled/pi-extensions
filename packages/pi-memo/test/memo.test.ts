@@ -121,6 +121,28 @@ test("a heads-up note isn't checked for memories, since the user didn't say it",
 	await pi.dispose();
 });
 
+test("a memory saved while Pi works on your next message shows under that reply", async () => {
+	let answer = (_: any) => {};
+	const pi = await startPi({ extensions });
+	const check = new Promise<any>((resolve) => (answer = resolve));
+	pi.faux.setResponses([
+		fauxAssistantMessage("Sure."),
+		() => check,
+		async () => {
+			answer(fauxAssistantMessage('{"memories": [{"name": "short", "title": "Short replies", "hook": "one sentence", "type": "feedback", "content": "Reply in one sentence."}]}'));
+			await new Promise((resolve) => setTimeout(resolve, 200));
+			return fauxAssistantMessage("Next done.");
+		},
+		fauxAssistantMessage('{"memories": []}'),
+	]);
+	await pi.session.prompt("always reply in one sentence");
+	await pi.session.prompt("next");
+	const branch: any[] = pi.session.sessionManager.getBranch();
+	const place = branch.findIndex((entry) => entry.customType === "remembered");
+	assert.ok(place > branch.findIndex((entry) => JSON.stringify(entry).includes("Next done.")));
+	await pi.dispose();
+});
+
 test("a memory Pi writes itself when asked to remember gets the same note, without its frontmatter", async () => {
 	const pi = await startPi({ extensions });
 	const file = join(memoryDir(pi.cwd), "python-runner.md");

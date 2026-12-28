@@ -119,6 +119,6 @@ test("/bg scrolls output, kills a running job on double-tap x or /bg kill, and r
 	await until(() => pi.ui.widget("background-jobs")?.length === 0);
 	// Stopped on purpose, so not a failure
 	const stopped = await until(() => pi.session.messages.find((m: any) => m.customType === "background-job" && m.details.headline?.startsWith("bg3")));
-	assert.match(plain(pi.session.extensionRunner.getMessageRenderer("background-job")!(stopped as any, { expanded: false } as any, theme)!.render(80)).at(-1)!, /^  Background bg3 stopped · \ds$/);
+	assert.match(plain(pi.session.extensionRunner.getMessageRenderer("background-job")!(stopped as any, { expanded: false } as any, theme)!.render(80)).at(-1)!, /^  2 background jobs stopped · /);
 	await pi.dispose();
 });

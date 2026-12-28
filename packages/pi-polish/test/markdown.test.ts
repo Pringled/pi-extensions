@@ -64,5 +64,11 @@ test("a table too wide to fit keeps Pi's own fallback, a missing number still al
 	// Sizes, times, ratios and small numbers count as numbers, and an alignment the table asks for goes first
 	assert.deepEqual(render("| A | B | C | D |\n|---|---|:--|:-:|\n| 12.4 MB | 1.2e-5 | 42 | 1 |\n| 2.3× | 8/10 | 7 | 100 |\n| 9 µs | 2m 5s | 1 | 5 |", 60).slice(3, -1), ["│ 12.4 MB │ 1.2e-5 │ 42 │  1  │", "│    2.3× │   8/10 │ 7  │ 100 │", "│    9 µs │  2m 5s │ 1  │  5  │"]);
 	assert.deepEqual(render("### What changed\n\n```python\nx = 1\n```\n\nDone.", 40), ["What changed", "", "  x = 1", "", "Done."]);
+	const { hyperlinks } = getCapabilities();
+	setCapabilities({ ...getCapabilities(), hyperlinks: false });
+	assert.deepEqual(render("[`a.md`](a.md) and [b](b.md)", 40), ["a.md and b (b.md)"]);
+	setCapabilities({ ...getCapabilities(), hyperlinks });
+	// A long line of code goes on under its own indent
+	assert.deepEqual(render("```\nif x:\n    print one two three four\n```", 20), ["  if x:", "      print one two", "      three four"]);
 	await pi.dispose();
 });

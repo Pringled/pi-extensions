@@ -204,7 +204,7 @@ export default function (pi: ExtensionAPI) {
 			const line = (shown: number) => {
 				const more = names.length - shown;
 				const list = !shown ? `${names.length} files` : names.slice(0, shown).join(", ") + (more ? ` and ${more} more` : "");
-				return `  ${theme.fg("toolTitle", "Artifacts")}  ${theme.fg("muted", list)}${theme.fg("dim", " · alt+a")}`;
+				return `  ${theme.fg("toolTitle", "Artifacts")}   ${theme.fg("muted", list)}${theme.fg("dim", " · alt+a")}`;
 			};
 			let shown = Math.min(names.length, 5);
 			while (shown && visibleWidth(line(shown)) > width) shown--;

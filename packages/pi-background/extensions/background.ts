@@ -43,6 +43,8 @@ const HINT_AFTER_MS = 3000;
 const GROUP_HOLD_MS = 2 * 60_000;
 // Minutes a non-interactive run waits for running jobs before it exits anyway, unless settings.json sets "exitWait"
 const EXIT_WAIT_MINUTES = 30;
+// How long a stopped job waits for others that Pi stops along with it, to share a row
+const STOPS_WITHIN_MS = 500;
 // How often that wait looks again, short enough to notice a finishing job straight away
 const SETTLE_POLL_MS = 250;
 
@@ -52,6 +54,8 @@ interface Report {
 	last: string;
 	error: boolean;
 	name?: string;
+	/** Stopped on purpose, so no failure. */
+	stopped?: boolean;
 	earlier?: Report[];
 }
 
@@ -355,6 +359,21 @@ export default function (pi: ExtensionAPI) {
 			}));
 		}, GROUP_HOLD_MS));
 	};
+	// Jobs that Pi stops one after another share a row, drawn with the last of them
+	const stops: { content: string; details: Report }[] = [];
+	let stopTimer: NodeJS.Timeout | undefined;
+	let isTui = false;
+	const reportStops = () => {
+		const all = stops.splice(0);
+		const last = all.pop()!;
+		for (const { content, details } of all) wake(content, details, false, false);
+		const earlier = [...all, last].flatMap(({ details: { earlier = [], ...own } }) => [...earlier, own]).slice(0, -1);
+		wake(last.content, { ...last.details, ...(earlier.length && { earlier }) }, false);
+	};
+	pi.on("session_shutdown", async () => {
+		clearTimeout(stopTimer);
+		if (stops.length) reportStops();
+	});
 	const report = (job: Job, content: string, details: Report) => {
 		const others = job.watched ? [] : runningInGroup(job.group);
 		if (others.length === 0 || details.error || job.status === "killed") details = withUnshown(job.group, details);
@@ -364,7 +383,12 @@ export default function (pi: ExtensionAPI) {
 				clearTimeout(holds.get(job.group));
 				holds.delete(job.group);
 			}
-			return wake(content, details, false);
+			stops.push({ content, details });
+			clearTimeout(stopTimer);
+			// Only the chat has rows; elsewhere the run may end before the timer does
+			if (isTui) stopTimer = setTimeout(reportStops, STOPS_WITHIN_MS);
+			else reportStops();
+			return;
 		}
 		// A failure wakes Pi straight away, so it can react before the rest of the group finishes
 		if (others.length === 0 || details.error) {
@@ -555,12 +579,18 @@ export default function (pi: ExtensionAPI) {
 			return branch(theme, text ?? r.last ?? "", r.error ? theme.fg("error", "● ") + theme.fg("toolTitle", title) : `  ${theme.fg("dim", title)}`);
 		};
 		const own = one(d, expanded ? String(message.content) : undefined);
-		const exitedOk = d.name !== undefined && !d.error;
-		const exited = [...(d.earlier ?? []), ...(exitedOk ? [d] : [])];
-		// Collapsed, two or more jobs that exited 0 share a row ("3 background jobs exited 0 · train, eval, test")
-		const rows: Component[] = expanded || exited.length < 2
-			? [...(d.earlier ?? []).map((r) => one(r)), own]
-			: [{ invalidate() {}, render: (w) => [truncateToWidth(`  ${theme.fg("dim", `${exited.length} background jobs exited 0 · ${exited.map((r) => r.name ?? r.headline).join(", ")}`)}`, w)] }, ...(exitedOk ? [] : [own])];
+		const all = [...(d.earlier ?? []), d];
+		const stopped = all.filter((r) => r.stopped);
+		const exited = all.filter((r) => r.name !== undefined && !r.error && !r.stopped);
+		// Collapsed, two or more jobs that ended the same way share a row ("3 background jobs exited 0 · train, eval, test")
+		const shared = expanded ? [] : [{ jobs: exited, how: "exited 0" }, { jobs: stopped, how: "stopped" }].filter(({ jobs }) => jobs.length > 1);
+		const rows = all.flatMap((r): Component[] => {
+			const group = shared.find(({ jobs }) => jobs.includes(r));
+			if (!group) return [r === d ? own : one(r)];
+			const { jobs, how } = group;
+			if (r !== jobs.at(-1)) return [];
+			return [{ invalidate() {}, render: (w) => [truncateToWidth(`  ${theme.fg("dim", `${jobs.length} background jobs ${how} · ${jobs.map((r) => r.name ?? r.headline).join(", ")}`)}`, w)] }];
+		});
 		return { invalidate() {}, render: (width: number) => rows.flatMap((r) => r.render(width)) };
 	});
 	// One line, like pi-polish's shell rows; expanded (ctrl+o) shows the whole text, wrapped under the row
@@ -695,9 +725,9 @@ export default function (pi: ExtensionAPI) {
 					job.host.report(job, `Background job finished: ${summary(job)}\nLast lines:\n${tail(log, TAIL_LINES)}`, {
 						headline: `${id} ${job.status === "exited" ? `exited ${job.exitCode}` : isKilled ? "stopped" : job.status} · ${elapsed(job)}`,
 						last: isKilled ? "" : tail(log, 1),
-						// Stopped on purpose, so it's no failure, and it has no exit code to share a row with other jobs
 						error: !isKilled && (job.status !== "exited" || job.exitCode !== 0),
-						name: isKilled ? undefined : jobName(job),
+						name: jobName(job),
+						stopped: isKilled || undefined,
 					});
 				});
 			});
@@ -1071,7 +1101,8 @@ export default function (pi: ExtensionAPI) {
 	});
 
 	pi.on("session_start", async (_event, ctx) => {
-		if (ctx.mode === "tui") {
+		isTui = ctx.mode === "tui";
+		if (isTui) {
 			setWidgetInOrder(ctx.ui, "background-jobs", (tui, theme) => {
 				redrawJobs = () => tui.requestRender();
 				return jobsWidget(theme, ctx);

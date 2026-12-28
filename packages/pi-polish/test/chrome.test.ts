@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { AssistantMessageComponent, UserMessageComponent } from "@earendil-works/pi-coding-agent";
-import { Text } from "@earendil-works/pi-tui";
+import { AssistantMessageComponent, CompactionSummaryMessageComponent, ToolExecutionComponent, UserMessageComponent } from "@earendil-works/pi-coding-agent";
+import { Text, TruncatedText } from "@earendil-works/pi-tui";
 import { fauxAssistantMessage, plain, startPi, theme } from "../../../test/harness.mts";
 // Pi doesn't export the row that it draws an extension's entry in
 import { CustomEntryComponent } from "../../../node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/components/custom-entry.js";
@@ -22,6 +22,17 @@ test("messages, replies and the input get their markers", async () => {
 	assert.deepEqual(plain(new UserMessageComponent("fix it\nnow").render(12)), ["❯ fix it", "  now"]);
 	const reply = new AssistantMessageComponent(fauxAssistantMessage("**Fixed:**\n\n- one\n\n> Thanks!") as any);
 	assert.deepEqual(plain(reply.render(40)).filter(Boolean), ["● Fixed:", "  • one", "  ▎ Thanks!"]);
+	const aborted = (text: string) => plain(new AssistantMessageComponent({ ...fauxAssistantMessage(text), content: text ? [{ type: "text", text }] : [], stopReason: "aborted", errorMessage: "Operation aborted" } as any).render(40)).filter(Boolean);
+	assert.deepEqual([aborted("Half a"), aborted("")], [["● Half a", "  Stopped"], ["  Stopped"]]);
+	// A tool row that was stopped says so itself
+	const tool = new ToolExecutionComponent("bash", "t1", { command: "sleep 9" }, {}, undefined, { requestRender() {} } as any, pi.cwd);
+	tool.updateResult({ content: [{ type: "text", text: "Command aborted" }], isError: true });
+	assert.deepEqual(aborted(""), []);
+	const compaction = new CompactionSummaryMessageComponent({ tokensBefore: 40416, summary: "All of it" } as any);
+	assert.match(plain(compaction.render(60)).join("\n"), /^ {2}Compacted from 40.416 tokens · \S* to expand$/);
+	compaction.setExpanded(true);
+	assert.match(plain(compaction.render(60)).join("\n"), /\[compaction\][^]*All of it/);
+	assert.deepEqual(plain(new TruncatedText("Steering: also this", 1, 0).render(30)), ["  Steering: also this"]);
 	assert.deepEqual(plain(pi.ui.editor({}, {}, {}).render(12)), ["────────────", "❯ hi", ""]);
 	await pi.dispose();
 });
