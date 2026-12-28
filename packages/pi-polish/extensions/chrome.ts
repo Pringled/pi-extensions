@@ -1,6 +1,6 @@
-import { AssistantMessageComponent, CustomEditor, type ExtensionAPI, UserMessageComponent } from "@earendil-works/pi-coding-agent";
+import { AssistantMessageComponent, CompactionSummaryMessageComponent, CustomEditor, type ExtensionAPI, keyText, ToolExecutionComponent, UserMessageComponent } from "@earendil-works/pi-coding-agent";
 import { currentTheme, drawInput, shimmer, strong } from "./look.ts";
-import { Container, Loader, Markdown, MouseRegion, Spacer, Text, truncateToWidth } from "@earendil-works/pi-tui";
+import { Container, Loader, Markdown, MouseRegion, Spacer, Text, TruncatedText, truncateToWidth } from "@earendil-works/pi-tui";
 
 const PROMPT = "❯";
 const REPLY = "●";
@@ -38,11 +38,15 @@ function patchOnce(proto: any, method: string, wrap: (original: (...args: any[])
 
 const underReplySeen = Symbol("pi-polish.seen");
 // The lines that extensions add under the last reply, starting with how long it took. Shared, since a patch outlives /reload
-const underReply: { rows?: any[] } = ((globalThis as any)[Symbol.for("pi-polish.underReply")] ??= {});
+const underReply: { rows?: any[]; toolStopped?: boolean } = ((globalThis as any)[Symbol.for("pi-polish.underReply")] ??= {});
 
 /** What comes after a new message isn't under the last reply. Pi also updates messages that are already there. */
 function startsAnew(message: any) {
-	if (!message[underReplySeen]) underReply.rows = undefined;
+	if (!message[underReplySeen]) {
+		message.isAfterStop = underReply.toolStopped;
+		underReply.rows = undefined;
+		underReply.toolStopped = false;
+	}
 	message[underReplySeen] = true;
 }
 
@@ -72,6 +76,15 @@ export default function (pi: ExtensionAPI) {
 				this.outputPad = Math.max(this.outputPad ?? 1, 2);
 				original.call(this, message, ...rest);
 				startsAnew(this);
+				// Pressing escape isn't an error. A tool row above that was stopped says so itself
+				if (message.stopReason === "aborted" && !this.hasToolCalls) {
+					const rows: any[] = this.contentContainer.children;
+					const last = rows.at(-1);
+					if (last instanceof Text && /Operation aborted/.test((last as any).text)) {
+						if (message.content.length || !this.isAfterStop) last.setText(currentTheme()?.fg("dim", "Stopped") ?? "Stopped");
+						else for (const row of rows.slice(-2)) row.render = () => [];
+					}
+				}
 				// Hidden thinking draws nothing instead of a "Thinking..." line plus spacers. Its rows stay in place,
 				// so extensions that read pi's layout, like pi-stereo-view, still match it
 				// A block collapsed by clicking it while thinking is shown keeps its line, so it can be clicked open again
@@ -94,6 +107,33 @@ export default function (pi: ExtensionAPI) {
 					};
 					(child as any)[patched] = true;
 				}
+			},
+		);
+
+		patchOnce(ToolExecutionComponent.prototype, "updateResult", (original) =>
+			function (this: any, result: any, ...rest: any[]) {
+				underReply.toolStopped = Boolean(result.isError) && /(?:Operation|Command) aborted$/.test(result.content?.at(-1)?.text ?? "");
+				return original.call(this, result, ...rest);
+			},
+		);
+
+		// A compaction is one dim line until it's opened, instead of a colored box
+		patchOnce(CompactionSummaryMessageComponent.prototype, "updateDisplay", (original) =>
+			function (this: any) {
+				this.box ??= { paddingX: this.paddingX, paddingY: this.paddingY, bgFn: this.bgFn };
+				original.call(this);
+				const theme = currentTheme();
+				Object.assign(this, this.expanded || !theme ? this.box : { paddingX: 0, paddingY: 0, bgFn: undefined });
+				if (!this.expanded && theme) this.children[0].child = new Text(theme.fg("dim", `Compacted from ${this.message.tokensBefore.toLocaleString()} tokens · ${keyText("app.tools.expand")} to expand`), 2, 0);
+				this.invalidateCache();
+			},
+		);
+
+		// Messages that wait for Pi line up with the text above them
+		patchOnce(TruncatedText.prototype, "render", (original) =>
+			function (this: any, width: number) {
+				if (this.paddingX === 1 && /^(?:\x1b\[[\d;]*m)*(?:Steering: |Follow-up: |↳ .+ to edit all queued messages)/.test(this.text)) this.paddingX = 2;
+				return original.call(this, width);
 			},
 		);
 

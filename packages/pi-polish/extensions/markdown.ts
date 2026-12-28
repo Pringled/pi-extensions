@@ -1,5 +1,5 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { Markdown, stripTerminalSequences, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
+import { Markdown, sliceByColumn, stripTerminalSequences, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 
 import { currentTheme, keepTheme, strong } from "./look.ts";
 
@@ -103,7 +103,7 @@ export default function (pi: ExtensionAPI) {
 	});
 
 	const proto = Markdown.prototype as any;
-	if (proto[patched] || typeof proto.renderToken !== "function" || typeof proto.renderTable !== "function") return;
+	if (proto[patched] || typeof proto.renderToken !== "function" || typeof proto.renderTable !== "function" || typeof proto.renderInlineTokens !== "function") return;
 	proto[patched] = true;
 	const renderTable = proto.renderTable;
 	const renderToken = proto.renderToken;
@@ -113,6 +113,13 @@ export default function (pi: ExtensionAPI) {
 		const lines = theme && table(this, theme, token, width, styleContext);
 		if (!lines) return renderTable.call(this, token, width, nextTokenType, styleContext);
 		return nextTokenType && nextTokenType !== "space" ? [...lines, ""] : lines;
+	};
+
+	const renderInlineTokens = proto.renderInlineTokens;
+	proto.renderInlineTokens = function (this: any, tokens: any[], styleContext: any) {
+		// Pi repeats a link's address unless its text is the same, and `notes.md` in backticks counted as different
+		const links = tokens.map((token) => (token.type === "link" && token.text.replace(/^`|`$/g, "") === token.href ? { ...token, text: token.href } : token));
+		return renderInlineTokens.call(this, links, styleContext);
 	};
 
 	proto.renderToken = function (this: any, token: any, width: number, nextTokenType: string | undefined, styleContext: any) {
@@ -126,7 +133,14 @@ export default function (pi: ExtensionAPI) {
 		if (token.type === "code") {
 			const indent = this.theme.codeBlockIndent ?? "  ";
 			const code: string[] = this.theme.highlightCode ? this.theme.highlightCode(token.text, token.lang) : token.text.split("\n").map((l: string) => this.theme.codeBlock(l));
-			return [...code.map((line) => indent + line), ...after];
+			// Pi would wrap a long line at the left edge, outside the code
+			const wrapped = code.flatMap((line) => {
+				const room = Math.max(1, width - visibleWidth(indent));
+				if (visibleWidth(line) <= room) return [line];
+				const own = Math.min(/^ */.exec(stripTerminalSequences(line))![0].length, Math.floor(room / 2));
+				return wrapTextWithAnsi(sliceByColumn(line, own, Number.MAX_SAFE_INTEGER), room - own).map((part) => " ".repeat(own) + part);
+			});
+			return [...wrapped.map((line) => indent + line), ...after];
 		}
 		return renderToken.call(this, token, width, nextTokenType, styleContext);
 	};

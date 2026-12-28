@@ -33,6 +33,19 @@ for (const [command, wake, rows] of [
 	});
 }
 
+test("jobs that are stopped together share a row", async () => {
+	const run = (name: string) => fauxToolCall("bg_run", { command: "echo on; sleep 30", name });
+	const pi = await startPi({ extensions, replies: [fauxAssistantMessage([run("server"), run("watcher")]), fauxAssistantMessage([fauxToolCall("bg_kill", { id: "bg1" }), fauxToolCall("bg_kill", { id: "bg2" })]), fauxAssistantMessage("Stopped.")] });
+	await pi.session.prompt("run and stop them");
+	const reports: any[] = await until(() => {
+		const found = pi.session.messages.filter((m: any) => m.customType === "background-job");
+		return found.length === 2 ? found : undefined;
+	});
+	assert.deepEqual(reports.map((m) => m.display), [false, true]);
+	assert.match(shown(pi, reports[1]).join("\n"), /^ {2}2 background jobs stopped · (server, watcher|watcher, server)$/);
+	await pi.dispose();
+});
+
 // Pi may start the jobs in one reply or in one reply each; either way they share a row, also after /reload
 for (const perReply of [false, true]) {
 	test(`jobs started ${perReply ? "one per reply" : "in one reply"} share a row in the chat, and so do the ones that exit 0`, async () => {

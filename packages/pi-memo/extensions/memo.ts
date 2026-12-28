@@ -144,8 +144,14 @@ export default function (pi: ExtensionAPI) {
 		invalidate() {},
 		render: (width: number) => [truncateToWidth(`  ${theme.fg("toolTitle", "Remembered")}  ${theme.fg("muted", (entry.data ?? "").replace(/\s+/g, " "))}`, width)],
 	}));
+	// Saved while Pi works, so shown under its reply instead of between its steps or under your next message
+	const late: string[] = [];
+	pi.on("agent_settled", async () => {
+		for (const what of late.splice(0)) pi.appendEntry("remembered", what);
+	});
 	const remembered = (ctx: ExtensionContext, what: string) => {
-		if (ctx.mode === "tui") pi.appendEntry("remembered", what);
+		if (ctx.mode === "tui" && running) late.push(what);
+		else if (ctx.mode === "tui") pi.appendEntry("remembered", what);
 		else if (ctx.hasUI) ctx.ui.notify(`Remembered: ${what}`, "info");
 	};
 	// The index Pi sees stays the same until the session starts over or compacts: a changed system prompt would make the

@@ -16,8 +16,8 @@ export default function (pi: ExtensionAPI) {
 	pi.registerEntryRenderer<string>("heads-up", (entry, _options, theme) => ({
 		invalidate() {},
 		render(width: number) {
-			const label = "  Heads-up  ";
-			return wrapTextWithAnsi(entry.data ?? "", Math.max(10, width - label.length - 1)).map(
+			const label = "  Heads-up    ";
+			return wrapTextWithAnsi(entry.data ?? "", Math.max(1, width - label.length - 1)).map(
 				(line, i) => (i === 0 ? theme.fg("warning", label) : " ".repeat(label.length)) + theme.fg("muted", line),
 			);
 		},

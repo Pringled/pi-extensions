@@ -53,6 +53,32 @@ test("consecutive reads, commands and fetches fold into one summary row, which a
 	server.close();
 });
 
+test("a call that's stopped with escape isn't a failure, and a failed edit says so", async () => {
+	const pi = await startPi({ extensions, mode: "print" });
+	const shows = (tool: string, text: string) => {
+		const context = { toolCallId: "s1", args: { path: "a.py" }, expanded: false, isError: true, isPartial: false, executionStarted: true, cwd: pi.cwd, state: {}, invalidate() {} } as any;
+		const renderers = pi.runner.resolveToolRenderers(tool, () => undefined)!;
+		const header = renderers.renderCall!(context.args, theme, context);
+		const body = renderers.renderResult!({ content: [{ type: "text", text }] } as any, { expanded: false, isPartial: false }, theme, context).render(60);
+		return [...plain(header.render(60)), ...plain(body)].map((line) => line.trimEnd());
+	};
+	assert.deepEqual(shows("write", "Operation aborted"), ["  Stopped writing a.py"]);
+	assert.deepEqual(shows("edit", "Text not found"), ["● Couldn't edit a.py", "  └ Text not found"]);
+	await pi.dispose();
+});
+
+test("a shell command that's stopped with escape is dim", async () => {
+	const pi = await startPi({ extensions });
+	const command = "sleep 20";
+	pi.faux.setResponses([fauxAssistantMessage(fauxToolCall("bash", { command }, { id: "b1" }))]);
+	const run = pi.session.prompt("go");
+	await new Promise((resolve) => setTimeout(resolve, 400));
+	await pi.session.abort();
+	await run;
+	assert.deepEqual(plain(row(pi, "bash", "b1", { command }).render(80)), ["  Ran 1 shell command · stopped"]);
+	await pi.dispose();
+});
+
 test("a click on the failed count opens only the calls that failed, and one on the rest of the line all of them", async () => {
 	const calls = ["echo one", "echo oops; exit 1", "echo two"].map((command, i) => fauxToolCall("bash", { command }, { id: `b${i}` }));
 	const pi = await startPi({ extensions, replies: [fauxAssistantMessage(calls), fauxAssistantMessage("Done.")] });
@@ -212,6 +238,10 @@ test("an edit shows each place it changed under the function it's in, and says w
 	assert.deepEqual(shows("write", ["# A", "```sh", "# run", "```", ...body, "## B"], false, "a.md").slice(1), ["1 + # A", "14 + ## B", "⋯ 12 more lines"]);
 	assert.deepEqual(shows("write", ["<!doctype html>", "<head>", "<title>A</title>", ...body, "<h1>B</h1>"], false, "a.html").slice(1), ["3 + <title>A</title>", "13 + <h1>B</h1>", "⋯ 11 more lines"]);
 	assert.deepEqual(shows("write", ["class A {", "  on<K extends keyof B>(key: K): this {", ...body], false, "a.ts").slice(1, 3), ["1 + class A {", "2 +   on<K extends keyof B>(key: K): this {"]);
+	const imports = ["#!/usr/bin/env python3", '"""Makes a plot.', "", 'From a file."""', "import csv", "from os import (", "    path,", ")", "", "# The input", "rows = 1", "a = 2", "b = 3", "c = 4"];
+	assert.deepEqual(shows("write", imports), ["+14", "11 + rows = 1", "12 + a = 2", "13 + b = 3", "⋯ 11 more lines"]);
+	const short = ["/*", "Makes a plot.", "*/", ...Array.from({ length: 8 }, (_, i) => `import "${i}";`), "run();"];
+	assert.deepEqual(shows("write", short, false, "a.js"), ["+12", "12 + run();", "⋯ 11 more lines"]);
 	assert.deepEqual(shows("write", ["", "type git", "", ...body]).slice(1, 3), ["2 + type git", "4 + 1 x1"]);
 	await pi.dispose();
 });
