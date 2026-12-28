@@ -138,17 +138,28 @@ test("a long edit shows only its new code and a new file its first function, unt
 		const context = { toolCallId: "e1", args, expanded, isError: false, isPartial: false, executionStarted: true, state: {}, invalidate() {} };
 		return plain(pi.runner.resolveToolRenderers(tool, () => undefined)!.renderResult!({ content: [], details } as any, { expanded, isPartial: false }, theme, context as any).render(80)).map((line) => line.trim());
 	};
-	const places = [" 1 a", "+ 2 b", " 3 c", " 4 d", "   ...", "20 e".padStart(5), "-21 f", "+21 g", " 22".padEnd(5)];
+	const places = [" 1 a", "+ 2 b", " 3 c", " 4 d", "   ...", " 20 e", "-21 f", "+21 g", " 22 "];
 
+	// One unchanged line around each change and a mark between places, as long as that fits
 	assert.deepEqual(shows("edit", [" 1 a", " 2 b", "- 3 c", "+ 3 d", " 4 e", " 5 f"]), ["2   b", "3 - c", "3 + d", "4   e"]);
 	assert.deepEqual(shows("edit", places), ["1   a", "2 + b", "3   c", "⋯", "20   e", "21 - f", "21 + g"]);
-	assert.deepEqual(shows("edit", [...places, "   ...", "+40 h", "+41 ", " 42 i"]), ["2 + b", "21 - f", "21 + g", "40 + h"]);
-	assert.deepEqual(shows("edit", [" 1 a", ...numbered(2, 13, "+")]), ["2 + x2", "3 + x3", "4 + x4", "5 + x5", "⋯ 4 more lines", "10 + x10", "11 + x11", "12 + x12", "13 + x13"]);
-	assert.deepEqual(shows("edit", [...numbered(1, 9, "-"), "+ 1 new"]), ["1 + new"]);
-	assert.deepEqual(shows("edit", numbered(1, 10, "-")).slice(3, 6), ["4 - x4", "⋯ 2 more lines", "7 - x7"]);
+	assert.deepEqual(shows("edit", [...places, "   ...", "+40 h", "+41 ", "+42 i"]), ["2 + b", "⋯", "21 - f", "21 + g", "⋯", "40 + h", "41 +", "42 + i"]);
+	// A single line in between shows instead of a mark, and added blank lines stay
+	assert.deepEqual(shows("edit", ["+ 1 a", "+ 2 ", "+ 3 b", "  4 same", "+ 5 c"]), ["1 + a", "2 +", "3 + b", "4   same", "5 + c"]);
+	// Then the new code comes first, with as much of the old as fits
+	assert.deepEqual(shows("edit", [...numbered(1, 6, "-"), ...numbered(1, 7, "+")]), ["1 - x1", "2 - x2", "⋯ 4 more removed lines", ...numbered(1, 7, "").map((line) => line.trim().replace(" ", " + "))]);
+	assert.deepEqual(shows("edit", [...numbered(1, 6, "-"), ...numbered(1, 9, "+")]).slice(0, 2), ["⋯ 6 removed lines", "1 + x1"]);
+	assert.deepEqual(shows("edit", ["- 1 old", " 1 a", ...numbered(2, 13, "+")]), ["2 + x2", "3 + x3", "4 + x4", "5 + x5", "⋯ 4 more lines, 1 removed", "10 + x10", "11 + x11", "12 + x12", "13 + x13"]);
+	// A big removal shows, also next to a small addition
+	assert.deepEqual(shows("edit", [...numbered(1, 12, "-"), "+ 1 new"]), ["1 - x1", "2 - x2", "3 - x3", "4 - x4", "⋯ 8 more removed lines", "1 + new"]);
+	assert.deepEqual(shows("edit", numbered(1, 11, "-")).slice(3, 6), ["4 - x4", "⋯ 3 more lines", "8 - x8"]);
 	assert.equal(shows("edit", numbered(2, 30, "+"), true).length, 29);
-	assert.deepEqual(shows("write", ["import os", "", "def run():", "    go()", "", "run()"]), ["3 + def run():", "4 +     go()", "6 + run()"]);
-	assert.deepEqual(shows("write", ["", "a", "", "b", "c", "d"]), ["2 + a", "4 + b", "5 + c"]);
+
+	const body = numbered(1, 9, "").map((line) => line.trim());
+	assert.deepEqual(shows("write", ["import os", "", "go()"]), ["1 + import os", "2 +", "3 + go()"]);
+	assert.deepEqual(shows("write", ["import os", "", "@cached", "def run():", "", "    go()", ...body]), ["3 + @cached", "4 + def run():", "6 +     go()", "⋯ 9 more lines"]);
+	assert.deepEqual(shows("write", [...body, "def last():", "    go()", "    stop()"]).slice(0, 2), ["⋯ 9 earlier lines", "10 + def last():"]);
+	assert.deepEqual(shows("write", ["", "type git", "", ...body]).slice(0, 2), ["2 + type git", "4 + 1 x1"]);
 	await pi.dispose();
 });
 

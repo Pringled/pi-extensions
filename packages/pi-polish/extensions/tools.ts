@@ -55,8 +55,9 @@ const FILE_TOOL_GUIDELINES: Record<string, string[]> = {
 	],
 };
 
-const MAX_DIFF_ROWS = 9;
-const DECLARATION = /^\s*(?:(?:export|default|async|public|pub) )*(?:def|class|function|func|fn|interface|struct|enum|type|impl)\s/;
+const MAX_DIFF_ROWS = 10;
+const MODIFIERS = String.raw`(?:(?:export|default|async|abstract|final|static|public|private|protected|pub(?:\(\w+\))?|unsafe) )*`;
+const DECLARATION = new RegExp(String.raw`^\s*${MODIFIERS}(?:(?:def|class|function|func|fn|interface|struct|enum|impl|trait|record)\b[^:]|type \w+.* (?:=|struct|interface)|const \w+ = (?:async )?(?:function\b|\(.*=>|\w+ =>))`);
 const BG_RESET = "\x1b[49m";
 
 type Kind = "bash" | "read" | "search" | "list" | "tools" | "mcp" | "code" | "fetch" | "start" | "status" | "kill";
@@ -433,27 +434,50 @@ function withBackground(line: string, spans: Span[], on: string, off: string): s
 /** The code of a diff line, without its sign and number. */
 const codeOf = (line: string) => /^[+\- ]\s*\d*\s(.*)$/.exec(line)?.[1] ?? line.slice(1);
 
+const count = (n: number, what: string) => `${n} ${what} line${n === 1 ? "" : "s"}`;
+
 /** What to show of a diff until it's opened: indexes of its lines, and "⋯" notes for what is left out. */
 function previewOf(lines: string[], isNew: boolean): Array<number | string> {
 	const all = lines.map((_, i) => i);
 	const hasCode = (i: number) => codeOf(lines[i]).trim() !== "";
 	if (isNew) {
+		if (lines.length <= MAX_DIFF_ROWS) return all;
 		const code = all.filter(hasCode);
-		const declared = code.findIndex((i) => DECLARATION.test(codeOf(lines[i])));
-		return code.slice(Math.max(0, Math.min(declared, code.length - 3))).slice(0, 3);
+		let start = Math.max(0, code.findIndex((i) => DECLARATION.test(codeOf(lines[i]))));
+		for (let k = 0; k < 2 && start > 0 && /^\s*(?:@|#\[)/.test(codeOf(lines[code[start - 1]])); k++) start--;
+		const shown = code.slice(Math.max(0, Math.min(start, code.length - 3))).slice(0, 3);
+		const after = lines.length - 1 - (shown.at(-1) ?? -1);
+		return after ? [...shown, `⋯ ${count(after, "more")}`] : [`⋯ ${count(shown[0], "earlier")}`, ...shown];
 	}
+
 	const isChange = (i: number) => /^[+-]/.test(lines[i] ?? "");
+	const changed = all.filter(isChange);
+	const withCode = changed.filter(hasCode);
+	const changes = withCode.length ? withCode : changed;
+	/** Marks what is left out between rows, or shows it when that takes no more room. */
+	const spaced = (rows: number[]) =>
+		rows.flatMap((row, k): Array<number | string> => {
+			const between = k ? all.slice(rows[k - 1] + 1, row).filter(hasCode) : [];
+			if (!between.length) return [row];
+			return [between.length === 1 && codeOf(lines[between[0]]).trim() !== "..." ? between[0] : "⋯", row];
+		});
 	const near = all.filter((i) => isChange(i) || ((isChange(i - 1) || isChange(i + 1)) && hasCode(i)));
-	const withContext = near.flatMap((i, k) => (k > 0 && i - near[k - 1] > 1 ? ["⋯", i] : [i]));
-	if (withContext.length <= MAX_DIFF_ROWS) return withContext;
-	// Too long: only what changed, then only the new code, and of that the start and the end
-	const changes = all.filter((i) => isChange(i) && hasCode(i));
-	if (changes.length <= MAX_DIFF_ROWS) return changes.length ? changes : withContext.slice(0, MAX_DIFF_ROWS);
-	const added = changes.filter((i) => lines[i][0] === "+");
-	const rows = added.length ? added : changes;
-	if (rows.length <= MAX_DIFF_ROWS) return rows;
-	const half = (MAX_DIFF_ROWS - 1) / 2;
-	return [...rows.slice(0, half), `⋯ ${rows.length - 2 * half} more lines`, ...rows.slice(-half)];
+	const whole = [spaced(near), spaced(changed), spaced(changes), changes].find((rows) => rows.length <= MAX_DIFF_ROWS);
+	if (whole) return whole;
+
+	const [added, removed] = ["+", "-"].map((sign) => changes.filter((i) => lines[i][0] === sign));
+	const removedCount = changed.filter((i) => lines[i][0] === "-").length;
+	if (added.length && added.length < MAX_DIFF_ROWS) {
+		// All the new code, and as much of the start of what it replaced as fits
+		const first = removed.slice(0, Math.min(4, MAX_DIFF_ROWS - 1 - added.length));
+		const note = `⋯ ${count(removedCount - first.length, first.length ? "more removed" : "removed")}`;
+		if (!first.length) return [note, ...added];
+		return [...first, ...added].sort((a, b) => a - b).flatMap((i) => (i === first.at(-1) ? [i, note] : [i]));
+	}
+	const rows = added.length ? added : removed;
+	const [from, to] = [rows[3], rows[rows.length - 4]];
+	const hidden = changed.filter((i) => i > from && i < to && lines[i][0] === lines[from][0]).length;
+	return [...rows.slice(0, 4), `⋯ ${count(hidden, "more")}${added.length && removedCount ? `, ${removedCount} removed` : ""}`, ...rows.slice(-4)];
 }
 
 class DiffView implements Component {
