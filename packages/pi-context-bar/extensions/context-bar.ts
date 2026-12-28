@@ -17,6 +17,13 @@ function track(theme: any, text: string): string {
 
 export default function (pi: ExtensionAPI) {
 	let redraw = () => {};
+	// Other extensions can add a short text here that does something when it's clicked, such as pi-outputs' count
+	const items = new Map<string, { text: string; open: () => void }>();
+	(globalThis as any)[Symbol.for("pi-context-bar.item")] = (key: string, text: string | undefined, open: () => void) => {
+		if (text) items.set(key, { text, open });
+		else items.delete(key);
+		redraw();
+	};
 	const getUsage = trackCodexUsage(pi, () => redraw());
 	pi.on("thinking_level_select", async () => redraw());
 	pi.on("session_shutdown", async () => { redraw = () => {}; });
@@ -30,14 +37,18 @@ export default function (pi: ExtensionAPI) {
 			// Where the context is on the line, for clicks
 			let from = 0;
 			let to = 0;
+			let clicks: { from: number; to: number; open: () => void }[] = [];
 			const unsub = footerData.onBranchChange(() => tui.requestRender());
 
 			return {
 				dispose: unsub,
 				invalidate() {},
 				handleMouse(event: TuiMouseEvent) {
-					if (event.type !== "click" || event.button !== "left" || event.x < from || event.x >= to) return undefined;
-					void showContext(pi, ctx);
+					if (event.type !== "click" || event.button !== "left") return undefined;
+					const item = clicks.find((item) => event.x >= item.from && event.x < item.to);
+					if (item) item.open();
+					else if (event.x >= from && event.x < to) void showContext(pi, ctx);
+					else return undefined;
 					return { handled: true };
 				},
 				render(width: number): string[] {
@@ -105,7 +116,14 @@ export default function (pi: ExtensionAPI) {
 					while (dropped < DROPS.length && visibleWidth(line(dropped, MIN_BAR_WIDTH)) > width) dropped++;
 					const spare = Math.max(0, width - visibleWidth(line(dropped, MIN_BAR_WIDTH)));
 					let out = line(dropped, Math.min(BAR_WIDTH, MIN_BAR_WIDTH + spare));
-					// Statuses only show when they fit whole
+					// These and the statuses only show when they fit whole
+					clicks = [];
+					for (const { text, open } of items.values()) {
+						const start = visibleWidth(out + sep);
+						if (start + visibleWidth(text) > width) break;
+						out += sep + theme.fg("muted", text);
+						clicks.push({ from: start, to: start + visibleWidth(text), open });
+					}
 					for (const status of statuses) {
 						if (visibleWidth(out + sep + status) > width) break;
 						out += sep + status;
