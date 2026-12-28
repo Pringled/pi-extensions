@@ -59,6 +59,7 @@ const FILE_TOOL_GUIDELINES: Record<string, string[]> = {
 const DIFF_ROWS = 12;
 const MAX_DIFF_ROWS = 15;
 const MIN_PLACE_ROWS = 6;
+const SMALL_EDIT = 6;
 const MAX_FILE_ROWS = 10;
 const NEW_FILE_ROWS = 3;
 const MAX_FILE_NAMES = 6;
@@ -499,6 +500,15 @@ function scopeAbove(code: string[], indent: number, headings: boolean): number {
 	return -1;
 }
 
+/** Pi gives unchanged lines their old number, which seems to run backward after an added line. */
+function withNewNumbers(diff: string[]): string[] {
+	let offset = 0;
+	return diff.map((line) => {
+		offset += line[0] === "+" ? 1 : line[0] === "-" ? -1 : 0;
+		return line.replace(/^ (\s*\d+)/, (_, n: string) => ` ${String(Number(n) + offset).padStart(n.length)}`);
+	});
+}
+
 /**
  * What an edit shows until it's opened: each changed place under a line that says where it is, with an empty row
  * between places. `file` is the file after the edit, to find a function that starts above the diff's own lines.
@@ -508,11 +518,11 @@ function previewOfEdit(diff: string[], path: string, file: string[] | undefined)
 	const codeOnly = diff.some((line) => isChange(line) && hasCode(line));
 	const matters = (line: string) => isChange(line) && (!codeOnly || hasCode(line));
 
-	// Unchanged lines have their old number, so count along for the new one
-	let offset = 0;
+	// A removed line has its old number, and stands where the next new one is
+	let next: number | undefined;
 	const newNumber = diff.map((line) => {
-		const n = Number(/^.\s*(\d+)/.exec(line)?.[1]) + (line[0] === "+" ? 0 : offset);
-		offset += line[0] === "+" ? 1 : line[0] === "-" ? -1 : 0;
+		const n = line[0] === "-" && next !== undefined ? next : Number(/^.\s*(\d+)/.exec(line)?.[1]);
+		next = line[0] === "-" ? n : n + 1;
 		return n;
 	});
 	// The file may have changed again since the edit
@@ -545,7 +555,7 @@ function previewOfEdit(diff: string[], path: string, file: string[] | undefined)
 		while (start > 0 && !isSkip(diff[start - 1])) start--;
 		const code = codeOf(diff[first]);
 		landmarks.push(undefined);
-		const own = place.filter((i) => diff[i][0] === "+").map((i) => newNumber[i]);
+		const own = place.filter((i) => diff[i][0] !== "-").map((i) => newNumber[i]);
 		// A change that starts with a function or heading says where it is itself
 		if (headings ? HEADING.test(code) && current?.[newNumber[first] - 1] !== "" : DECLARATION.test(code) || /^\s*(?:@|#\[)/.test(code)) {
 			own.forEach((n) => named.add(n));
@@ -562,9 +572,8 @@ function previewOfEdit(diff: string[], path: string, file: string[] | undefined)
 		[scope, ...own].forEach((n) => named.add(n));
 		if (isNewScope && near === undefined) {
 			copyTo(start);
-			const shift = diff.reduce((n, line, i) => (newNumber[i] > scope ? n : n + (line[0] === "+" ? 1 : line[0] === "-" ? -1 : 0)), 0);
 			const width = (/^.(\s*\d+)/.exec(diff[first])?.[1] ?? "").length;
-			landmarks[landmarks.length - 1] = lines.push(` ${String(scope - shift).padStart(width)} ${current![scope - 1]}`) - 1;
+			landmarks[landmarks.length - 1] = lines.push(` ${String(scope).padStart(width)} ${current![scope - 1]}`) - 1;
 			continue;
 		}
 		const before = above.filter((i) => diff[i][0] === " " && (hasCode(diff[i]) || indent === 0)).at(-1);
@@ -574,26 +583,48 @@ function previewOfEdit(diff: string[], path: string, file: string[] | undefined)
 	}
 	copyTo(diff.length);
 
-	const rows: Array<number | string> = [];
-	let shown = 0;
-	for (const place of places) {
-		const landmark = landmarks[shown];
-		const start = landmark === undefined ? [] : [landmark];
-		const gap = rows.length ? 1 : 0;
-		// With its empty lines if there's room, since they keep two new functions apart
-		const spaced = [...start, ...range(at[place[0]], at[place.at(-1)!] + 1)];
-		const whole = rows.length + gap + spaced.length <= DIFF_ROWS ? spaced : [...start, ...place.map((i) => at[i])];
-		const fits = rows.length < DIFF_ROWS && rows.length + gap + whole.length <= MAX_DIFF_ROWS;
-		const room = DIFF_ROWS - rows.length - gap;
-		if (!fits && room < MIN_PLACE_ROWS) break;
-		if (gap) rows.push("");
-		rows.push(...(fits ? whole : startAndEnd(lines, whole, room)));
-		shown++;
-		if (!fits) break;
+	const rowsOf = (places: number[][]): { rows: Array<number | string>; isWhole: boolean } => {
+		const rows: Array<number | string> = [];
+		let shown = 0;
+		let isWhole = true;
+		for (const place of places) {
+			const landmark = landmarks[shown];
+			const start = landmark === undefined || place.some((i) => at[i] === landmark) ? [] : [landmark];
+			const gap = rows.length ? 1 : 0;
+			// With its empty lines if there's room, since they keep two new functions apart
+			const spaced = [...start, ...range(at[place[0]], at[place.at(-1)!] + 1)];
+			const whole = rows.length + gap + spaced.length <= DIFF_ROWS ? spaced : [...start, ...place.map((i) => at[i])];
+			isWhole = rows.length < DIFF_ROWS && rows.length + gap + whole.length <= MAX_DIFF_ROWS;
+			const room = DIFF_ROWS - rows.length - gap;
+			if (!isWhole && room < MIN_PLACE_ROWS) break;
+			if (gap) rows.push("");
+			rows.push(...(isWhole ? whole : startAndEnd(lines, whole, room)));
+			shown++;
+			if (!isWhole) break;
+		}
+		const more = places.slice(shown);
+		if (more.length) rows.push(`⋯ ${more.length} more ${more.length === 1 ? "place" : "places"}${signCounts(more.flat().map((i) => diff[i]))}`);
+		return { rows, isWhole };
+	};
+
+	// A small edit also shows the code around its changes, unless that hides one of them
+	if (!headings && places.flat().filter((i) => matters(diff[i])).length <= SMALL_EDIT) {
+		const around = rowsOf(places.map((place) => withCodeAround(diff, place, places.length === 1 ? 2 : 1)));
+		if (around.isWhole) return { lines, rows: around.rows };
 	}
-	const more = places.slice(shown);
-	if (more.length) rows.push(`⋯ ${more.length} more ${more.length === 1 ? "place" : "places"}${signCounts(more.flat().map((i) => diff[i]))}`);
-	return { lines, rows };
+	return { lines, rows: rowsOf(places).rows };
+}
+
+/** A changed place with up to `most` lines on each side, from the line that opens its block to the block's end. */
+function withCodeAround(diff: string[], place: number[], most: number): number[] {
+	const indent = (i: number) => (diff[i]?.[0] === " " && !isSkip(diff[i]) && hasCode(diff[i]) ? indentOf(codeOf(diff[i])) : -1);
+	const own = Math.min(...place.filter((i) => hasCode(diff[i])).map((i) => indentOf(codeOf(diff[i]))));
+	// Outside a function, the lines around it say little
+	if (!own || own === Infinity) return place;
+	const [before, after]: number[][] = [[], []];
+	for (let i = place[0] - 1; before.length < most && indent(i) >= 0 && (!before.length || indent(i + 1) >= own); i--) before.unshift(i);
+	for (let i = place.at(-1)! + 1; after.length < most && indent(i) >= own && !DECLARATION.test(codeOf(diff[i])); i++) after.push(i);
+	return [...before, ...place, ...after];
 }
 
 const signCounts = (lines: string[]) =>
@@ -1054,7 +1085,7 @@ export default async function (pi: ExtensionAPI) {
 		grep: groupedTool("grep"),
 		find: groupedTool("find"),
 		ls: groupedTool("ls"),
-		edit: fileTool("Editing", "Edited", (result) => String(result.details?.diff ?? "").split("\n").filter(Boolean)),
+		edit: fileTool("Editing", "Edited", (result) => withNewNumbers(String(result.details?.diff ?? "").split("\n").filter(Boolean))),
 		write: fileTool("Writing", "Wrote", (_result, args) => {
 			const lines = String(args?.content ?? "").replace(/\n$/, "").split("\n");
 			const width = String(lines.length).length;

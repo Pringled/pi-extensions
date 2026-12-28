@@ -147,24 +147,28 @@ test("an edit shows each place it changed under the function it's in, and says w
 		"  5 def load(path):", "  6     rows = read(path)", "- 7     return rows", "+ 8     return rows or []", "  8 ", "   ...",
 		" 20     b = 2", " 21     c = 3", "+23     check(c)", " 22     d = 4", " 23     e = 5", " 24     f = 6", "+28     check(f)",
 	];
-	const shown = ["+4 -1", "1   import csv", "2 + import sys", "", "5   def load(path):", "7 -     return rows", "8 +     return rows or []", ""];
-	assert.deepEqual(shows("edit", places), [...shown, "21       c = 3", "23 +     check(c)", "", "24       f = 6", "28 +     check(f)"]);
-	// A function that starts above the diff's own lines comes from the file, as long as that still matches
+	const shown = ["+4 -1", "1   import csv", "2 + import sys", "", "6   def load(path):", "7       rows = read(path)", "7 -     return rows", "8 +     return rows or []", ""];
+	assert.deepEqual(shows("edit", places), [...shown, "22       c = 3", "23 +     check(c)", "24       d = 4", "", "26       f = 6", "28 +     check(f)"]);
+	// A function that starts above the diff's own lines comes from the file, as long as that still matches. With one more
+	// row, the code around the changes would hide the last one, so it's left out
 	const file = ["import csv", "import sys", "", "", "", "def load(path):", "    rows = read(path)", "    return rows or []", "", ...Array(6).fill(""), "def report(", "    path,", "):", "    # Totals", "    a = 1", "    b = 2", "    c = 3", "    check(c)", "    d = 4", "    e = 5", "    f = 6", "", "    check(f)"];
 	const matching = places.map((line) => ({ " 20     b = 2": " 20     b = 2", "+28     check(f)": "+27     check(f)" })[line] ?? line);
 	file.splice(26, 1);
 	writeFileSync(join(pi.cwd, "a.py"), file.join("\n"));
-	assert.deepEqual(shows("edit", matching), [...shown, "15   def report(", "23 +     check(c)", "", "24       f = 6", "27 +     check(f)"]);
+	assert.deepEqual(shows("edit", matching), [...shown.filter((line) => !line.includes("read(")), "16   def report(", "23 +     check(c)", "", "26       f = 6", "27 +     check(f)"]);
 	writeFileSync(join(pi.cwd, "a.py"), "");
+	// The code around a small change stops where its block does
+	const branch = [" 1 def a(x):", " 2     if x:", " 3         b = 1", "-4         return b", "+4         return x", " 5     if y:", " 6         c = 2"];
+	assert.deepEqual(shows("edit", branch).slice(1).map((line) => line.slice(0, 3).trim()), ["1", "2", "3", "4 -", "4 +"]);
 	// Changes close together are one place, a new function names itself, and Markdown has headings
-	assert.deepEqual(shows("edit", [" 1 a", "+ 2 b", " 2 ", "+ 4 c"]), ["+2", "1   a", "2 + b", "2", "4 + c"]);
+	assert.deepEqual(shows("edit", [" 1 a", "+ 2 b", " 2 ", "+ 4 c"]), ["+2", "1   a", "2 + b", "3", "4 + c"]);
 	assert.deepEqual(shows("edit", [" 1 a", "+ 2 def b():", "+ 3     pass"]), ["+2", "2 + def b():", "3 +     pass"]);
 	assert.deepEqual(shows("edit", ["+ 1 def b():", "+ 2     pass", "+ 3 ", "+ 4 c = 1"]), ["+4", "1 + def b():", "2 +     pass", "3 +", "4 + c = 1"]);
 	// A function's name isn't repeated
 	assert.deepEqual(shows("edit", ["- 1 def b():", "+ 1 def b(x):", "  2     a = 1", "  3     b = 2", "  4     c = 3", "+ 5     d = x"]).slice(3), ["", "4       c = 3", "5 +     d = x"]);
 	assert.deepEqual(shows("edit", [" 1 # A", " 2 b", "- 3 c", "+ 3 d"], false, "a.md"), ["+1 -1", "1   # A", "3 - c", "3 + d"]);
 
-	assert.deepEqual(shows("edit", ["  5     async save(x) {", "  6         a", "  7         b", "- 8         c", "+ 8         d"]).slice(1, 3), ["5       async save(x) {", "8 -         c"]);
+	assert.deepEqual(shows("edit", ["  5     async save(x) {", "  6         a", "  7         b", "- 8         c", "+ 8         d"]).slice(1, 3), ["5       async save(x) {", "6           a"]);
 	writeFileSync(join(pi.cwd, "a.md"), "## A\n```sh\n# new\n```\n");
 	assert.deepEqual(shows("edit", [" 1 ## A", " 2 ```sh", "-3 # old", "+3 # new", " 4 ```"], false, "a.md").slice(1), ["1   ## A", "3 - # old", "3 + # new"]);
 	// The end of a removed function keeps its name too
