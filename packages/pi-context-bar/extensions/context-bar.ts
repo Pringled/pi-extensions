@@ -49,9 +49,10 @@ export default function (pi: ExtensionAPI) {
 					}
 
 					const contextUsage = ctx.getContextUsage();
+					// Unknown right after a compaction, until the next reply
+					const unknown = contextUsage?.tokens === null;
 					const used = contextUsage?.tokens ?? 0;
 					const contextWindow = contextUsage?.contextWindow ?? ctx.model?.contextWindow ?? 0;
-					// percent is null when the token count is unknown, e.g. right after compaction
 					const pctUsed = Math.min(100, Math.max(0, contextUsage?.percent ?? (contextWindow > 0 ? (used / contextWindow) * 100 : 0)));
 					const barColor = pctUsed >= 80 ? "error" : pctUsed >= 50 ? "warning" : "success";
 					// The same line as pi-tasklist's progress, with at least one step once anything is used
@@ -79,8 +80,8 @@ export default function (pi: ExtensionAPI) {
 						const has = (part: (typeof DROPS)[number]) => DROPS.indexOf(part) >= dropped;
 						const context = [
 							has("bar") && (has("label") ? theme.fg("muted", "Context ") : "") + bar(barSize),
-							has("tokens") && theme.fg("mdCode", `${fmtTokens(used)}/${fmtTokens(contextWindow)}`),
-							theme.fg(barColor, has("tokens") ? `(${percent(pctUsed)})` : percent(pctUsed)),
+							has("tokens") && theme.fg(unknown ? "muted" : "mdCode", `${unknown ? "?" : fmtTokens(used)}/${fmtTokens(contextWindow)}`),
+							unknown ? !has("tokens") && theme.fg("muted", "?") : theme.fg(barColor, has("tokens") ? `(${percent(pctUsed)})` : percent(pctUsed)),
 						];
 						// A limit that is nearly reached always stays
 						const limits = (usage ?? []).filter((window, i) => window.used_percent >= 80 || has(i ? "weekly" : "usage"));

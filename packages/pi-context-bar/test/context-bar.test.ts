@@ -109,7 +109,7 @@ test("a click on the context shows what fills it, adding up to what the model co
 	const contextAt = () => plain(pi.ui.footer.render(120))[0].indexOf("Context");
 	// Before the first message there's no count yet
 	click(contextAt());
-	assert.match(plain(pi.ui.open!.component.render(100)).join("\n"), /about [1-9][\s\S]*Instructions +\d+k? +100%/);
+	assert.match(plain(pi.ui.open!.component.render(100)).join("\n"), /about [1-9][\s\S]*Instructions +[\d.]+k? +100%/);
 	click(contextAt());
 	await pi.session.prompt("count");
 	const x = contextAt();
@@ -118,15 +118,18 @@ test("a click on the context shows what fills it, adding up to what the model co
 	const { component } = pi.ui.open!;
 	const show = (width = 100) => plain(component.render(width));
 	const tokens = (text: string) => Number.parseFloat(text) * (text.endsWith("k") ? 1000 : 1);
-	const sizes = show().flatMap((line) => /● .*? {2,}(\d+k?) /.exec(line)?.[1] ?? []).map(tokens);
-	const total = tokens(/Context {2}(\d+k?) of/.exec(show()[0])![1]);
-	assert.ok(sizes.length > 3 && Math.abs(sizes.reduce((sum, size) => sum + size, 0) - total) < 1500, `${sizes} of ${total}`);
+	const sizes = show().flatMap((line) => /● .*? {2,}([\d.]+k?) /.exec(line)?.[1] ?? []).map(tokens);
+	const total = tokens(/Context {2}([\d.]+k?) of/.exec(show()[0])![1]);
+	assert.ok(sizes.length > 3 && Math.abs(sizes.reduce((sum, size) => sum + size, 0) - total) < 500, `${sizes} of ${total}`);
 	assert.match(show().join("\n"), /Files changed .*\n/);
 
 	const row = show().findIndex((line) => line.includes("Commands"));
 	component.handleMouse({ type: "click", button: "left", x: 5, y: row });
 	assert.match(show()[row + 1], /\$ seq 1 3000/);
-	for (let width = 12; width < 160; width++) for (const line of component.render(width)) assert.ok(visibleWidth(line) <= width, `${width}: ${line}`);
+	for (let width = 12; width < 160; width++) {
+		for (const line of component.render(width)) assert.ok(visibleWidth(line) <= width, `${width}: ${line}`);
+		assert.match(show(width)[0], /^╭.*╮$/);
+	}
 	// A second click on the bar closes the card
 	click(x);
 	assert.equal(pi.ui.open, undefined);

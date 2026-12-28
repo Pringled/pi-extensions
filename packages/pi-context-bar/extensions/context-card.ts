@@ -1,6 +1,7 @@
 import { homedir } from "node:os";
 import { buildSessionContext, estimateTokens, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { colorToOkhsl, foregroundAnsi, Key, matchesKey, okhslColor, stripTerminalSequences, truncateToWidth, type TuiMouseEvent, visibleWidth } from "@earendil-works/pi-tui";
+import { colorToOkhsl, foregroundAnsi, Key, matchesKey, okhslColor, sliceByColumn, stripTerminalSequences, truncateToWidth, type TuiMouseEvent, visibleWidth } from "@earendil-works/pi-tui";
+import { percent } from "./codex.ts";
 
 // The biggest items of a group, shown when it's opened
 const ITEMS = 8;
@@ -19,6 +20,9 @@ export function fmtTokens(n: number): string {
 
 /** A name on one line, whatever is in it. */
 const oneLine = (text: string) => stripTerminalSequences(text).replace(/[\s\x00-\x1f\x7f]+/g, " ");
+
+/** With a decimal for small numbers, so the parts visibly add up. */
+const precise = (n: number) => (n >= 1000 && n < 9950 ? `${Number((n / 1000).toFixed(1))}k` : fmtTokens(n));
 
 /** The part of a command that says what it does: without comments, and without a cd, mkdir or variables before it. */
 function mainCommand(command: string): string {
@@ -96,7 +100,7 @@ function contextGroups(pi: ExtensionAPI, ctx: ExtensionContext, used: number | n
 /** A name that fits, without its start for a path, since the end says which file it is. */
 function fit(name: string, width: number): string {
 	if (visibleWidth(name) <= width || name.startsWith("$") || !name.includes("/")) return stripTerminalSequences(truncateToWidth(name, width, "…"));
-	return `…${name.slice(1 - width)}`;
+	return `…${sliceByColumn(name, visibleWidth(name) - width + 1, width - 1, true)}`;
 }
 
 let close: (() => void) | undefined;
@@ -107,24 +111,30 @@ export async function showContext(pi: ExtensionAPI, ctx: ExtensionContext) {
 	if (close) return close();
 	if (!ctx.hasUI) return;
 	await ctx.ui.custom<void>((tui, theme: any, _kb, done) => {
-		const usage = ctx.getContextUsage();
-		const groups = contextGroups(pi, ctx, usage?.tokens);
-		const used = usage?.tokens || groups.reduce((sum, group) => sum + group.tokens, 0);
-		const window = usage?.contextWindow ?? ctx.model?.contextWindow ?? 0;
+		const read = () => {
+			const usage = ctx.getContextUsage();
+			// A count that is too small for all the parts leaves none of them, so it's no better than having no count
+			const scaled = usage?.tokens ? contextGroups(pi, ctx, usage.tokens) : [];
+			const counted = scaled.length > 0;
+			const groups = counted ? scaled : contextGroups(pi, ctx, undefined);
+			const used = (counted && usage?.tokens) || groups.reduce((sum, group) => sum + group.tokens, 0);
+			return { groups, used, counted, window: usage?.contextWindow ?? ctx.model?.contextWindow ?? 0, leaf: ctx.sessionManager.getLeafId() };
+		};
+		let now = read();
 		let at = 0;
 		let open = -1;
 		// The group on each row of the card
 		let rows: (number | undefined)[] = [];
 		// Thinking has nothing more to show
-		const opens = (group: number) => groups[group].name !== "Thinking";
+		const opens = (group: number) => now.groups[group].name !== "Thinking";
 		const toggle = (group: number) => {
 			at = group;
 			open = open === group || !opens(group) ? -1 : group;
 			tui.requestRender();
 		};
 		const move = (delta: number) => {
-			at = Math.max(0, Math.min(groups.length - 1, at + delta));
-			if (open >= 0 && opens(at)) open = at;
+			at = Math.max(0, Math.min(now.groups.length - 1, at + delta));
+			if (open >= 0) open = opens(at) ? at : -1;
 			tui.requestRender();
 		};
 		close = () => done();
@@ -149,6 +159,15 @@ export async function showContext(pi: ExtensionAPI, ctx: ExtensionContext) {
 				return { handled: true };
 			},
 			render(width: number) {
+				// Pi can go on while the card is open
+				if (now.leaf !== ctx.sessionManager.getLeafId()) {
+					const { name } = now.groups[at];
+					now = read();
+					const same = now.groups.findIndex((group) => group.name === name);
+					if (open >= 0) open = same;
+					at = Math.max(0, same);
+				}
+				const { groups, used, window } = now;
 				const inner = width - 4;
 				const frame = (text: string) => theme.fg("border", text);
 				const row = (line: string) => frame("│ ") + truncateToWidth(line, inner, "…") + "\x1b[0m" + " ".repeat(Math.max(0, inner - visibleWidth(line))) + frame(" │");
@@ -162,12 +181,14 @@ export async function showContext(pi: ExtensionAPI, ctx: ExtensionContext) {
 				const label = Math.max(...groups.map((group) => group.name.length));
 				// The whole window in one bar, with the room that's left
 				const size = Math.max(1, inner - 2);
+				const filled = Math.max(1, Math.round((used / Math.max(window, used)) * size));
+				const total = groups.reduce((sum, group) => sum + group.tokens, 0);
 				let bar = "";
 				let cells = 0;
 				let sum = 0;
 				for (const group of groups) {
 					sum += group.tokens;
-					const end = Math.min(size, Math.max(cells + 1, Math.round((sum / Math.max(window, used)) * size)));
+					const end = Math.round((sum / total) * filled);
 					bar += paint(group, "━".repeat(end - cells));
 					cells = end;
 				}
@@ -182,27 +203,32 @@ export async function showContext(pi: ExtensionAPI, ctx: ExtensionContext) {
 				for (const line of [...gap, ` ${bar}${theme.fg("borderMuted", "─".repeat(size - cells))}`, ...gap]) put(line);
 				const most = Math.max(1, Math.min(ITEMS, tui.terminal.rows - groups.length - 9 - 3 * gap.length));
 				// Under the names above, where there's room
-				const indent = " ".repeat(inner > 90 ? label + 6 : 4);
+				const indent = " ".repeat(inner > label + 52 ? label + 6 : 4);
 				groups.forEach((group, i) => {
 					const mark = i === at ? theme.fg("accent", open === i ? "▾ " : opens(i) ? "▸ " : "→ ") : "  ";
-					const start = `${mark}${paint(group, "●")} ${pad(i === at ? theme.bold(group.name) : group.name, label)}  ${fmtTokens(group.tokens).padStart(5)}${share(group.tokens)}`;
+					const start = `${mark}${paint(group, "●")} ${pad(i === at ? theme.bold(theme.fg("accent", group.name)) : group.name, label)}  ${precise(group.tokens).padStart(5)}${share(group.tokens)}`;
 					const [biggest] = group.items;
-					const tokens = ` · ${fmtTokens(biggest.tokens)}`;
+					const tokens = ` · ${precise(biggest.tokens)}`;
 					const room = inner - visibleWidth(start) - 4 - tokens.length;
 					put(open !== i && opens(i) && room > 12 ? `${start}    ${theme.fg("dim", `${fit(biggest.name, room)}${tokens}`)}` : start, i);
 					if (open !== i) return;
 					for (const item of group.items.slice(0, most)) {
 						const times = item.times > 1 ? ` · ${item.times}×` : "";
-						const size = `${indent}${theme.fg("muted", fmtTokens(item.tokens).padStart(5))}${share(item.tokens)}    `;
+						const size = `${indent}${theme.fg("muted", precise(item.tokens).padStart(5))}${share(item.tokens)}    `;
 						put(`${size}${theme.fg("muted", fit(item.name, Math.max(8, inner - visibleWidth(size) - times.length)))}${theme.fg("dim", times)}`, i);
 					}
 					if (group.items.length > most) put(theme.fg("dim", `${indent}${" ".repeat(inner < 40 ? 9 : 15)}${group.items.length - most} more`), i);
 				});
-				const percent = window && inner > 40 ? ` (${Math.round((used / window) * 100)}%)` : "";
-				const head = ` ${theme.bold(theme.fg("toolTitle", "Context"))}  ${theme.fg("dim", `${usage?.tokens ? "" : "about "}${fmtTokens(used)} of ${fmtTokens(window)}${percent}`)} `;
-				const hint = theme.fg("muted", inner < 40 ? "" : inner < 60 ? " esc to close " : " enter show biggest · esc close ");
+				const portion = window ? (used / window) * 100 : 0;
+				const name = ` ${theme.bold(theme.fg("toolTitle", "Context"))} `;
+				const amount = theme.fg("muted", ` ${now.counted ? "" : "about "}${precise(used)} of ${fmtTokens(window)} `);
+				const full = !window ? "" : theme.fg(portion >= 80 ? "error" : portion >= 50 ? "warning" : "muted", `(${percent(portion)}) `);
+				const enter = opens(at) ? `enter ${open === at ? "collapse" : "expand"} · ` : "";
+				const hints = [` ↑↓ select · ${enter}esc close `, ` ${enter}esc close `, " esc close ", ""];
+				// What fits, and the corners always do
+				const [head, hint] = [...hints.map((hint) => [name + amount + full, hint]), [name + amount, ""], [name, ""]].find(([head, hint]) => visibleWidth(head + hint) < width - 4) ?? ["", ""];
 				return [
-					frame("╭─") + head + frame("─".repeat(Math.max(1, width - 4 - visibleWidth(head) - visibleWidth(hint)))) + hint + frame("─╮"),
+					frame("╭─") + head + frame("─".repeat(Math.max(1, width - 4 - visibleWidth(head) - visibleWidth(hint)))) + theme.fg("dim", hint) + frame("─╮"),
 					...lines,
 					...gap.map(row),
 					frame(`╰${"─".repeat(Math.max(0, width - 2))}╯`),
