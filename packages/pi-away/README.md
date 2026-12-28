@@ -1,6 +1,6 @@
 # pi-away
 
-A one-line recap of where things stand when you come back to [Pi](https://pi.dev). Start a long task, walk away, and find this above the input when you're back:
+A one-line recap of where things stand when you come back to [Pi](https://pi.dev). Start a long task, walk away, and find this at the end of the conversation when you're back:
 
 ```
   Recap  Fixed the off-by-one bug in stats.py's mean() and added median() with tests; all 4 tests pass. Still to decide: how empty lists should be handled.
@@ -17,7 +17,7 @@ pi install npm:pi-away
 
 ## Usage
 
-- Three minutes after Pi finishes, the recap is written in the background, so it's ready whenever you come back. It goes away when you send your next message.
+- Three minutes after Pi finishes, the recap is written in the background, so it's ready whenever you come back.
 - `/recap` writes one right away, for example in a session you just resumed.
 
 Short sessions, under three messages, don't get an automatic recap.
