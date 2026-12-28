@@ -66,7 +66,7 @@ test("files made by Pi, commands and background jobs are listed, and the project
 	await new Promise((resolve) => setTimeout(resolve, 1100));
 	await pi.session.prompt("go on");
 	assert.equal(readFileSync(join(pi.cwd, "notes.md"), "utf8"), "new");
-	// Each run that made something leaves a line in the conversation, and a click on it opens the list
+	// Each run that made something leaves a line in the conversation, and a click on it opens the list or closes it
 	const made: any[] = pi.session.sessionManager.getBranch().filter((entry: any) => entry.customType === "artifacts-made");
 	const lines = made.map((entry) => pi.session.extensionRunner.getEntryRenderer("artifacts-made")!(entry, { expanded: false } as any, theme) as any);
 	assert.deepEqual(plain(lines[0].render(80)), ["  Artifacts  loss.svg, report.html · alt+a"]);
@@ -77,7 +77,8 @@ test("files made by Pi, commands and background jobs are listed, and the project
 	assert.match(plain(lines[1].render(30))[0], /^ {2}Artifacts {2}\d+ files · alt\+a$/);
 	lines[0].handleMouse({ type: "click", button: "left" });
 	await until(() => pi.ui.open);
-	pi.ui.open!.component.handleInput("\x1b");
+	lines[0].handleMouse({ type: "click", button: "left" });
+	await until(() => !pi.ui.open);
 	const { rows, component } = await open(pi);
 	assert.equal(rows().filter((row) => /plots\/\d+\.png/.test(row)).length, 10);
 	const others = rows().filter((row) => !row.includes(".png"));
