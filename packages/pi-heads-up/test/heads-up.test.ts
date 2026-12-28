@@ -1,19 +1,24 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { fauxAssistantMessage, fauxToolCall, startPi, until } from "../../../test/harness.mts";
+import { fauxAssistantMessage, fauxToolCall, plain, startPi, theme, until } from "../../../test/harness.mts";
 
 const extensions = ["packages/pi-heads-up/extensions/heads-up.ts"];
+/** The lines of the heads-up in the conversation, if there is one. */
+function headsUp(pi: Awaited<ReturnType<typeof startPi>>) {
+	const entry: any = pi.session.sessionManager.getBranch().find((e: any) => e.customType === "heads-up");
+	return entry && plain(pi.session.extensionRunner.getEntryRenderer("heads-up")!(entry, { expanded: false } as any, theme)!.render(100));
+}
 const threeCalls = fauxAssistantMessage([1, 2, 3].map((n) => fauxToolCall("bash", { command: `echo ${n}` })));
 
-for (const [reply, shown] of [["The tests weren't run.", ["  Heads-up  The tests weren't run.", ""]], ["NONE", undefined]] as const) {
+for (const [reply, shown] of [["The tests weren't run.", ["  Heads-up  The tests weren't run."]], ["NONE", undefined]] as const) {
 	test(`after real work, a heads-up reply of "${reply}" ${shown ? "shows under the reply" : "shows nothing"}`, async () => {
 		const pi = await startPi({ extensions, replies: [threeCalls, fauxAssistantMessage("All done."), fauxAssistantMessage(reply)] });
 		await pi.session.prompt("do it");
 		await until(() => pi.faux.getPendingResponseCount() === 0);
-		if (shown) assert.deepEqual(await until(() => pi.ui.widget("heads-up")), shown);
+		if (shown) assert.deepEqual(await until(() => headsUp(pi)), shown);
 		else {
 			await new Promise((r) => setTimeout(r, 50));
-			assert.equal(pi.ui.widget("heads-up"), undefined);
+			assert.equal(headsUp(pi), undefined);
 		}
 		await pi.dispose();
 	});
@@ -54,6 +59,6 @@ test('with "send" on, the note goes to Pi as a message, and its answer to the no
 	const prompts = pi.session.messages.filter((m: any) => m.role === "user").map((m: any) => JSON.stringify(m.content));
 	assert.match(prompts[1], /✦ heads-up: The tests weren't run\./);
 	assert.equal(pi.faux.getPendingResponseCount(), 1);
-	assert.equal(pi.ui.widget("heads-up"), undefined);
+	assert.equal(headsUp(pi), undefined);
 	await pi.dispose();
 });
