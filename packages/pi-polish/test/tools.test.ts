@@ -164,10 +164,35 @@ test("an edit shows each place it changed under the function it's in, and says w
 	assert.deepEqual(shows("edit", ["- 1 def b():", "+ 1 def b(x):", "  2     a = 1", "  3     b = 2", "  4     c = 3", "+ 5     d = x"]).slice(3), ["", "4       c = 3", "5 +     d = x"]);
 	assert.deepEqual(shows("edit", [" 1 # A", " 2 b", "- 3 c", "+ 3 d"], false, "a.md"), ["+1 -1", "1   # A", "3 - c", "3 + d"]);
 
+	assert.deepEqual(shows("edit", ["  5     async save(x) {", "  6         a", "  7         b", "- 8         c", "+ 8         d"]).slice(1, 3), ["5       async save(x) {", "8 -         c"]);
+	writeFileSync(join(pi.cwd, "a.md"), "## A\n```sh\n# new\n```\n");
+	assert.deepEqual(shows("edit", [" 1 ## A", " 2 ```sh", "-3 # old", "+3 # new", " 4 ```"], false, "a.md").slice(1), ["1   ## A", "3 - # old", "3 + # new"]);
+	// The end of a removed function keeps its name too
+	assert.deepEqual(shows("edit", [...numbered(1, 12, "-"), "-13 function b() {", ...numbered(14, 18, "-", "    y"), "-19 }"]).slice(-5), ["⋯ 5 lines", "13 - function b() {", "⋯ 4 lines", "18 -     y18", "19 - }"]);
+
+	assert.deepEqual(shows("edit", ["-1 ", "+1 "].map((sign, i) => `${sign}${"word ".repeat(13)}${i}`)).slice(1).map((line) => line.includes("…")), [false, false]);
+	const json = ["-1 ", "+1 "].map((sign, i) => `${sign}{"k":"${"abc123".repeat(40)}${i}","z":1}`);
+	assert.deepEqual(shows("edit", json).slice(1).map((line) => line.slice(-9)), ['30","z":1}', '31","z":1}'].map((end) => end.slice(-9)));
+
+	// Every removed function is named, and lines left out are always marked
+	const gone = ["a", "b", "c"].flatMap((name, i) => [`-${10 + i * 10} def ${name}():`, ...numbered(11 + i * 10, 18 + i * 10, "-", "    y")]);
+	assert.deepEqual(shows("edit", gone).slice(1).filter((line) => /def|⋯/.test(line)), ["10 - def a():", "⋯ 4 lines", "20 - def b():", "⋯ 8 lines", "30 - def c():", "⋯ 6 lines"]);
+	assert.deepEqual(shows("edit", ["+ 1 a", "  1 b", ...numbered(2, 30, "-")]).at(-1), "⋯ 20 lines");
+	assert.equal(shows("edit", [...numbered(1, 9, "+"), "  1 b", ...numbered(2, 9, "-"), ...numbered(11, 30, "+")]).find((line) => /^⋯.*-/.test(line)), "⋯ 24 lines +18 -6");
+
+	// A line added before a changed one doesn't hide which words changed
+	const rows = pi.runner.resolveToolRenderers("edit", () => undefined)!.renderResult!({ content: [], details: { diff: "-1 def b(x):\n+1 @cached\n+2 def b(x, y):" } } as any, { expanded: false, isPartial: false }, theme, { args: {}, state: {} } as any).render(80);
+	assert.deepEqual(rows.map((line) => new Set(line.match(/\x1b\[48;[\d;]*m/g)).size), [1, 1, 2]);
+
+	// A long line starts at its changed words, and wraps once it's opened
+	const long = ["-1 ", "+1 "].map((sign, i) => `${sign}${"word ".repeat(30)}was ${i} here`);
+	assert.deepEqual(shows("edit", long).slice(1).map((line) => /^1 . …word .* was \d here$/.test(line)), [true, true]);
+	assert.deepEqual(shows("edit", long, true).slice(1).map((line) => line.includes("…")), Array(6).fill(false));
+
 	// A long place shows its old and new start and the end of its new code, and later places are counted
 	assert.equal(shows("edit", numbered(1, 15, "+")).length, 16);
 	assert.deepEqual(shows("edit", [...numbered(1, 8, "-", "old"), ...numbered(1, 9, "+"), "+10 ", " 9 ", "10 ".padStart(4), " 11 ", "+14 y"]), [
-		"+11 -8  ⋯ hidden +2 -6", "1 - old1", "2 - old2", "⋯ 6 lines", "1 + x1", "2 + x2", "3 + x3", "4 + x4", "5 + x5", "6 + x6", "7 + x7", "8 + x8", "9 + x9", "⋯ 1 more place",
+		"+11 -8", "1 - old1", "2 - old2", "⋯ 6 lines", "1 + x1", "2 + x2", "3 + x3", "4 + x4", "5 + x5", "6 + x6", "7 + x7", "8 + x8", "9 + x9", "⋯ 1 more place +1",
 	]);
 	assert.deepEqual(shows("edit", numbered(1, 20, "-")).slice(-3), ["⋯ 9 lines", "19 - x19", "20 - x20"]);
 	// The end keeps the name of its function
@@ -177,10 +202,10 @@ test("an edit shows each place it changed under the function it's in, and says w
 
 	const body = numbered(1, 9, "").map((line) => line.trim());
 	assert.deepEqual(shows("write", ["import os", "", "go()"]), ["+3", "1 + import os", "2 +", "3 + go()"]);
-	assert.deepEqual(shows("write", ["import os", "", "@cached", "def run():", "", "    go()", ...body]), ["+15  ⋯ hidden +12", "4 + def run():", "6 +     go()", "7 + 1 x1"]);
+	assert.deepEqual(shows("write", ["import os", "", "@cached", "def run():", "", "    go()", ...body]), ["+15", "4 + def run():", "6 +     go()", "7 + 1 x1", "⋯ 12 more lines"]);
 	// Or what's in it
-	assert.deepEqual(shows("write", ["import os", "", "class A:", "    def b(self):", ...body, "    def c(self):"]).slice(1), ["3 + class A:", "4 +     def b(self):", "14 +     def c(self):"]);
-	assert.deepEqual(shows("write", ["# A", ...body, "## B"], false, "a.md").slice(1), ["1 + # A", "11 + ## B"]);
+	assert.deepEqual(shows("write", ["import os", "", "class A:", "    def b(self):", ...body, "    def c(self):"]).slice(1), ["3 + class A:", "4 +     def b(self):", "14 +     def c(self):", "⋯ 11 more lines"]);
+	assert.deepEqual(shows("write", ["# A", "```sh", "# run", "```", ...body, "## B"], false, "a.md").slice(1), ["1 + # A", "14 + ## B", "⋯ 12 more lines"]);
 	assert.deepEqual(shows("write", ["", "type git", "", ...body]).slice(1, 3), ["2 + type git", "4 + 1 x1"]);
 	await pi.dispose();
 });
