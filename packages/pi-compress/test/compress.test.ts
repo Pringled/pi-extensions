@@ -181,3 +181,28 @@ test("recall finds what was summarized away, and only that", async () => {
 	assert.doesNotMatch(result, /what was the run ID/);
 	await pi.dispose();
 });
+
+test("recall leaves out commands the user ran with !!, which Pi keeps from the model", async () => {
+	const pi = await startPi({
+		extensions,
+		settings: { compaction: { keepRecentTokens: 1 } },
+		replies: [
+			fauxAssistantMessage("First reply."),
+			fauxAssistantMessage("Second reply."),
+			fauxAssistantMessage("## Goal\nShip it."),
+			fauxAssistantMessage([fauxToolCall("recall", { query: "deploy token" })]),
+			fauxAssistantMessage("Found it."),
+		],
+	});
+	const bash = (output: string) => ({ output, exitCode: 0, cancelled: false, truncated: false });
+	await pi.session.prompt("first");
+	pi.session.recordBashResult("show deploy token", bash("deploy token: shared-4977"));
+	pi.session.recordBashResult("show private deploy token", bash("deploy token: hidden-8312"), { excludeFromContext: true });
+	await pi.session.prompt("second");
+	await pi.session.compact();
+	await pi.session.prompt("what was the deploy token?");
+	const result = (pi.session.sessionManager.getBranch() as any[]).find((e) => e.type === "message" && e.message.role === "toolResult").message.content[0].text;
+	assert.match(result, /shared-4977/);
+	assert.doesNotMatch(result, /private|hidden-8312/);
+	await pi.dispose();
+});

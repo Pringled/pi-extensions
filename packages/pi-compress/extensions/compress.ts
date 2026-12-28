@@ -84,11 +84,11 @@ export default function (pi: ExtensionAPI) {
 		sent?.messages.push(event.message);
 	});
 
-	// The text of an entry, as the model saw it
+	// The text of an entry, as the model saw it, so nothing for a command run with !!, which Pi keeps from the model
 	const entryText = (e: any) => {
 		const m = e.type === "message" ? e.message : e.type === "custom_message" ? e : undefined;
 		if (!m) return "";
-		if (m.role === "bashExecution") return `$ ${m.command}\n${m.output ?? ""}`;
+		if (m.role === "bashExecution") return m.excludeFromContext ? "" : `$ ${m.command}\n${m.output ?? ""}`;
 		const c = m.content;
 		const text = typeof c === "string" ? c : (c ?? []).map((p: any) => (p.type === "text" ? p.text : p.type === "toolCall" ? `${p.name} ${JSON.stringify(p.arguments)}` : "")).join("\n");
 		return `[${m.role === "toolResult" ? `${m.toolName} result` : m.role ?? m.customType}] ${text}`;
