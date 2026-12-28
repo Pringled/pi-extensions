@@ -99,6 +99,8 @@ interface Group {
 	// Opened or folded by a click, overriding ctrl+o for this group until ctrl+o is toggled
 	open?: boolean;
 	openUnder?: boolean;
+	// Opened by a click on "2 failed", so it shows only those
+	failedOnly?: boolean;
 }
 
 type Result = { content: Array<{ type: string; text?: string }>; details?: unknown };
@@ -519,6 +521,8 @@ export default async function (pi: ExtensionAPI) {
 	shiki ??= await createHighlighterCore({ themes: SHIKI_THEMES, langs: SHIKI_LANGS, engine: createOnigurumaEngine(import("shiki/wasm")) }).catch(() => undefined);
 	// Tells pi-background that its ctrl+b hint goes under the running command's row, drawn below
 	(globalThis as any)[Symbol.for("pi-polish.showsMoveHint")] = true;
+	// Lets pi-checkpoints draw its diffs the way edits look here
+	(globalThis as any)[Symbol.for("pi-polish.diff")] = (lines: string[], theme: any, path: string, isNew: boolean) => new DiffView(lines, theme, undefined, path, isNew);
 	const cwd = process.cwd();
 	const groupOf = new Map<string, Group>();
 	const rowInvalidate = new Map<string, () => void>();
@@ -667,12 +671,12 @@ export default async function (pi: ExtensionAPI) {
 		return [...lines, ...output.flatMap((line) => wrapTextWithAnsi(theme.fg(m.error ? "error" : "toolOutput", line), width))];
 	};
 
-	const tree = (group: Group, theme: any): Component => ({
+	const tree = (group: Group, theme: any, members: Member[]): Component => ({
 		invalidate() {},
 		render(width: number) {
 			const lines = [spread(groupHead(group, theme), took(group, theme), width)];
-			group.members.forEach((m, i) => {
-				const last = i === group.members.length - 1;
+			members.forEach((m, i) => {
+				const last = i === members.length - 1;
 				const mark = m.error ? failMark(theme, true) : "";
 				memberLines(m, theme, Math.max(10, width - 6)).forEach((line, j) => {
 					const branch = j === 0 ? (last ? "└ " : "├ ") : last ? "  " : "│ ";
@@ -689,7 +693,10 @@ export default async function (pi: ExtensionAPI) {
 		// Live rows wait for tool_execution_start to place them; history rows without a group render alone
 		if (!group) return live || !ready ? empty() : undefined;
 		if (group.members[0].id !== toolCallId) return empty();
-		if (shown(group, context.expanded)) return clickable(group, tree(group, theme), context.expanded);
+		if (shown(group, context.expanded)) {
+			const members = showsFailed(group, context.expanded) ? group.members.filter((m) => m.error) : group.members;
+			return clickable(group, tree(group, theme, members), context.expanded);
+		}
 
 		const { running, failed } = groupState(group);
 		if (running) {
@@ -707,10 +714,20 @@ export default async function (pi: ExtensionAPI) {
 
 	/** Whether a group shows as a tree: ctrl+o's state, unless a click changed it since ctrl+o was last toggled. */
 	const shown = (group: Group, expanded?: boolean) => (group.open !== undefined && group.openUnder === Boolean(expanded) ? group.open : Boolean(expanded));
+	const showsFailed = (group: Group, expanded?: boolean) => Boolean(group.failedOnly && group.openUnder === Boolean(expanded));
+	/** Whether a click is on the "2 failed" at the end of a group's line. */
+	const onFailed = (group: Group, { x, y }: { x: number; y: number }) => {
+		const { running, failed } = groupState(group);
+		const from = visibleWidth(`  ${summary(group, running)}${running ? "…" : ""} · `);
+		return failed > 0 && y === 0 && x >= from && x < from + `${failed} failed`.length;
+	};
 	const clickable = (group: Group, row: Component, expanded?: boolean): Component =>
 		new MouseRegion(row, (event) => {
 			if (event.type !== "click" || event.button !== "left") return undefined;
-			group.open = !shown(group, expanded);
+			const failedOnly = onFailed(group, event);
+			// A click on the other part of the line switches between all calls and the failed ones
+			group.open = !shown(group, expanded) || (event.y === 0 && failedOnly !== showsFailed(group, expanded));
+			group.failedOnly = failedOnly;
 			group.openUnder = Boolean(expanded);
 			refresh(group);
 			return { handled: true };

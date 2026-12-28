@@ -53,6 +53,28 @@ test("consecutive reads, commands and fetches fold into one summary row, which a
 	server.close();
 });
 
+test("a click on the failed count opens only the calls that failed, and one on the rest of the line all of them", async () => {
+	const calls = ["echo one", "echo oops; exit 1", "echo two"].map((command, i) => fauxToolCall("bash", { command }, { id: `b${i}` }));
+	const pi = await startPi({ extensions, replies: [fauxAssistantMessage(calls), fauxAssistantMessage("Done.")] });
+	await pi.session.prompt("run them");
+	const first = () => row(pi, "bash", "b0", calls[0].arguments);
+	const shows = () => plain(first().render(80)).filter((line) => line.includes("$ ")).map((line) => line.split("$ ")[1]);
+	const head = "● Ran 3 shell commands · 1 failed";
+	const clickAt = (x: number, y = 0) => (first() as any).handleMouse({ type: "click", button: "left", x, y });
+	const [failed, rest] = [head.indexOf("1 failed"), 5];
+	const all = ["echo one", "echo oops; exit 1", "echo two"];
+
+	assert.deepEqual(plain(first().render(80)), [head]);
+	for (const [x, shown] of [[failed, [all[1]]], [rest, all], [failed, [all[1]]], [failed, []], [rest, all], [rest, []]] as const) {
+		clickAt(x);
+		assert.deepEqual(shows(), shown);
+	}
+	clickAt(failed);
+	clickAt(failed, 1);
+	assert.deepEqual(shows(), []);
+	await pi.dispose();
+});
+
 test("with pi-background, starting and checking jobs joins the summary row, and opening it shows each command", async () => {
 	const pi = await startPi({ extensions: [...extensions, "packages/pi-background/extensions/background.ts"] });
 	const calls = [
