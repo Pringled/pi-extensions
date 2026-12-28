@@ -112,9 +112,9 @@ export default function (pi: ExtensionAPI) {
 		);
 		lookedAt = Math.min(Date.now(), others);
 		for (const file of found) seen.set(file.path, mark(file));
-		if (jobsRun()) jobsSince = Math.min(jobsSince, run.since);
-		const jobsFrom = jobsSince;
-		if (!jobsRun()) jobsSince = Infinity;
+		const running = jobsRun();
+		const jobsFrom = running ? Math.min(jobsSince, run.since) : jobsSince;
+		jobsSince = running ? jobsFrom : Infinity;
 		const duringJob = (file: Found) => file.at >= jobsFrom;
 		for (const file of found) if (kindOf(file.path) === "text" && duringJob(file)) maybe.set(file.path, file);
 		// Markdown that no command made is mostly the user's own, such as notes saved between two questions
@@ -133,11 +133,12 @@ export default function (pi: ExtensionAPI) {
 		save();
 	};
 	// Leaves out files that are gone by now
-	const refresh = () => {
+	const refresh = (count: boolean) => {
 		artifacts = artifacts.flatMap((file) => {
 			const now = look(file.path);
 			return now ? [{ ...file, ...now }] : [];
 		});
+		if (count) showCount();
 	};
 
 	pi.on("tool_call", async (event) => {
@@ -182,8 +183,7 @@ export default function (pi: ExtensionAPI) {
 			maybe.clear();
 			said = "";
 		}
-		refresh();
-		if (ctx.mode === "tui") showCount();
+		refresh(ctx.mode === "tui");
 		const names = artifacts.filter((file) => fresh.has(file.path)).map((file) => oneLine(basename(file.path)));
 		if (ctx.mode === "tui" && names.length) pi.appendEntry(MADE, names);
 	});
@@ -218,8 +218,7 @@ export default function (pi: ExtensionAPI) {
 		(globalThis as any)[Symbol.for("pi-context-bar.item")]?.("artifacts", count ? `${count} ${count === 1 ? "artifact" : "artifacts"}` : undefined, () => open());
 	};
 	const save = () => {
-		refresh();
-		showCount();
+		refresh(true);
 		pi.appendEntry(ENTRY, artifacts);
 	};
 	const restore = async (_event: unknown, ctx: ExtensionContext) => {
@@ -227,8 +226,7 @@ export default function (pi: ExtensionAPI) {
 		seen.clear();
 		lookedAt = Date.now();
 		for (const entry of ctx.sessionManager.getBranch()) if (entry.type === "custom" && entry.customType === ENTRY) artifacts = (entry.data as Artifact[] | undefined) ?? [];
-		refresh();
-		if (ctx.mode === "tui") showCount();
+		refresh(ctx.mode === "tui");
 	};
 	pi.on("session_start", restore);
 	pi.on("session_tree", restore);
@@ -280,8 +278,7 @@ export default function (pi: ExtensionAPI) {
 		try {
 			// A job can finish its files after Pi stopped
 			await lookAround(ctx);
-			refresh();
-			showCount();
+			refresh(true);
 			// The list can change while it's open
 			const files = artifacts;
 			if (!files.length) return ctx.ui.notify("No plots, pages or reports yet.", "info");
@@ -322,6 +319,7 @@ export default function (pi: ExtensionAPI) {
 				};
 				const framed = (width: number) => (line: string) => frame("│ ") + truncateToWidth(line, width - 4, "…") + "\x1b[0m" + " ".repeat(Math.max(0, width - 4 - visibleWidth(line))) + frame(" │");
 				const foot = (width: number) => frame(`╰${"─".repeat(Math.max(0, width - 2))}╯`);
+				const dismiss = (data: string) => matchesKey(data, Key.escape) || matchesKey(data, Key.ctrl("c")) || data === "q";
 				const reader = {
 					invalidate() {
 						drawn = undefined;
@@ -331,7 +329,7 @@ export default function (pi: ExtensionAPI) {
 					},
 					handleInput(data: string) {
 						if (matchesKey(data, Key.alt("a"))) return back?.(), done();
-						if (matchesKey(data, Key.escape) || matchesKey(data, Key.ctrl("c")) || data === "q") return back?.();
+						if (dismiss(data)) return back?.();
 						if (matchesKey(data, Key.left)) return move(-1);
 						if (matchesKey(data, Key.right)) return move(1);
 						if (matchesKey(data, Key.up)) return scrollBy(-1);
@@ -383,7 +381,7 @@ export default function (pi: ExtensionAPI) {
 				return {
 					invalidate() {},
 					handleInput: (data: string) => {
-						if (matchesKey(data, Key.alt("a")) || matchesKey(data, Key.escape) || matchesKey(data, Key.ctrl("c")) || data === "q") return done();
+						if (matchesKey(data, Key.alt("a")) || dismiss(data)) return done();
 						if (matchesKey(data, Key.up) || matchesKey(data, Key.left)) return move(-1);
 						if (matchesKey(data, Key.down) || matchesKey(data, Key.right)) return move(1);
 						if (matchesKey(data, Key.pageUp)) return move(-page());
@@ -409,8 +407,9 @@ export default function (pi: ExtensionAPI) {
 						const inner = width - 4;
 						const row = framed(width);
 						top = Math.max(0, Math.min(at, Math.max(top, at - page() + 1)));
+						const cwd = realFolder(ctx.cwd);
 						const name = (artifact: Artifact) => {
-							const path = relative(realFolder(ctx.cwd), artifact.path).replaceAll("\\", "/");
+							const path = relative(cwd, artifact.path).replaceAll("\\", "/");
 							return oneLine(path.startsWith("..") ? basename(artifact.path) : path);
 						};
 						const widest = (column: (file: Artifact) => string) => Math.max(...files.map((file) => visibleWidth(column(file))));

@@ -3,7 +3,7 @@ import { homedir } from "node:os";
 import { dirname, join, resolve, sep } from "node:path";
 import type { Api, Model } from "@earendil-works/pi-ai";
 import { type ExtensionAPI, type ExtensionContext, getAgentDir, SettingsManager } from "@earendil-works/pi-coding-agent";
-import { Container, fuzzyFilter, getKeybindings, Input, Key, Spacer, Text, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
+import { fuzzyFilter, getKeybindings, Input, Key, Text, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 
 const STATE_PATH = join(getAgentDir(), "model-picker-state.json");
 const MAX_RECENTS = 8;
@@ -91,15 +91,12 @@ export default function (pi: ExtensionAPI) {
 	pi.on("model_select", async (event, ctx) => {
 		const k = key(event.model);
 		state.recents = [k, ...state.recents.filter((r) => r !== k)].slice(0, MAX_RECENTS);
+		// A resumed session counts as recent but doesn't change the default
+		const remember = event.source !== "restore" && rememberLast();
+		const folder = remember && folderOf(ctx.cwd);
+		if (folder) state.folders[folder] = k;
 		saveState(state);
-		// Every switch counts (/pick, /model, ctrl+p), except a resumed session bringing back its own model
-		if (event.source === "restore" || !rememberLast()) return;
-		const folder = folderOf(ctx.cwd);
-		if (folder) {
-			state.folders[folder] = k;
-			saveState(state);
-			return;
-		}
+		if (!remember || folder) return;
 		try {
 			const settings = SettingsManager.create(ctx.cwd);
 			settings.setDefaultModelAndProvider(event.model.provider, event.model.id);
@@ -154,130 +151,93 @@ export default function (pi: ExtensionAPI) {
 		}
 
 		let query = "";
-		let rows: Row[] = [];
-		let selectedKey: string | undefined = ctx.model ? key(ctx.model) : undefined;
+		let rows: Row[];
+		let listed: Model<Api>[];
+		let selected = 0;
 
-		function modelRows(): Row[] {
-			return rows.filter((r) => !!r.model);
-		}
-
-		function moveSelection(dir: 1 | -1) {
-			const models = modelRows();
-			if (models.length === 0) return;
-			const curPos = models.findIndex((r) => key(r.model as Model<Api>) === selectedKey);
-			const nextPos = curPos < 0 ? 0 : (curPos + dir + models.length) % models.length;
-			selectedKey = key(models[nextPos].model as Model<Api>);
-		}
-
-		// Keeps the selection when it still matches, otherwise moves it to the first model
-		function rebuild() {
+		function rebuild(keep?: Model<Api>) {
 			rows = buildRows(available, query);
-			if (!rows.some((r) => r.model && key(r.model) === selectedKey)) {
-				const first = rows.find((r) => r.model);
-				selectedKey = first?.model ? key(first.model) : undefined;
-			}
+			listed = rows.flatMap((row) => row.model ? [row.model] : []);
+			selected = keep ? Math.max(0, listed.findIndex((model) => key(model) === key(keep))) : 0;
 		}
-		rebuild();
+		rebuild(ctx.model);
 
 		let redraw = () => {};
 		const result = await ctx.ui.custom<Model<Api> | null>((tui, theme, _kb, done) => {
 			redraw = () => tui.requestRender();
 			const searchInput = new Input({ prompt: `${theme.fg("accent", "❯")} ` });
 			searchInput.focused = true;
-			const listContainer = new Container();
-
 			function renderList(width: number) {
-				listContainer.clear();
-
-				const curIdx = rows.findIndex((r) => r.model && key(r.model) === selectedKey);
+				const lines: string[] = [];
+				const curIdx = rows.findIndex((row) => row.model === listed[selected]);
 				let startIndex = Math.max(0, Math.min(curIdx - Math.floor(MAX_VISIBLE_ROWS / 2), rows.length - MAX_VISIBLE_ROWS));
 				// The search already has an empty line under it
 				if (rows[startIndex] && !rows[startIndex].model && !rows[startIndex].header) startIndex++;
 				const endIndex = Math.min(startIndex + MAX_VISIBLE_ROWS, rows.length);
 
 				// Columns line up across all listed models, not only the visible ones, so they don't shift while scrolling
-				const listed = modelRows().map((r) => r.model as Model<Api>);
 				const nameWidth = Math.min(MAX_NAME, Math.max(0, ...listed.map((m) => label(m).length)));
 				const providerWidth = Math.max(0, ...listed.map((m) => m.provider.length));
 				const contextWidth = Math.max(0, ...listed.map((m) => formatContextWindow(m.contextWindow).length));
 
-				if (rows.length === 0) {
-					listContainer.addChild(new Text(theme.fg("muted", "  No matching models"), 0, 0));
-				}
+				if (!rows.length) return [theme.fg("muted", "  No matching models")];
 
 				for (let i = startIndex; i < endIndex; i++) {
 					const row = rows[i];
 					if (!row.model) {
-						listContainer.addChild(row.header ? new Text(theme.fg("text", theme.bold(row.header)), 0, 0) : new Spacer(1));
+						lines.push(row.header ? theme.fg("text", theme.bold(row.header)) : "");
 						continue;
 					}
 
 					const m = row.model;
-					const isSelected = key(m) === selectedKey;
+					const isSelected = m === listed[selected];
 					const isActive = ctx.model ? key(m) === key(ctx.model) : false;
 
 					const prefix = isSelected ? theme.fg("accent", "→ ") : "  ";
 					const name = truncateToWidth(label(m), nameWidth, "…").padEnd(nameWidth);
 					const meta = theme.fg("muted", `  ${m.provider.padEnd(providerWidth)}  ${formatContextWindow(m.contextWindow).padStart(contextWidth)}`);
 					const check = isActive ? theme.fg("success", " ✓") : "  ";
-					const tags = missingTags(m) ? theme.fg("muted", `  ${missingTags(m)}`) : "";
+					const missing = missingTags(m);
+					const tags = missing ? theme.fg("muted", `  ${missing}`) : "";
 
 					const plain = `${prefix}${name}${meta}${check}${tags}`;
 					const line = truncateToWidth(plain, Math.max(1, width - 2), "");
 					// The highlighted row is filled to the right edge
-					listContainer.addChild(new Text(isSelected ? theme.bg("selectedBg", line + " ".repeat(Math.max(0, width - visibleWidth(line)))) : line, 0, 0));
+					lines.push(isSelected ? theme.bg("selectedBg", line + " ".repeat(Math.max(0, width - visibleWidth(line)))) : line);
 				}
 
-				if (rows.length > MAX_VISIBLE_ROWS) {
-					const total = modelRows().length;
-					const pos = modelRows().findIndex((r) => key(r.model as Model<Api>) === selectedKey) + 1;
-					listContainer.addChild(new Text(theme.fg("dim", `  (${pos}/${total})`), 0, 0));
-				}
+				if (rows.length > MAX_VISIBLE_ROWS) lines.push(theme.fg("dim", `  (${selected + 1}/${listed.length})`));
+				return lines;
 			}
 
 			return {
 				render(width: number) {
-					renderList(width);
 					const border = theme.fg("accent", "─".repeat(Math.max(1, width)));
-					const container = new Container();
-					container.addChild(new Text(border, 0, 0));
-					container.addChild(new Spacer(1));
-					container.addChild(new Text(theme.fg("accent", theme.bold("Select model")), 0, 0));
-					container.addChild(new Spacer(1));
-					container.addChild(searchInput);
-					container.addChild(new Spacer(1));
-					container.addChild(listContainer);
-					container.addChild(new Spacer(1));
-					container.addChild(new Text(theme.fg("muted", "type to search · ↑↓ navigate · tab favorite · enter select · esc cancel"), 0, 0));
-					container.addChild(new Text(border, 0, 0));
-					return container.render(width);
+					const title = theme.fg("accent", theme.bold("Select model"));
+					const hint = theme.fg("muted", "type to search · ↑↓ navigate · tab favorite · enter select · esc cancel");
+					const text = (line: string) => line ? new Text(line, 0, 0).render(width) : [""];
+					return [
+						...text(border), "", ...text(title), "",
+						...searchInput.render(width), "",
+						...renderList(width).flatMap(text), "",
+						...text(hint), ...text(border),
+					];
 				},
-				invalidate() {
-					listContainer.invalidate();
-				},
+				invalidate() {},
 				handleInput(data: string) {
 					const kb = getKeybindings();
-					if (kb.matches(data, "tui.select.up")) {
-						moveSelection(-1);
+					const model = listed[selected];
+					const dir = kb.matches(data, "tui.select.up") ? -1 : kb.matches(data, "tui.select.down") ? 1 : 0;
+					if (dir) {
+						if (listed.length) selected = (selected + dir + listed.length) % listed.length;
 						return;
 					}
-					if (kb.matches(data, "tui.select.down")) {
-						moveSelection(1);
-						return;
-					}
-					if (kb.matches(data, "tui.select.confirm")) {
-						const m = rows.find((r) => r.model && key(r.model) === selectedKey)?.model;
-						done(m ?? null);
-						return;
-					}
-					if (kb.matches(data, "tui.select.cancel")) {
-						done(null);
-						return;
-					}
+					if (kb.matches(data, "tui.select.confirm")) return done(model ?? null);
+					if (kb.matches(data, "tui.select.cancel")) return done(null);
 					if (kb.matches(data, "tui.input.tab")) {
-						if (!selectedKey) return;
-						toggleFavorite(selectedKey);
-						rebuild();
+						if (!model) return;
+						toggleFavorite(key(model));
+						rebuild(model);
 						tui.requestRender();
 						return;
 					}
@@ -285,7 +245,7 @@ export default function (pi: ExtensionAPI) {
 					const nextQuery = searchInput.getValue();
 					if (nextQuery !== query) {
 						query = nextQuery;
-						rebuild();
+						rebuild(model);
 					}
 				},
 			};

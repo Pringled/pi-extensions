@@ -1,11 +1,9 @@
 import { AssistantMessageComponent, CompactionSummaryMessageComponent, CustomEditor, type ExtensionAPI, keyText, ToolExecutionComponent, UserMessageComponent } from "@earendil-works/pi-coding-agent";
 import { currentTheme, drawInput, shimmer, strong } from "./look.ts";
-import { Container, Loader, Markdown, MouseRegion, Spacer, Text, TruncatedText, truncateToWidth } from "@earendil-works/pi-tui";
+import { Container, Loader, Markdown, MouseRegion, Spacer, Text, TruncatedText } from "@earendil-works/pi-tui";
 
 const PROMPT = "❯";
 const REPLY = "●";
-const DIM = "\x1b[2m";
-const RESET = "\x1b[0m";
 // ✱ rather than ✳, which Windows Terminal draws as a green emoji
 const SPINNER = ["·", "✢", "✱", "✶", "✻", "✽", "✻", "✶", "✱", "✢"];
 const LEADING_ESCAPES = /^((?:\x1b\[[0-9;]*m|\x1b\][^\x07]*\x07)*) {2}/;

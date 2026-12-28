@@ -236,20 +236,15 @@ function withoutBar(line: string): string {
 	return line.replace(PROGRESS_BAR, " ").replace(/ {2,}/g, " ").trim();
 }
 
-/** The part of a command worth showing: its first line, without a leading cd, with a script path shortened to its name and at most 50 characters. */
-function shownCommand(command: string): string {
-	const shown = command
+/** The given name or the command's first line, without a leading cd or script directory. */
+function jobName(job: Job): string {
+	const shown = job.name || job.command
 		.split("\n")[0]
 		.replace(/^\s*(cd\s+("[^"]*"|'[^']*'|\S+)\s*(&&|;)\s*)+/, "")
 		// Leading settings such as PYTHONPATH=/some/src, which the path shortening below would cut at their last /
 		.replace(/^(\w+=("[^"]*"|'[^']*'|\S*)\s+)+/, "")
 		.replace(/^\S*\/(?=[^\s/]+(\s|$))/, "");
 	return shown.length > 50 ? `${shown.slice(0, 49)}…` : shown;
-}
-
-/** How a job is shown: the name the model gave it, or else its command. */
-function jobName(job: Job): string {
-	return job.name ? (job.name.length > 50 ? `${job.name.slice(0, 49)}…` : job.name) : shownCommand(job.command);
 }
 
 /** Compiles wake_on, accepting Python's (?i) prefix that models often write but JavaScript only takes as a flag. */
@@ -562,36 +557,33 @@ export default function (pi: ExtensionAPI) {
 
 	// Compact, Claude-Code-style rows instead of pi's default boxes: quiet grey once done, with a dot only while running
 	// or failed. A branch is "  └ text" in dim, with long and extra lines wrapped under the text instead of at the left edge
-	const branch = (theme: any, text: string, head?: string) => ({
-		invalidate() {},
-		render: (width: number) => [
-			...(head ? [truncateToWidth(head, width)] : []),
-			...(text ? wrapTextWithAnsi(text, Math.max(10, width - 4)) : []).map((line, i) => theme.fg("dim", `${i === 0 ? "  └ " : "    "}${line}`)),
-		],
-	});
+	const branchLines = (theme: any, width: number, text: string, head?: string) => [
+		...(head ? [truncateToWidth(head, width)] : []),
+		...(text ? wrapTextWithAnsi(text, Math.max(10, width - 4)) : []).map((line, i) => theme.fg("dim", `${i === 0 ? "  └ " : "    "}${line}`)),
+	];
 	pi.registerMessageRenderer("background-job", (message, { expanded }, theme) => {
 		const d = (message.details ?? {}) as Partial<Report>;
 		// Collapsed, a report is one dim line with its last output line after the headline; a failure keeps that line
 		// under its red row, and ctrl+o shows the whole report
-		const one = (r: Partial<Report>, text?: string) => {
+		const one = (r: Partial<Report>, width: number) => {
 			const title = `Background ${r.headline ?? ""}`;
-			if (text === undefined && !r.error) return { invalidate() {}, render: (width: number) => [truncateToWidth(`  ${theme.fg("dim", r.last ? `${title} · ${r.last}` : title)}`, width)] };
-			return branch(theme, text ?? r.last ?? "", r.error ? theme.fg("error", "● ") + theme.fg("toolTitle", title) : `  ${theme.fg("dim", title)}`);
+			const full = r === d && expanded;
+			if (!full && !r.error) return [truncateToWidth(`  ${theme.fg("dim", r.last ? `${title} · ${r.last}` : title)}`, width)];
+			return branchLines(theme, width, full ? String(message.content) : r.last ?? "", r.error ? theme.fg("error", "● ") + theme.fg("toolTitle", title) : `  ${theme.fg("dim", title)}`);
 		};
-		const own = one(d, expanded ? String(message.content) : undefined);
 		const all = [...(d.earlier ?? []), d];
 		const stopped = all.filter((r) => r.stopped);
 		const exited = all.filter((r) => r.name !== undefined && !r.error && !r.stopped);
 		// Collapsed, two or more jobs that ended the same way share a row ("3 background jobs exited 0 · train, eval, test")
 		const shared = expanded ? [] : [{ jobs: exited, how: "exited 0" }, { jobs: stopped, how: "stopped" }].filter(({ jobs }) => jobs.length > 1);
-		const rows = all.flatMap((r): Component[] => {
+		const render = (width: number) => all.flatMap((r) => {
 			const group = shared.find(({ jobs }) => jobs.includes(r));
-			if (!group) return [r === d ? own : one(r)];
+			if (!group) return one(r, width);
 			const { jobs, how } = group;
 			if (r !== jobs.at(-1)) return [];
-			return [{ invalidate() {}, render: (w) => [truncateToWidth(`  ${theme.fg("dim", `${jobs.length} background jobs ${how} · ${jobs.map((r) => r.name ?? r.headline).join(", ")}`)}`, w)] }];
+			return [truncateToWidth(`  ${theme.fg("dim", `${jobs.length} background jobs ${how} · ${jobs.map((r) => r.name ?? r.headline).join(", ")}`)}`, width)];
 		});
-		return { invalidate() {}, render: (width: number) => rows.flatMap((r) => r.render(width)) };
+		return { invalidate() {}, render };
 	});
 	// One line, like pi-polish's shell rows; expanded (ctrl+o) shows the whole text, wrapped under the row
 	const row = (theme: any, text: string, context: any, full = text) => ({
@@ -608,45 +600,49 @@ export default function (pi: ExtensionAPI) {
 		const text = result.content?.map((c: any) => c.text ?? "").join("\n") ?? "";
 		// Collapsed: first sentence only ("Started bg1"), without the log path
 		const short = text.split("\n")[0].split(";")[0];
-		return branch(theme, expanded ? text : short);
+		return { invalidate() {}, render: (width: number) => branchLines(theme, width, expanded ? text : short) };
 	};
 
 	// bg_run calls in a row share a row ("Started 3 jobs · bg1 train · bg2 eval"), also when Pi makes one per reply;
 	// text, another tool call or a new request ends the row. ctrl+o shows each
-	const startRuns = new Map<string, { id: string; args: any }[]>();
-	const startedAs = new Map<string, string>();
-	const failedStarts = new Set<string>();
+	type Start = { id: string; args: any };
+	const startRuns = new Map<string, Start[]>();
+	const startOutcomes = new Map<string, string | null>(); // Missing until started; null on failure.
 	const redraw = new Map<string, () => void>();
-	let run: { id: string; args: any }[] = [];
-	const groupStarts = (content: any[]) => {
-		for (const part of content ?? []) {
+	let run: Start[] = [];
+	const groupStarts = (msg: any) => {
+		if (msg.role === "toolResult") return;
+		if (msg.role !== "assistant") {
+			run = [];
+			return;
+		}
+		for (const part of msg.content ?? []) {
 			if (part.type === "text" && part.text.trim()) run = [];
 			if (part.type !== "toolCall") continue;
 			if (part.name !== "bg_run") run = [];
-			else startRuns.set(part.id, run).get(part.id)!.push({ id: part.id, args: part.arguments });
+			else {
+				run.push({ id: part.id, args: part.arguments });
+				startRuns.set(part.id, run);
+			}
 		}
 	};
 	const startRun = (id: string) => {
 		const run = startRuns.get(id);
-		return run && run.length > 1 && !run.some((m) => failedStarts.has(m.id)) ? run : undefined;
+		return run && run.length > 1 && !run.some((m) => startOutcomes.get(m.id) === null) ? run : undefined;
 	};
 	const redrawRun = (id: string) => {
 		for (const m of startRuns.get(id) ?? []) redraw.get(m.id)?.();
 	};
 	pi.on("message_end", async (event) => {
 		const msg = event.message as any;
-		if (msg.role === "toolResult") return;
-		if (msg.role !== "assistant") {
-			run = [];
-			return;
-		}
-		groupStarts(msg.content);
+		groupStarts(msg);
+		if (msg.role !== "assistant") return;
 		// The whole row redraws, since its first call may have come in an earlier reply
 		for (const part of msg.content ?? []) if (part.type === "toolCall" && part.name === "bg_run") redrawRun(part.id);
 	});
 	pi.on("tool_execution_end", async (event) => {
 		if (event.toolName !== "bg_run") return;
-		if (event.isError) failedStarts.add(event.toolCallId);
+		if (event.isError) startOutcomes.set(event.toolCallId, null);
 		redrawRun(event.toolCallId);
 	});
 	const none: Component = { invalidate() {}, render: () => [] };
@@ -857,8 +853,8 @@ export default function (pi: ExtensionAPI) {
 			const run = context.expanded ? undefined : startRun(context.toolCallId);
 			if (!run) return row(theme, `Background $ ${short(args)}`, context, `Background $ ${command.trim()}`);
 			if (run[0].id !== context.toolCallId) return none;
-			const started = run.every((m) => startedAs.has(m.id));
-			const names = run.map((m) => `${startedAs.get(m.id) ?? ""} ${String(m.args?.name ?? "").trim() || short(m.args)}`.trim());
+			const started = run.every((m) => startOutcomes.has(m.id));
+			const names = run.map((m) => `${startOutcomes.get(m.id) ?? ""} ${String(m.args?.name ?? "").trim() || short(m.args)}`.trim());
 			const text = `${started ? "Started" : "Starting"} ${run.length} jobs · ${names.join(" · ")}`;
 			return { invalidate() {}, render: (width: number) => [`  ${theme.fg("dim", truncateToWidth(text, Math.max(10, width - 2)))}`] };
 		},
@@ -892,7 +888,7 @@ export default function (pi: ExtensionAPI) {
 				!foreignBash,
 			);
 			if (params.name?.trim()) jobs.get(id)!.name = params.name.trim();
-			startedAs.set(toolCallId, id);
+			startOutcomes.set(toolCallId, id);
 			redrawRun(toolCallId);
 			return { content: [{ type: "text", text: `Started ${id}; log: ${log}. You will be notified when it exits.` }], details: { id, log } };
 		},
@@ -1008,14 +1004,8 @@ export default function (pi: ExtensionAPI) {
 							if (matchesKey(data, Key.down)) return scroll(1);
 							if (matchesKey(data, Key.pageUp)) return scroll(-page);
 							if (matchesKey(data, Key.pageDown)) return scroll(page);
-							if (matchesKey(data, Key.home)) {
-								scrollTop = readLines().length > page ? 0 : null;
-								return tui.requestRender();
-							}
-							if (matchesKey(data, Key.end)) {
-								scrollTop = null;
-								return tui.requestRender();
-							}
+							if (matchesKey(data, Key.home)) return scroll(-Infinity);
+							if (matchesKey(data, Key.end)) return scroll(Infinity);
 						},
 						// Clicking the title row closes it again, like a click opened it from the jobs line
 						handleMouse: (event: TuiMouseEvent) => {
@@ -1132,18 +1122,15 @@ export default function (pi: ExtensionAPI) {
 		// After /reload or a resume, carry on after the ids already in the conversation so "bg3" keeps meaning one job
 		startRuns.clear();
 		run = [];
-		startedAs.clear();
-		failedStarts.clear();
+		startOutcomes.clear();
 		for (const entry of ctx.sessionManager.getBranch()) {
-			const msg = entry.type === "message" ? (entry.message as any) : undefined;
-			if (msg?.role === "assistant") groupStarts(msg.content);
-			// A message of any other kind ends the row, as it does live; entries that aren't messages don't
-			else if (msg ? msg.role !== "toolResult" : entry.type === "custom_message") run = [];
-			if (msg?.role === "toolResult" && msg.toolName === "bg_run") {
-				if (msg.isError) failedStarts.add(msg.toolCallId);
-				else if (msg.details?.id) startedAs.set(msg.toolCallId, msg.details.id);
-			}
-			const n = Number(/^bg(\d+)$/.exec(msg?.role === "toolResult" && msg.toolName === "bg_run" ? String(msg.details?.id) : "")?.[1]);
+			if (entry.type === "custom_message") run = [];
+			if (entry.type !== "message") continue;
+			const msg = entry.message as any;
+			groupStarts(msg);
+			if (msg.role !== "toolResult" || msg.toolName !== "bg_run") continue;
+			if (msg.isError || msg.details?.id) startOutcomes.set(msg.toolCallId, msg.isError ? null : msg.details.id);
+			const n = Number(/^bg(\d+)$/.exec(msg.details?.id)?.[1]);
 			if (n >= next) next = n + 1;
 		}
 		takeOver();

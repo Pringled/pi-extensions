@@ -206,8 +206,13 @@ function summary(group: Group, running: boolean): string {
 	return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
-function clip(lines: string[]): [shown: string, more: string] {
-	return [lines.slice(0, 60).join("\n"), lines.length > 60 ? `... ${lines.length - 60} more lines` : ""];
+function clip(text: string, theme?: any): string {
+	const lines = text.split("\n");
+	const shown = lines.slice(0, 60).join("\n");
+	const body = theme ? "  " + theme.fg("toolOutput", shown).replace(/\n/g, "\n  ") : shown;
+	if (lines.length <= 60) return body;
+	const more = `... ${lines.length - 60} more lines`;
+	return body + "\n" + (theme ? theme.fg("dim", more) : more);
 }
 
 const groupState = (group: Group) => ({ running: group.members.some((m) => !m.done), failed: group.members.filter((m) => m.error).length });
@@ -221,19 +226,13 @@ const stopNote = (theme: any, group: Group) => (group.members.some((m) => m.stop
 
 const seconds = (group: Group) => Math.round(((group.ended ?? Date.now()) - group.started) / 1000);
 
-function groupHead(group: Group, theme: any): string {
+function groupHead(group: Group, theme: any, collapsed = false): string {
 	const { running, failed } = groupState(group);
-	return failMark(theme, failed) + theme.fg("toolTitle", `${summary(group, running)}${running ? "…" : ""}`) + failNote(theme, failed) + stopNote(theme, group);
+	return failMark(theme, failed) + theme.fg(collapsed ? "dim" : "toolTitle", `${summary(group, running)}${running ? "…" : ""}`) + failNote(theme, failed) + stopNote(theme, group);
 }
 
 /** How long a group took, at the end of its line while it runs or is open. Unknown for calls from before Pi started. */
 const took = (group: Group, theme: any) => ((group.ended || group.members.some((m) => !m.done)) && seconds(group) ? theme.fg("dim", `${seconds(group)}s`) : "");
-
-function expandedBody(theme: any, text: string): string {
-	const [shown, more] = clip(text.split("\n"));
-	const extra = more ? `\n${theme.fg("dim", more)}` : "";
-	return "  " + theme.fg("toolOutput", shown).replace(/\n/g, "\n  ") + extra;
-}
 
 // Shiki (TextMate grammars, as in VS Code) with Dark+ or Light+, matching Neovim's vscode.nvim.
 // C++ is left out: its grammar takes ~0.5s to compile on first use and would freeze the screen; pi's highlighter covers it.
@@ -669,8 +668,11 @@ function withCodeAround(diff: string[], place: number[], most: number): number[]
 	return [...before, ...place, ...after];
 }
 
-const signCounts = (lines: string[]) =>
-	["+", "-"].map((sign) => [sign, lines.filter((line) => line[0] === sign).length] as const).map(([sign, n]) => (n ? ` ${sign}${n}` : "")).join("");
+const diffCounts = (lines: string[]) => ["+", "-"].map((sign) => lines.filter((line) => line[0] === sign).length);
+const signCounts = (lines: string[]) => {
+	const [added, removed] = diffCounts(lines);
+	return `${added ? ` +${added}` : ""}${removed ? ` -${removed}` : ""}`;
+};
 
 /** The part of a long place that fits: its old and new start, its functions, the end of its new code, and more of it. */
 function startAndEnd(lines: string[], place: number[], room: number): Array<number | string> {
@@ -862,7 +864,7 @@ export default async function (pi: ExtensionAPI) {
 	// Lets pi-checkpoints draw its diffs the way edits look here
 	(globalThis as any)[Symbol.for("pi-polish.diff")] = (lines: string[], theme: any, path: string, isNew: boolean) => new DiffView(lines, theme, path, isNew);
 	const cwd = process.cwd();
-	const groupOf = new Map<string, Group>();
+	const calls = new Map<string, { group: Group; member: Member }>();
 	const rowInvalidate = new Map<string, () => void>();
 	let current: Group | undefined;
 	let live = false;
@@ -873,25 +875,32 @@ export default async function (pi: ExtensionAPI) {
 		for (const m of group.members) rowInvalidate.get(m.id)?.();
 	};
 
-	const tick = (group: Group) => {
-		const running = group.members.some((m) => !m.done);
-		if (running && !group.timer) group.timer = setInterval(() => rowInvalidate.get(group.members[0].id)?.(), 1000);
-		if (!running && group.timer) {
-			clearInterval(group.timer);
-			group.timer = undefined;
-		}
+	const outcome = (result: Result | undefined, failed: boolean) => {
+		const stopped = failed && wasStopped(result);
+		return { done: true, result, stopped, error: failed && !stopped };
 	};
-
-	const assign = (id: string, toolName: string, args: unknown, done = false, error = false, result?: Result): Group => {
-		current ??= { members: [], started: Date.now() };
-		current.members.push({ id, kind: kindOf(toolName)!, toolName, args, label: label(toolName, args, cwd), done, error: error && !wasStopped(result), stopped: error && wasStopped(result), result });
-		groupOf.set(id, current);
-		return current;
+	// A history call counts as done even if the session ended before its result arrived.
+	const assign = (id: string, toolName: string, args: unknown, history?: Map<string, any>) => {
+		if (toolName === "todo") return;
+		const kind = kindOf(toolName);
+		if (!kind) {
+			current = undefined;
+			return;
+		}
+		const group = current ??= { members: [], started: Date.now() };
+		const result = history?.get(id);
+		const state = history ? outcome(result, Boolean(result?.isError)) : { done: false, error: false };
+		const member = { id, kind, toolName, args, label: label(toolName, args, cwd), ...state };
+		group.members.push(member);
+		calls.set(id, { group, member });
+		if (history) return;
+		group.timer ??= setInterval(() => rowInvalidate.get(group.members[0].id)?.(), 1000);
+		refresh(group);
 	};
 
 	const reset = () => {
-		for (const g of new Set(groupOf.values())) if (g.timer) clearInterval(g.timer);
-		groupOf.clear();
+		for (const { group, member } of calls.values()) if (group.members[0] === member) clearInterval(group.timer);
+		calls.clear();
 		current = undefined;
 		ready = false;
 	};
@@ -917,11 +926,7 @@ export default async function (pi: ExtensionAPI) {
 			if (msg.role !== "assistant") continue;
 			for (const part of msg.content ?? []) {
 				if (part.type === "text" && part.text.trim()) current = undefined;
-				if (part.type !== "toolCall") continue;
-				const result = results.get(part.id);
-				if (kindOf(part.name)) assign(part.id, part.name, part.arguments, true, Boolean(result?.isError), result);
-				// pi-tasklist's todo calls neither join nor end a group
-				else if (part.name !== "todo") current = undefined;
+				if (part.type === "toolCall") assign(part.id, part.name, part.arguments, results);
 			}
 		}
 		current = undefined;
@@ -953,17 +958,10 @@ export default async function (pi: ExtensionAPI) {
 	});
 	pi.on("tool_execution_start", async (event) => {
 		// Calls a codemode script makes show inside its own row, so they don't join or end a group
-		if (event.parentToolCallId || event.toolName === "todo") return;
-		if (!kindOf(event.toolName)) {
-			current = undefined;
-			return;
-		}
-		const group = assign(event.toolCallId, event.toolName, event.args);
-		tick(group);
-		refresh(group);
+		if (!event.parentToolCallId) assign(event.toolCallId, event.toolName, event.args);
 	});
 	pi.on("tool_execution_update", async (event) => {
-		const member = groupOf.get(event.toolCallId)?.members.find((m) => m.id === event.toolCallId);
+		const member = calls.get(event.toolCallId)?.member;
 		if (!member || member.kind !== "bash") return;
 		const text = (event.partialResult?.content ?? []).map((c: any) => c.text ?? "").join("");
 		const latest = text
@@ -974,15 +972,15 @@ export default async function (pi: ExtensionAPI) {
 		if (latest) member.latest = latest;
 	});
 	pi.on("tool_execution_end", async (event) => {
-		const group = groupOf.get(event.toolCallId);
-		const member = group?.members.find((m) => m.id === event.toolCallId);
-		if (!group || !member) return;
-		member.done = true;
-		member.stopped = event.isError && wasStopped(event.result);
-		member.error = event.isError && !member.stopped;
-		member.result = event.result;
+		const call = calls.get(event.toolCallId);
+		if (!call) return;
+		const { group, member } = call;
+		Object.assign(member, outcome(event.result, event.isError));
 		group.ended = group.members.every((m) => m.done) ? Date.now() : undefined;
-		tick(group);
+		if (group.ended !== undefined) {
+			clearInterval(group.timer);
+			group.timer = undefined;
+		}
 		refresh(group);
 	});
 	pi.on("session_shutdown", async () => reset());
@@ -993,9 +991,7 @@ export default async function (pi: ExtensionAPI) {
 	const memberLines = (m: Member, theme: any, width: number): string[] => {
 		const source = sourceOf(m.toolName, m.args);
 		const command = source === undefined ? m.label : `${m.toolName === "codemode" ? "" : "$ "}${String(source).trim()}`;
-		const commandLines = command.split("\n");
-		const [shown, more] = clip(commandLines);
-		const lines = wrapTextWithAnsi(theme.fg("toolTitle", shown + (more && `\n${more}`)), width);
+		const lines = wrapTextWithAnsi(theme.fg("toolTitle", clip(command)), width);
 		if (!m.result) return m.latest ? [...lines, ...wrapTextWithAnsi(theme.fg("muted", m.latest), width)] : lines;
 		const pis = pisResult.get(m.toolName);
 		if (pis) {
@@ -1028,7 +1024,7 @@ export default async function (pi: ExtensionAPI) {
 
 	const renderGrouped = (toolCallId: string, theme: any, context: any): Component | undefined => {
 		rowInvalidate.set(toolCallId, context.invalidate);
-		const group = groupOf.get(toolCallId);
+		const group = calls.get(toolCallId)?.group;
 		// Live rows wait for tool_execution_start to place them; history rows without a group render alone
 		if (!group) return live || !ready ? empty() : undefined;
 		if (group.members[0].id !== toolCallId) return empty();
@@ -1037,9 +1033,8 @@ export default async function (pi: ExtensionAPI) {
 			return clickable(group, tree(group, theme, members), context.expanded);
 		}
 
-		const { running, failed } = groupState(group);
-		if (running) {
-			const active = [...group.members].reverse().find((m) => !m.done) ?? group.members[group.members.length - 1];
+		const active = [...group.members].reverse().find((m) => !m.done);
+		if (active) {
 			// pi-background marks commands that its shortcut (ctrl+b unless set otherwise) can move to the background
 			const moveKey = (globalThis as any)[Symbol.for("pi-background.moveKey")]?.() ?? "ctrl+b";
 			const movable = (globalThis as any)[Symbol.for("pi-background.movable")]?.has(active.id) ? [theme.fg("muted", `  (${moveKey} to run in background)`)] : [];
@@ -1047,8 +1042,7 @@ export default async function (pi: ExtensionAPI) {
 			return { invalidate() {}, render: (width) => [spread(groupHead(group, theme), took(group, theme), width), ...below.map((l) => truncateToWidth(l, width, theme.fg("muted", "…")))] };
 		}
 		// Always the summary, even for one call ("Ran 1 shell command"), like Claude Code; a click or ctrl+o shows each one
-		const text = summary(group, false);
-		return clickable(group, { invalidate() {}, render: (width) => [spread(failMark(theme, failed) + theme.fg("dim", text) + failNote(theme, failed) + stopNote(theme, group), "", width)] }, context.expanded);
+		return clickable(group, { invalidate() {}, render: (width) => [spread(groupHead(group, theme, true), "", width)] }, context.expanded);
 	};
 
 	/** Whether a group shows as a tree: ctrl+o's state, unless a click changed it since ctrl+o was last toggled. */
@@ -1076,17 +1070,15 @@ export default async function (pi: ExtensionAPI) {
 	// no execution state, so they count as done
 	const finished = (context: { isPartial?: boolean; isError?: boolean; executionStarted?: boolean }) => !context.isError && (context.executionStarted ? !context.isPartial : !live);
 
-	const groupedTool = (toolName: string): ToolRenderers => ({
+	const groupedTool = (toolName: string, pis?: ToolRenderers["renderResult"]): ToolRenderers => ({
 		renderShell: "self",
 		renderCall(args: any, theme, context) {
 			const grouped = renderGrouped(context.toolCallId, theme, context);
 			if (grouped) return grouped;
 			// Expanded, a shell command or a codemode script shows in full, with every line; collapsed rows keep the short label
 			const source = sourceOf(toolName, args);
-			const lines = context.expanded && source !== undefined ? String(source ?? "").trim().split("\n") : undefined;
 			const prefix = toolName === "codemode" ? "codemode\n" : "$ ";
-			const [body, more] = lines ? clip(lines) : [];
-			const text = lines ? `${prefix}${body}${more && `\n${more}`}` : truncateToWidth(label(toolName, args, cwd), 400);
+			const text = context.expanded && source !== undefined ? prefix + clip(String(source ?? "").trim()) : truncateToWidth(label(toolName, args, cwd), 400);
 			const done = finished(context);
 			const mark = failMark(theme, context.isError);
 			// Wrapped lines continue under the text, past the dot, instead of at the left edge
@@ -1096,10 +1088,12 @@ export default async function (pi: ExtensionAPI) {
 					wrapTextWithAnsi(text, Math.max(10, width - 2)).map((line, i) => (i === 0 ? mark : "  ") + theme.fg(done ? "dim" : "toolTitle", line)),
 			};
 		},
-		renderResult(result, { expanded }, theme, context) {
+		renderResult(result, options, theme, context) {
 			// A group's first row draws every call's output in its tree
-			if (groupOf.has(context.toolCallId) || !expanded) return empty();
-			return new Text(expandedBody(theme, resultText(result as Result)), 0, 0);
+			if (calls.has(context.toolCallId) || !options.expanded) return empty();
+			// Pi's renderer can't reuse the empty component from a collapsed row
+			if (pis) return pis(result, options, theme, { ...context, lastComponent: undefined });
+			return new Text(clip(resultText(result as Result), theme), 0, 0);
 		},
 	});
 
@@ -1153,29 +1147,19 @@ export default async function (pi: ExtensionAPI) {
 			state.isRewrite = isNew && typeof (result as any).details?.diff === "string";
 			const file = diffOf(result, args);
 			const all = state.isRewrite ? editLines(result) : file;
-			const kept = file.length - all.filter((line) => line[0] === "+").length;
+			const [added, removed] = diffCounts(all);
+			const kept = file.length - added;
 			const asFile = isNew && (!state.isRewrite || (!expanded && kept < file.length / 4));
 			const path = String(args?.path ?? "");
 			const { lines, rows } = expanded ? { lines: all, rows: undefined } : asFile ? { lines: file, rows: previewOfFile(file, path) } : (state.preview ??= previewOfEdit(all, path, linesOf(resolve(context.cwd ?? cwd, path))));
-			state.changes = ([["+", "toolDiffAdded"], ["-", "toolDiffRemoved"]] as const)
-				.map(([sign, color]) => [all.filter((l) => l.startsWith(sign)).length, sign, color] as const)
-				.filter(([n]) => n)
-				.map(([n, sign, color]) => theme.fg(color, sign + n))
-				.join(" ");
+			state.changes = [added ? theme.fg("toolDiffAdded", `+${added}`) : "", removed ? theme.fg("toolDiffRemoved", `-${removed}`) : ""].filter(Boolean).join(" ");
 			// Only highlights a long new file as far as it shows
 			const last = Math.max(0, ...(rows ?? []).filter((row: number | string) => typeof row === "number"));
-			const box = new Container();
-			box.addChild(new DiffView(rows ? lines.slice(0, last + 1) : lines, theme, path, asFile, rows, expanded));
-			return box;
+			return new DiffView(rows ? lines.slice(0, last + 1) : lines, theme, path, asFile, rows, expanded);
 		},
 	});
 
 	const renderers: Record<string, ToolRenderers> = {
-		bash: groupedTool("bash"),
-		read: groupedTool("read"),
-		grep: groupedTool("grep"),
-		find: groupedTool("find"),
-		ls: groupedTool("ls"),
 		edit: fileTool("Editing", "Edited", editLines),
 		write: fileTool("Writing", "Wrote", (_result, args) => {
 			const lines = String(args?.content ?? "").replace(/\n$/, "").split("\n");
@@ -1203,30 +1187,23 @@ export default async function (pi: ExtensionAPI) {
 		renderResult(result, options, theme, context) {
 			if (own.renderResult) return frame(own.renderResult(result, options, theme, unframed(context)), "  ");
 			const text = resultText(result as Result);
-			return options.expanded && text ? frame(new Text(expandedBody(theme, text), 0, 0), "  ") : empty();
+			return options.expanded && text ? frame(new Text(clip(text, theme), 0, 0), "  ") : empty();
 		},
 	});
 
 	// Only the drawing changes: pi's own tools keep running, with their own schema and on/off state
 	pi.registerToolRenderer((toolName, next) => {
 		if (renderers[toolName]) return renderers[toolName];
-		if (!kindOf(toolName)) {
+		const kind = kindOf(toolName);
+		if (!kind) {
 			const own = next();
 			// Tools that draw their own frame, like bg_run, already fit in
 			return own && own.renderShell !== "self" ? otherTool(toolName, own) : own;
 		}
-		const own = groupedTool(toolName);
-		if (kindOf(toolName) !== "mcp" && kindOf(toolName) !== "code") return own;
-		// Expanded MCP and codemode results keep pi's own view, which shows images, limits long one-line JSON and
-		// lists a script's nested calls. It gets no lastComponent, since that may be the empty component drawn
-		// while the row was collapsed.
-		const pis = next()?.renderResult;
+		// Keep Pi's images, JSON limits and nested calls, both standalone and in a tree
+		const pis = kind === "mcp" || kind === "code" ? next()?.renderResult : undefined;
 		if (pis) pisResult.set(toolName, pis);
-		return {
-			...own,
-			renderResult: (result, options, theme, context) =>
-				!groupOf.has(context.toolCallId) && options.expanded && pis ? pis(result, { ...options, expanded: true }, theme, { ...context, lastComponent: undefined }) : own.renderResult!(result, options, theme, context),
-		};
+		return groupedTool(toolName, pis);
 	});
 
 	// pi only lists a tool's guidelines while the tool is on

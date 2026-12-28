@@ -51,13 +51,17 @@ for (const perReply of [false, true]) {
 	test(`jobs started ${perReply ? "one per reply" : "in one reply"} share a row in the chat, and so do the ones that exit 0`, async () => {
 		const pi = await startPi({ extensions, replies: [] });
 		const calls = [["train", "0.2"], ["eval", "0.6"], ["test", "1"]].map(([name, wait]) => fauxToolCall("bg_run", { command: `echo ${name}; sleep ${wait}`, name }));
+		// Pi may draw the first call before message_end has grouped it.
+		let redrawn = false;
+		const row = (c: any, expanded = false) => plain(pi.session.extensionRunner.getToolDefinition("bg_run")!.renderCall!(c.arguments, theme, { toolCallId: c.id, expanded, invalidate() { redrawn = true; } } as any).render(100));
+		row(calls[0]);
 		const starts = perReply ? calls.map((c) => fauxAssistantMessage(c)) : [fauxAssistantMessage(calls)];
 		pi.faux.setResponses([...starts, fauxAssistantMessage("Started."), fauxAssistantMessage("All done.")]);
 		await pi.session.prompt("run them");
 		await until(() => text(last(pi, "assistant")) === "All done.");
 
 		const sent = pi.session.messages.flatMap((m: any) => (m.role === "assistant" ? m.content.filter((c: any) => c.type === "toolCall") : []));
-		const row = (c: any, expanded = false) => plain(pi.runner.getToolDefinition("bg_run")!.renderCall!(c.arguments, theme, { toolCallId: c.id, expanded, invalidate() {} } as any).render(100));
+		assert.ok(redrawn);
 		const grouped = [["  Started 3 jobs · bg1 train · bg2 eval · bg3 test"], [], []];
 		assert.deepEqual(sent.map((c: any) => row(c)), grouped);
 		// ctrl+o shows each command again

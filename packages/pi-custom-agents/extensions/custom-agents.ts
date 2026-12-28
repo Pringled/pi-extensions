@@ -30,15 +30,10 @@ const STOP_MS = 10_000;
 // Set for the agents themselves, which don't get to start others
 const INSIDE = "PI_CUSTOM_AGENTS_INSIDE";
 
-interface Agent extends Pick<Step, "tools" | "skills" | "check" | "worktree"> {
-	name: string;
+interface Agent extends Omit<Step, "pause"> {
 	description?: string;
-	model?: string;
-	/** "fork" starts the agent from a copy of this conversation instead of from scratch */
-	context?: string;
 	/** Whether Pi may start it itself, with the run_agent tool */
 	auto?: boolean;
-	prompt: string;
 	/** The agents to run one after another or at the same time, when the file has steps */
 	steps?: Step[][];
 	/** Why its file can't be used, such as frontmatter that isn't valid YAML */
@@ -174,7 +169,7 @@ export default function (pi: ExtensionAPI) {
 			// The step that's running and the last thing it did, or only the names of several side by side. An agent without steps
 			// runs as one step without a name, so join("") is empty for it
 			const doing = (run: Run) => {
-				const steps = run.steps.join("") ? run.steps.join(", ") : "";
+				const steps = run.steps.join(", ");
 				const own = steps ? `${steps}: ` : "";
 				const last = run.steps.length > 1 ? undefined : run.activity.filter((line) => line.startsWith(own)).at(-1)?.slice(own.length).replace(/\s+/g, " ");
 				return steps || last ? `  ${[steps, last].filter(Boolean).join(" · ")}` : "";
@@ -332,7 +327,8 @@ export default function (pi: ExtensionAPI) {
 	}
 
 	// One step of an agent: its own copy of the repo when it asks for one, and then its check until that passes
-	async function runStep(entry: Run, step: Step, name: string, prompt: string, from: { ctx: ExtensionContext; agent?: string; skills: Map<string, string>; conversation?: string; shared?: string; session?: string }): Promise<Result> {
+	async function runStep(entry: Run, step: Step, prompt: string, from: { ctx: ExtensionContext; agent?: string; skills: Map<string, string>; conversation?: string; shared?: string; session?: string }): Promise<Result> {
+		const { name } = step;
 		const { ctx, agent, skills, conversation, shared, session } = from;
 		const { signal } = entry.controller;
 		if (signal.aborted) return { id: "", text: "It was stopped before it started.", failed: true };
@@ -429,16 +425,20 @@ export default function (pi: ExtensionAPI) {
 	};
 
 	// Starts a run or goes on with one, for /agent and for Pi's run_agent tool
-	function begin(ctx: ExtensionContext, { args, model, forked = false, continues }: { args: string; model?: string; forked?: boolean; continues?: "user" | "pi" }): { label: string } | { problem: string; type: "info" | "warning" | "error" } {
+	function begin(ctx: ExtensionContext, { args, model, forked = false, continues }: { args: string; model?: string; forked?: boolean; continues?: "user" | { agent: string } }): { label: string } | { problem: string; type: "info" | "warning" | "error" } {
 		let saved: Saved | undefined;
 		if (continues) {
 			const waiting = stoppedRuns(ctx);
-			const name = args.split(/\s+/)[0];
+			const name = continues === "user" ? args.split(/\s+/)[0] : continues.agent;
 			const match = waiting.find((run) => run.args.split(/\s+/)[0] === name);
+			if (continues !== "user") {
+				if (!match) throw new Error(`No agent called ${name} is waiting to continue`);
+				if (unanswered.has(match.run)) throw new Error("The user hasn't answered its report yet. Tell them what they have to decide, and wait for their answer");
+			}
 			saved = match ?? waiting[0];
 			if (!saved) return { problem: "No agent is waiting to continue", type: "info" };
 			const says = match ? args.slice(name.length).trim() : args;
-			if (says) saved = { ...saved, reports: [...saved.reports, { id: "", name: "you", said: continues, text: says, failed: false, before: saved.reports.length }] };
+			if (says) saved = { ...saved, reports: [...saved.reports, { id: "", name: "you", said: continues === "user" ? "user" : "pi", text: says, failed: false, before: saved.reports.length }] };
 			({ args, forked } = saved);
 			model ??= saved.model;
 		}
@@ -488,7 +488,7 @@ export default function (pi: ExtensionAPI) {
 					const { name } = step;
 					entry.steps.push(name);
 					// Whatever goes wrong fails the step, so the work before it is still reported and saved
-					const result = await runStep(entry, step, name, prompt, { ctx, agent: agent?.name, skills, conversation, shared: copy?.cwd, session }).catch((error) => ({ id: "", text: `It stopped with an error: ${error.message}`, failed: true }));
+					const result = await runStep(entry, step, prompt, { ctx, agent: agent?.name, skills, conversation, shared: copy?.cwd, session }).catch((error) => ({ id: "", text: `It stopped with an error: ${error.message}`, failed: true }));
 					entry.steps.splice(entry.steps.indexOf(name), 1);
 					return result;
 				},
@@ -596,11 +596,8 @@ export default function (pi: ExtensionAPI) {
 				continue: Type.Optional(Type.Boolean({ description: "true lets the agent that paused or failed go on, instead of starting a new run" })),
 			}),
 			async execute(_id, params, _signal, _onUpdate, ctx) {
-				const waiting = stoppedRuns(ctx).find((run) => run.args.split(/\s+/)[0] === params.agent);
-				if (params.continue && !waiting) throw new Error(`No agent called ${params.agent} is waiting to continue`);
-				if (params.continue && unanswered.has(waiting!.run)) throw new Error("The user hasn't answered its report yet. Tell them what they have to decide, and wait for their answer");
 				if (!params.continue && !auto.some(({ name }) => name === params.agent)) throw new Error(`There's no agent called ${params.agent} that you can start`);
-				const started = begin(ctx, { args: `${params.agent} ${params.message ?? ""}`.trim(), continues: params.continue ? "pi" : undefined });
+				const started = begin(ctx, { args: `${params.agent} ${params.message ?? ""}`.trim(), continues: params.continue ? { agent: params.agent } : undefined });
 				if ("problem" in started) throw new Error(started.problem);
 				return { content: [{ type: "text", text: `${started.label} is running. Its report comes in as a message, so there's nothing to wait for` }], details: undefined };
 			},
