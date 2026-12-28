@@ -55,8 +55,14 @@ const FILE_TOOL_GUIDELINES: Record<string, string[]> = {
 	],
 };
 
-const MAX_DIFF_ROWS = 10;
+// An edit shows about this many rows, or a few more if that finishes a place
+const DIFF_ROWS = 12;
+const MAX_DIFF_ROWS = 15;
+const MIN_PLACE_ROWS = 6;
+const MAX_FILE_ROWS = 10;
 const NEW_FILE_ROWS = 3;
+const MAX_FILE_NAMES = 6;
+const HEADING = /^#{1,6} /;
 const MODIFIERS = String.raw`(?:(?:export|default|async|abstract|final|static|public|private|protected|pub(?:\(\w+\))?|unsafe) )*`;
 const DECLARATION = new RegExp(String.raw`^\s*${MODIFIERS}(?:(?:def|class|function|func|fn|interface|struct|enum|impl|trait|record)\b[^:]|type \w+.* (?:=|struct|interface)|const \w+ = (?:async )?(?:function\b|\(.*=>|\w+ =>))`);
 const BG_RESET = "\x1b[49m";
@@ -435,46 +441,158 @@ function withBackground(line: string, spans: Span[], on: string, off: string): s
 /** The code of a diff line, without its sign and number. */
 const codeOf = (line: string) => /^[+\- ]\s*\d*\s(.*)$/.exec(line)?.[1] ?? line.slice(1);
 
+const linesOf = (file: string) => {
+	try {
+		return readFileSync(file, "utf8").split(/\r?\n/);
+	} catch {
+		return undefined;
+	}
+};
 const hasCode = (line: string) => codeOf(line).trim() !== "";
 
-/** Which lines of a diff to show until it's opened. */
-function previewOf(lines: string[], isNew: boolean): number[] {
+const range = (from: number, to: number) => Array.from({ length: Math.max(0, to - from) }, (_, i) => from + i);
+const indentOf = (code: string) => /^\s*/.exec(code)![0].length;
+const isChange = (line: string) => /^[+-]/.test(line);
+const isMarkdown = (path: string) => /\.mdx?$/i.test(path);
+const isSkip = (line: string) => /^\s+\.\.\.$/.test(line);
+
+/** What a long new file has in it: its functions, classes or headings, or else its first lines. */
+function previewOfFile(lines: string[], path: string): number[] {
 	const all = lines.map((_, i) => i);
-	if (isNew) {
-		if (lines.length <= MAX_DIFF_ROWS) return all;
-		const code = all.filter((i) => hasCode(lines[i]));
-		let start = Math.max(0, code.findIndex((i) => DECLARATION.test(codeOf(lines[i]))));
-		for (let k = 0; k < 2 && start > 0 && /^\s*(?:@|#\[)/.test(codeOf(lines[code[start - 1]])); k++) start--;
-		return code.slice(Math.max(0, Math.min(start, code.length - NEW_FILE_ROWS))).slice(0, NEW_FILE_ROWS);
+	if (lines.length <= MAX_FILE_ROWS) return all;
+	const names = all.filter((i) => (isMarkdown(path) ? HEADING : DECLARATION).test(codeOf(lines[i])));
+	if (names.length > 1) return names.slice(0, MAX_FILE_NAMES);
+	const code = all.filter((i) => hasCode(lines[i]));
+	const start = Math.max(0, code.indexOf(names[0]));
+	return code.slice(Math.max(0, Math.min(start, code.length - NEW_FILE_ROWS))).slice(0, NEW_FILE_ROWS);
+}
+
+/** The function, class or heading that code with this indent is in, looking up from the line before it. */
+function scopeAbove(code: string[], indent: number, headings: boolean): number {
+	for (let i = code.length - 1; i >= 0; i--) {
+		if (headings) {
+			if (HEADING.test(code[i])) return i;
+			continue;
+		}
+		if (indent === 0) return -1;
+		// A closing bracket ends something else, or a signature of several lines
+		if (!code[i].trim() || /^\s*[)\]}]/.test(code[i]) || indentOf(code[i]) >= indent) continue;
+		indent = indentOf(code[i]);
+		if (DECLARATION.test(code[i]) || (indent === 0 && /\w/.test(code[i]))) return i;
 	}
+	return -1;
+}
 
-	const isChange = (i: number) => /^[+-]/.test(lines[i] ?? "");
-	const changed = all.filter(isChange);
-	const withCode = changed.filter((i) => hasCode(lines[i]));
-	const changes = withCode.length ? withCode : changed;
-	const near = all.filter((i) => isChange(i) || ((isChange(i - 1) || isChange(i + 1)) && hasCode(lines[i])));
-	const whole = [near, changed].find((rows) => rows.length <= MAX_DIFF_ROWS);
-	// One line over is better shown than counted
-	if (whole || changes.length <= MAX_DIFF_ROWS + 1) return whole ?? changes;
+/**
+ * What an edit shows until it's opened: each changed place under a line that says where it is, with an empty row
+ * between places. `file` is the file after the edit, to find a function that starts above the diff's own lines.
+ */
+function previewOfEdit(diff: string[], path: string, file: string[] | undefined): { lines: string[]; rows: Array<number | string> } {
+	const headings = isMarkdown(path);
+	const codeOnly = diff.some((line) => isChange(line) && hasCode(line));
+	const matters = (line: string) => isChange(line) && (!codeOnly || hasCode(line));
 
-	// Too long: the end of the new code, the start of each place, old and new, and then whatever still fits
-	const added = changes.filter((i) => lines[i][0] === "+");
-	const shown = new Set((added.length ? added : changes).slice(-2));
-	const take = (rows: number[]) => rows.forEach((i) => shown.size < MAX_DIFF_ROWS && shown.add(i));
+	// Unchanged lines have their old number, so count along for the new one
+	let offset = 0;
+	const newNumber = diff.map((line) => {
+		const n = Number(/^.\s*(\d+)/.exec(line)?.[1]) + (line[0] === "+" ? 0 : offset);
+		offset += line[0] === "+" ? 1 : line[0] === "-" ? -1 : 0;
+		return n;
+	});
+	// The file may have changed again since the edit
+	const current = file && diff.every((line, i) => line[0] === "-" || isSkip(line) || file[newNumber[i] - 1] === codeOf(line)) ? file : undefined;
+
+	// Changes with at most two unchanged lines between them are one place, and show those lines
 	const places: number[][] = [];
-	changes.forEach((i, k) => {
-		if (k && all.slice(changes[k - 1] + 1, i).every(isChange)) places.at(-1)!.push(i);
+	diff.forEach((line, i) => {
+		if (!matters(line)) return;
+		const place = places.at(-1);
+		const between = place ? range(place.at(-1)! + 1, i).filter((k) => !isChange(diff[k])) : [];
+		if (place && between.length <= 2 && !between.some((k) => isSkip(diff[k]))) place.push(...between, i);
 		else places.push([i]);
 	});
+
+	const lines: string[] = [];
+	const at: number[] = [];
+	const landmarks: Array<number | undefined> = [];
+	let copied = 0;
+	// Functions that are already on screen, by line number
+	const named = new Set<number>();
+	const copyTo = (end: number) => {
+		for (; copied < end; copied++) at[copied] = lines.push(diff[copied]) - 1;
+	};
 	for (const place of places) {
-		const [before, after] = ["-", "+"].map((sign) => place.filter((i) => lines[i][0] === sign));
-		// A single line of a place says too little
-		if (MAX_DIFF_ROWS - shown.size < 2) break;
-		take([before[0], after[0], after[1], before[1], after[2]].filter((i) => i !== undefined));
+		const first = place[0];
+		let start = first;
+		while (start > 0 && !isSkip(diff[start - 1])) start--;
+		const code = codeOf(diff[first]);
+		landmarks.push(undefined);
+		const own = place.filter((i) => diff[i][0] === "+").map((i) => newNumber[i]);
+		// A change that starts with a function or heading says where it is itself
+		if (headings ? HEADING.test(code) : DECLARATION.test(code) || /^\s*(?:@|#\[)/.test(code)) {
+			own.forEach((n) => named.add(n));
+			continue;
+		}
+
+		const above = range(start, first).filter((i) => diff[i][0] !== "-");
+		const indent = Math.min(...place.filter((i) => matters(diff[i])).map((i) => indentOf(codeOf(diff[i]))));
+		const near = above[scopeAbove(above.map((i) => codeOf(diff[i])), indent, headings)];
+		const far = near === undefined && current ? scopeAbove(current.slice(0, newNumber[first] - 1), indent, headings) + 1 : 0;
+		const scope = near === undefined ? far : newNumber[near];
+		const isNewScope = scope > 0 && !named.has(scope);
+		[scope, ...own].forEach((n) => named.add(n));
+		if (isNewScope && near === undefined) {
+			copyTo(start);
+			const shift = diff.reduce((n, line, i) => (newNumber[i] > scope ? n : n + (line[0] === "+" ? 1 : line[0] === "-" ? -1 : 0)), 0);
+			const width = (/^.(\s*\d+)/.exec(diff[first])?.[1] ?? "").length;
+			landmarks[landmarks.length - 1] = lines.push(` ${String(scope - shift).padStart(width)} ${current![scope - 1]}`) - 1;
+			continue;
+		}
+		const before = above.filter((i) => diff[i][0] === " " && (hasCode(diff[i]) || indent === 0)).at(-1);
+		const landmark = isNewScope && diff[near][0] === " " ? near : before;
+		copyTo(first);
+		if (landmark !== undefined && hasCode(diff[landmark])) landmarks[landmarks.length - 1] = at[landmark];
 	}
-	take(added);
-	take(changes);
-	return [...shown].sort((a, b) => a - b);
+	copyTo(diff.length);
+
+	const rows: Array<number | string> = [];
+	let shown = 0;
+	for (const place of places) {
+		const landmark = landmarks[shown];
+		const start = landmark === undefined ? [] : [landmark];
+		const gap = rows.length ? 1 : 0;
+		// With its empty lines if there's room, since they keep two new functions apart
+		const spaced = [...start, ...range(at[place[0]], at[place.at(-1)!] + 1)];
+		const whole = rows.length + gap + spaced.length <= DIFF_ROWS ? spaced : [...start, ...place.map((i) => at[i])];
+		const fits = rows.length < DIFF_ROWS && rows.length + gap + whole.length <= MAX_DIFF_ROWS;
+		const room = DIFF_ROWS - rows.length - gap;
+		if (!fits && room < MIN_PLACE_ROWS) break;
+		if (gap) rows.push("");
+		rows.push(...(fits ? whole : startAndEnd(lines, whole, room)));
+		shown++;
+		if (!fits) break;
+	}
+	const more = places.length - shown;
+	if (more) rows.push(`⋯ ${more} more ${more === 1 ? "place" : "places"}`);
+	return { lines, rows };
+}
+
+/** The part of a long place that fits: its old and new start, the end of its new code, and more of the new code. */
+function startAndEnd(lines: string[], place: number[], room: number): Array<number | string> {
+	const changes = place.filter((i) => isChange(lines[i]));
+	const [before, after] = ["-", "+"].map((sign) => changes.filter((i) => lines[i][0] === sign));
+	const landmark = isChange(lines[place[0]]) ? [] : [place[0]];
+	const order = [...new Set([...landmark, ...(after.length ? after : before).slice(-2), before[0], after[0], after[1], before[1], after[2], ...after, ...before].filter((i) => i !== undefined))];
+	const withMarks = (shown: number[]) =>
+		shown.flatMap((i, k): Array<number | string> => {
+			const skipped = k ? place.slice(place.indexOf(shown[k - 1]) + 1, place.indexOf(i)).filter((n) => hasCode(lines[n])) : [];
+			// The mark takes a row too, so a single line is shown instead
+			return skipped.length > 1 ? [`⋯ ${skipped.length} lines`, i] : [...skipped, i];
+		});
+	for (let n = room; ; n--) {
+		const rows = withMarks(order.slice(0, n).sort((a, b) => a - b));
+		if (rows.length <= room || n === 1) return rows;
+	}
 }
 
 class DiffView implements Component {
@@ -488,7 +606,8 @@ class DiffView implements Component {
 		path = "",
 		// Every line of a new file is added, so only the numbers and signs say so and the code stays easy to read
 		private isNew = false,
-		private rows: number[] = lines.map((_, i) => i),
+		// Text is a row of its own, such as an empty one between two places
+		private rows: Array<number | string> = lines.map((_, i) => i),
 	) {
 		const palette = paletteFor(theme);
 		const bands = (this.bands = diffBands(theme));
@@ -529,13 +648,12 @@ class DiffView implements Component {
 		if (this.cachedRender?.width === width) return this.cachedRender.lines;
 
 		const { addedBg, removedBg } = this.bands;
-		const out = this.rows.map((i, k) => {
+		const out = this.rows.map((i) => {
+			if (typeof i === "string") return truncateToWidth(this.theme.fg("dim", i && `    ${i}`), width);
 			const line = this.lines[i];
 			const sign = line[0];
 			const num = /^[+\- ](\s*\d*)\s/.exec(line)?.[1] ?? "";
-			// Marks a jump: over any code between two rows, and over changes before the first
-			const skipped = this.lines.slice(k ? this.rows[k - 1] + 1 : 0, i).some((l) => hasCode(l) && (k > 0 || /^[+-]/.test(l)));
-			const gutterText = `${skipped ? "  ⋯ " : "    "}${num} ${sign === " " ? " " : sign} `;
+			const gutterText = `    ${num} ${sign === " " ? " " : sign} `;
 			// Line numbers and +/- signs tinted to match their band, like Claude Code, instead of dim gray
 			const gutter = this.theme.fg(sign === "+" ? "toolDiffAdded" : sign === "-" ? "toolDiffRemoved" : "dim", gutterText);
 			const inner = Math.max(10, width);
@@ -830,21 +948,23 @@ export default async function (pi: ExtensionAPI) {
 			if (isPartial) return empty();
 			if (context.isError) return errorText(theme, resultText(result as Result), expanded);
 			const args = context.args as any;
-			const lines = diffOf(result, args);
-			const rows = expanded ? undefined : previewOf(lines, isNew);
+			const all = diffOf(result, args);
+			const path = String(args?.path ?? "");
+			const { state } = context as any;
+			const { lines, rows } = expanded ? { lines: all, rows: undefined } : isNew ? { lines: all, rows: previewOfFile(all, path) } : (state.preview ??= previewOfEdit(all, path, linesOf(resolve(context.cwd ?? cwd, path))));
 			const counts = (of: string[]) =>
 				([["+", "toolDiffAdded"], ["-", "toolDiffRemoved"]] as const)
 					.map(([sign, color]) => [of.filter((l) => l.startsWith(sign)).length, sign, color] as const)
 					.filter(([n]) => n)
 					.map(([n, sign, color]) => theme.fg(color, sign + n))
 					.join(" ");
-			const left = rows ? lines.filter((_, i) => !rows.includes(i)) : [];
-			const hidden = left.some((line) => /^[+-]/.test(line) && hasCode(line)) ? theme.fg("dim", "  ⋯ hidden ") + counts(left) : "";
-			(context as any).state.changes = counts(lines) + hidden;
+			const left = rows ? lines.filter((_: string, i: number) => !rows.includes(i)) : [];
+			const hidden = left.some((line: string) => isChange(line) && hasCode(line)) ? theme.fg("dim", "  ⋯ hidden ") + counts(left) : "";
+			state.changes = counts(lines) + hidden;
 			// Only highlights a long new file as far as it shows
-			const last = Math.max(0, ...(rows ?? []));
+			const last = Math.max(0, ...(rows ?? []).filter((row: number | string) => typeof row === "number"));
 			const box = new Container();
-			box.addChild(new DiffView(rows ? lines.slice(0, last + 1) : lines, theme, String(args?.path ?? ""), isNew, rows));
+			box.addChild(new DiffView(rows ? lines.slice(0, last + 1) : lines, theme, path, isNew, rows));
 			return box;
 		},
 	});

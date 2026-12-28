@@ -126,42 +126,58 @@ test("an edit shows what changed as a diff under the row", async () => {
 	const band = /^\x1b\[48;[\d;]*m/.exec(slice[0])![0];
 	const marked = [...slice[0].matchAll(/(\x1b\[48;[\d;]*m)(.*?)(?=\x1b\[48;)/g)].filter(([, bg]) => bg !== band);
 	assert.deepEqual(plain(marked.map(([, , text]) => text)), ["[1:]"]);
-	assert.deepEqual(lines.map((line) => line.trim()), ["1 - print('hello')", "1 + print('bye')", "2   print('done')"]);
+	assert.deepEqual(lines.map((line) => line.trim()), ["1 - print('hello')", "1 + print('bye')"]);
 	await pi.dispose();
 });
 
-test("a long edit shows old and new code from each place, and says how much is hidden until it's opened", async () => {
+test("an edit shows each place it changed under the function it's in, and says what is hidden until it's opened", async () => {
 	const pi = await startPi({ extensions, mode: "print" });
 	const numbered = (from: number, to: number, sign: string, name = "x") => Array.from({ length: to - from + 1 }, (_, i) => `${sign}${String(from + i).padStart(2)} ${name}${from + i}`);
-	const shows = (tool: string, lines: string[], expanded = false) => {
-		const [args, details] = tool === "write" ? [{ path: "a.py", content: lines.join("\n") }, {}] : [{ path: "a.py" }, { diff: lines.join("\n") }];
-		const context = { toolCallId: "e1", args, expanded, isError: false, isPartial: false, executionStarted: true, state: {}, invalidate() {} };
+	const shows = (tool: string, lines: string[], expanded = false, path = "a.py") => {
+		const [args, details] = tool === "write" ? [{ path, content: lines.join("\n") }, {}] : [{ path }, { diff: lines.join("\n") }];
+		const context = { toolCallId: "e1", args, expanded, isError: false, isPartial: false, executionStarted: true, cwd: pi.cwd, state: {}, invalidate() {} };
 		const renderers = pi.runner.resolveToolRenderers(tool, () => undefined)!;
 		const header = renderers.renderCall!(args, theme, context as any);
 		const body = renderers.renderResult!({ content: [], details } as any, { expanded, isPartial: false }, theme, context as any).render(80);
-		return [plain(header.render(80))[0].split("a.py  ")[1], ...plain(body).map((line) => line.trim())];
+		return [plain(header.render(80))[0].split(`${path}  `)[1], ...plain(body).map((line) => line.trim())];
 	};
-	const places = [" 1 a", "+ 2 b", " 3 c", " 4 d", "   ...", " 20 e", "-21 f", "+21 g", " 22 "];
 
-	// One unchanged line around each change as long as that fits, and a mark at each jump
-	assert.deepEqual(shows("edit", [" 1 a", " 2 b", "- 3 c", "+ 3 d", " 4 e", " 5 f"]), ["+1 -1", "2   b", "3 - c", "3 + d", "4   e"]);
-	assert.deepEqual(shows("edit", places), ["+2 -1", "1   a", "2 + b", "3   c", "⋯ 20   e", "21 - f", "21 + g"]);
-	assert.deepEqual(shows("edit", [...places, ...numbered(23, 29, "+")]).slice(0, 5), ["+9 -1", "2 + b", "⋯ 21 - f", "21 + g", "23 + x23"]);
-	assert.equal(shows("edit", numbered(1, 11, "+")).length, 12);
-	// Then the end of the new code, the start of every place, and more of the new code
-	assert.deepEqual(shows("edit", [...numbered(1, 8, "-", "old"), ...numbered(1, 9, "+"), "+10 "]), [
-		"+10 -8  ⋯ hidden +2 -6", "1 - old1", "2 - old2", "⋯  1 + x1", "2 + x2", "3 + x3", "4 + x4", "5 + x5", "6 + x6", "⋯  8 + x8", "9 + x9",
+	const places = [
+		"  1 import csv", "+ 2 import sys", "  2 ", "   ...",
+		"  5 def load(path):", "  6     rows = read(path)", "- 7     return rows", "+ 8     return rows or []", "  8 ", "   ...",
+		" 20     b = 2", " 21     c = 3", "+23     check(c)", " 22     d = 4", " 23     e = 5", " 24     f = 6", "+28     check(f)",
+	];
+	const shown = ["+4 -1", "1   import csv", "2 + import sys", "", "5   def load(path):", "7 -     return rows", "8 +     return rows or []", ""];
+	assert.deepEqual(shows("edit", places), [...shown, "21       c = 3", "23 +     check(c)", "", "24       f = 6", "28 +     check(f)"]);
+	// A function that starts above the diff's own lines comes from the file, as long as that still matches
+	const file = ["import csv", "import sys", "", "", "", "def load(path):", "    rows = read(path)", "    return rows or []", "", ...Array(6).fill(""), "def report(", "    path,", "):", "    # Totals", "    a = 1", "    b = 2", "    c = 3", "    check(c)", "    d = 4", "    e = 5", "    f = 6", "", "    check(f)"];
+	const matching = places.map((line) => ({ " 20     b = 2": " 20     b = 2", "+28     check(f)": "+27     check(f)" })[line] ?? line);
+	file.splice(26, 1);
+	writeFileSync(join(pi.cwd, "a.py"), file.join("\n"));
+	assert.deepEqual(shows("edit", matching), [...shown, "15   def report(", "23 +     check(c)", "", "24       f = 6", "27 +     check(f)"]);
+	writeFileSync(join(pi.cwd, "a.py"), "");
+	// Changes close together are one place, a new function names itself, and Markdown has headings
+	assert.deepEqual(shows("edit", [" 1 a", "+ 2 b", " 2 ", "+ 4 c"]), ["+2", "1   a", "2 + b", "2", "4 + c"]);
+	assert.deepEqual(shows("edit", [" 1 a", "+ 2 def b():", "+ 3     pass"]), ["+2", "2 + def b():", "3 +     pass"]);
+	assert.deepEqual(shows("edit", ["+ 1 def b():", "+ 2     pass", "+ 3 ", "+ 4 c = 1"]), ["+4", "1 + def b():", "2 +     pass", "3 +", "4 + c = 1"]);
+	// A function's name isn't repeated
+	assert.deepEqual(shows("edit", ["- 1 def b():", "+ 1 def b(x):", "  2     a = 1", "  3     b = 2", "  4     c = 3", "+ 5     d = x"]).slice(3), ["", "4       c = 3", "5 +     d = x"]);
+	assert.deepEqual(shows("edit", [" 1 # A", " 2 b", "- 3 c", "+ 3 d"], false, "a.md"), ["+1 -1", "1   # A", "3 - c", "3 + d"]);
+
+	// A long place shows its old and new start and the end of its new code, and later places are counted
+	assert.equal(shows("edit", numbered(1, 15, "+")).length, 16);
+	assert.deepEqual(shows("edit", [...numbered(1, 8, "-", "old"), ...numbered(1, 9, "+"), "+10 ", " 9 ", "10 ".padStart(4), " 11 ", "+14 y"]), [
+		"+11 -8  ⋯ hidden +2 -6", "1 - old1", "2 - old2", "⋯ 6 lines", "1 + x1", "2 + x2", "3 + x3", "4 + x4", "5 + x5", "6 + x6", "7 + x7", "8 + x8", "9 + x9", "⋯ 1 more place",
 	]);
-	assert.deepEqual(shows("edit", [...numbered(1, 12, "-"), "+ 1 new"]).slice(-2), ["9 - x9", "⋯  1 + new"]);
-	assert.deepEqual(shows("edit", numbered(1, 14, "-")).slice(-3), ["8 - x8", "⋯ 13 - x13", "14 - x14"]);
-	// Also when only an empty line is between the places
-	const pairs = [1, 3, 5, 7, 9, 11].flatMap((n) => [`-${String(n).padStart(2)} a${n}`, `+${String(n).padStart(2)} b${n}`, ` ${String(n + 1).padStart(2)} `]);
-	assert.deepEqual(shows("edit", pairs), ["+6 -6  ⋯ hidden -2", ...[1, 3, 5, 7].flatMap((n) => [`${n} - a${n}`, `${n} + b${n}`]), "⋯  9 + b9", "⋯ 11 + b11"]);
+	assert.deepEqual(shows("edit", numbered(1, 20, "-")).slice(-3), ["⋯ 9 lines", "19 - x19", "20 - x20"]);
 	assert.deepEqual([shows("edit", numbered(2, 30, "+"), true)[0], shows("edit", numbered(2, 30, "+"), true).length], ["+29", 30]);
 
 	const body = numbered(1, 9, "").map((line) => line.trim());
 	assert.deepEqual(shows("write", ["import os", "", "go()"]), ["+3", "1 + import os", "2 +", "3 + go()"]);
-	assert.deepEqual(shows("write", ["import os", "", "@cached", "def run():", "", "    go()", ...body]), ["+15  ⋯ hidden +12", "⋯  3 + @cached", "4 + def run():", "6 +     go()"]);
+	assert.deepEqual(shows("write", ["import os", "", "@cached", "def run():", "", "    go()", ...body]), ["+15  ⋯ hidden +12", "4 + def run():", "6 +     go()", "7 + 1 x1"]);
+	// Or what's in it
+	assert.deepEqual(shows("write", ["import os", "", "class A:", "    def b(self):", ...body, "    def c(self):"]).slice(1), ["3 + class A:", "4 +     def b(self):", "14 +     def c(self):"]);
+	assert.deepEqual(shows("write", ["# A", ...body, "## B"], false, "a.md").slice(1), ["1 + # A", "11 + ## B"]);
 	assert.deepEqual(shows("write", ["", "type git", "", ...body]).slice(1, 3), ["2 + type git", "4 + 1 x1"]);
 	await pi.dispose();
 });
@@ -197,7 +213,7 @@ test("Go diffs that Shiki's regexes choke on still render", async () => {
 	const context = { toolCallId: "e1", args, expanded: false, isError: false, isPartial: false, executionStarted: true, state: {}, invalidate() {} };
 	const renderers = pi.runner.resolveToolRenderers("edit", () => undefined)!;
 	const [first, second] = diffs.map((diff) =>
-		plain(renderers.renderResult!({ content: [], details: { diff: diff.join("\n") } } as any, { expanded: false, isPartial: false }, theme, context as any).render(200))
+		plain(renderers.renderResult!({ content: [], details: { diff: diff.join("\n") } } as any, { expanded: true, isPartial: false }, theme, context as any).render(200))
 			.map((line) => line.trim().replace(/\s+/g, " ")),
 	);
 	assert.equal(first[0], "1 - type T struct {");

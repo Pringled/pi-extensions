@@ -14,7 +14,7 @@ pi install npm:pi-polish
 ## Features
 
 - Shell commands, file reads, searches, web fetches, MCP calls and [pi-background](../pi-background) jobs in a row fold into one line, such as `Ran 3 shell commands, read 2 files, started 1 background job`. Click a row (or press `ctrl+o` for all of them) to see each command and its output.
-- Edits show as diffs in a green and red that suit your terminal's background, and new files as plain code, both with syntax highlighting. Long ones show the lines that matter most; click one to see all of it.
+- Edits show as diffs in a green and red that suit your terminal's background, and new files as plain code, both with syntax highlighting. Each change is shown under the function it's in, and long ones are shortened; click one to see all of it.
 - A red dot marks tool calls that failed. Click `2 failed` to open only those.
 - A status line in your theme's accent color shows what Pi is doing, the time and the tokens so far, and after 30 seconds or more, a dim line says how long it worked and when it was done. `ctrl+o` shows the times of shorter runs and of tool calls too.
 - `❯` marks your messages and the input, and `●` marks Pi's replies.
