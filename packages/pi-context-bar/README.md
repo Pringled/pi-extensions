@@ -20,7 +20,7 @@ pi install npm:pi-context-bar
 - The total cost of the session so far, left out for local and other free models while it's $0.
 - Statuses other extensions set, such as a quota or a running job, when there's room for them.
 
-In a narrow window the bar shrinks first, and then the least important details go. The model and the context percentage always stay.
+In a narrow window the bar shrinks first, and then the least important details go. The model and the context percentage always stay, and so does a limit that's at 80% or more.
 
 It replaces Pi's default footer.
 
