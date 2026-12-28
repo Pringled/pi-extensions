@@ -11,6 +11,17 @@ test("the footer shows the model, branch, context and other extensions' statuses
 	await pi.session.prompt("hello");
 	const [line] = plain(pi.ui.footer.render(200));
 	assert.match(line, /^faux\/faux-1 │ ⎇ main │ Context ━+ \d+k?\/128k \(<?\d+%\) │ first status │ second$/);
+	// A text from another extension that can be clicked, when there's room
+	let opened = 0;
+	(globalThis as any)[Symbol.for("pi-context-bar.item")]("artifacts", "3 artifacts", () => opened++);
+	const [wide] = plain(pi.ui.footer.render(200));
+	assert.match(wide, /\) │ 3 artifacts │ first status/);
+	for (const x of [wide.indexOf("3 art"), wide.indexOf("first")]) pi.ui.footer.handleMouse({ type: "click", button: "left", x });
+	assert.equal(opened, 1);
+	// It's the first to go in a narrower window, and doesn't come back when other parts go too
+	const widths = Array.from({ length: 100 }, (_, i) => 120 - i).filter((width) => /artifacts/.test(plain(pi.ui.footer.render(width))[0]));
+	assert.equal(widths.length, 120 - widths.at(-1)! + 1);
+	assert.match(plain(pi.ui.footer.render(widths.at(-1)! - 1))[0], /Context ━+ .*\)$/);
 	await pi.dispose();
 });
 
