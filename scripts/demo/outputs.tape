@@ -1,7 +1,9 @@
 Output "assets/images/pi-outputs-dark.gif"
 
 Source "scripts/demo/style-dark.tape"
-Set Height 760
+# Wide enough for the number of artifacts in the context bar
+Set Width 1620
+Set Height 900
 
 Hide
 Type "cd $DEMO_HOME/sweep && clear && exec $PI_PREFIX env HOME=$DEMO_HOME pi $PI_FLAGS 2>/dev/null"
