@@ -15,7 +15,7 @@ Sleep 1s
 Type@20ms "Print the Python version."
 Sleep 500ms
 Enter
-Wait+Screen@120s /(?s)Python 3.*\d+s · \d+:\d+ [AP]M/
+Wait+Screen@120s /●[^❯]*Python 3[^…❯]*\n\s*─{40}/
 Sleep 3s
 Type@20ms "Use uv run for Python in this repo, never bare python."
 Sleep 500ms
@@ -30,5 +30,5 @@ Type@20ms "Print the Python version."
 Sleep 500ms
 Enter
 Wait+Screen@120s /uv run python/
-Wait+Screen@120s /\d+s · \d+:\d+ [AP]M/
+Wait+Screen@120s /●[^…❯]*\n\s*─{40}/
 Sleep 5s
