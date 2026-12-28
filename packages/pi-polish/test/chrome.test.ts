@@ -48,8 +48,9 @@ test("scrolled up, the way back to the end sits in the line above the input, or 
 	};
 	const [lines, at] = draw(["text", "─".repeat(50), "❯ hi"]);
 	assert.deepEqual([lines[0], lines[2]], ["text", "❯ hi"]);
-	assert.match(lines[1], /^─+ ↓ Latest.* ──$/);
+	assert.match(lines[1], /^─+ ↓ Jump to latest.* ─+$/);
 	assert.equal(lines[1].slice(at.column, at.column + at.width), lines[1].match(/ ↓.* /)![0]);
+	assert.match(draw(["text", "─".repeat(34)])[0][1], /^─+ ↓ Latest.* ─+$/);
 	assert.match(draw(["text", "❯ hi"])[0][0], /PI/);
 	await pi.dispose();
 });
