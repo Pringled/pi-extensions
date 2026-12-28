@@ -130,7 +130,7 @@ test("an edit shows what changed as a diff under the row", async () => {
 	await pi.dispose();
 });
 
-test("a long edit shows only what changed and a new file its first function, until they're opened", async () => {
+test("a long edit shows only its new code and a new file its first function, until they're opened", async () => {
 	const pi = await startPi({ extensions, mode: "print" });
 	const numbered = (from: number, to: number, sign: string) => Array.from({ length: to - from + 1 }, (_, i) => `${sign}${String(from + i).padStart(2)} x${from + i}`);
 	const shows = (tool: string, lines: string[], expanded = false) => {
@@ -144,9 +144,11 @@ test("a long edit shows only what changed and a new file its first function, unt
 	assert.deepEqual(shows("edit", places), ["1   a", "2 + b", "3   c", "⋯", "20   e", "21 - f", "21 + g"]);
 	assert.deepEqual(shows("edit", [...places, "   ...", "+40 h", "+41 ", " 42 i"]), ["2 + b", "21 - f", "21 + g", "40 + h"]);
 	assert.deepEqual(shows("edit", [" 1 a", ...numbered(2, 13, "+")]), ["2 + x2", "3 + x3", "4 + x4", "5 + x5", "⋯ 4 more lines", "10 + x10", "11 + x11", "12 + x12", "13 + x13"]);
+	assert.deepEqual(shows("edit", [...numbered(1, 9, "-"), "+ 1 new"]), ["1 + new"]);
+	assert.deepEqual(shows("edit", numbered(1, 10, "-")).slice(3, 6), ["4 - x4", "⋯ 2 more lines", "7 - x7"]);
 	assert.equal(shows("edit", numbered(2, 30, "+"), true).length, 29);
-	assert.deepEqual(shows("write", ["import os", "", "def run():", "    go()", "", "run()"]), ["3 + def run():", "4 +     go()", "5 +", "⋯ 3 more lines"]);
-	assert.deepEqual(shows("write", ["", "a", "b", "c", "d"]), ["2 + a", "3 + b", "4 + c", "⋯ 2 more lines"]);
+	assert.deepEqual(shows("write", ["import os", "", "def run():", "    go()", "", "run()"]), ["3 + def run():", "4 +     go()", "6 + run()"]);
+	assert.deepEqual(shows("write", ["", "a", "", "b", "c", "d"]), ["2 + a", "4 + b", "5 + c"]);
 	await pi.dispose();
 });
 

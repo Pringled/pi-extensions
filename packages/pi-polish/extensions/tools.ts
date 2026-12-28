@@ -438,20 +438,22 @@ function previewOf(lines: string[], isNew: boolean): Array<number | string> {
 	const all = lines.map((_, i) => i);
 	const hasCode = (i: number) => codeOf(lines[i]).trim() !== "";
 	if (isNew) {
-		if (lines.length <= 4) return all;
-		const declared = lines.findIndex((line) => DECLARATION.test(codeOf(line)));
-		const start = Math.min(declared >= 0 ? declared : Math.max(0, all.findIndex(hasCode)), lines.length - 3);
-		return [...all.slice(start, start + 3), `⋯ ${lines.length - 3} more lines`];
+		const code = all.filter(hasCode);
+		const declared = code.findIndex((i) => DECLARATION.test(codeOf(lines[i])));
+		return code.slice(Math.max(0, Math.min(declared, code.length - 3))).slice(0, 3);
 	}
 	const isChange = (i: number) => /^[+-]/.test(lines[i] ?? "");
 	const near = all.filter((i) => isChange(i) || ((isChange(i - 1) || isChange(i + 1)) && hasCode(i)));
 	const withContext = near.flatMap((i, k) => (k > 0 && i - near[k - 1] > 1 ? ["⋯", i] : [i]));
 	if (withContext.length <= MAX_DIFF_ROWS) return withContext;
-	// Too long: only what changed, and of that the start and the end
+	// Too long: only what changed, then only the new code, and of that the start and the end
 	const changes = all.filter((i) => isChange(i) && hasCode(i));
 	if (changes.length <= MAX_DIFF_ROWS) return changes.length ? changes : withContext.slice(0, MAX_DIFF_ROWS);
+	const added = changes.filter((i) => lines[i][0] === "+");
+	const rows = added.length ? added : changes;
+	if (rows.length <= MAX_DIFF_ROWS) return rows;
 	const half = (MAX_DIFF_ROWS - 1) / 2;
-	return [...changes.slice(0, half), `⋯ ${changes.length - 2 * half} more lines`, ...changes.slice(-half)];
+	return [...rows.slice(0, half), `⋯ ${rows.length - 2 * half} more lines`, ...rows.slice(-half)];
 }
 
 class DiffView implements Component {
