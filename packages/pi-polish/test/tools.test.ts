@@ -170,6 +170,9 @@ test("an edit shows each place it changed under the function it's in, and says w
 		"+11 -8  ⋯ hidden +2 -6", "1 - old1", "2 - old2", "⋯ 6 lines", "1 + x1", "2 + x2", "3 + x3", "4 + x4", "5 + x5", "6 + x6", "7 + x7", "8 + x8", "9 + x9", "⋯ 1 more place",
 	]);
 	assert.deepEqual(shows("edit", numbered(1, 20, "-")).slice(-3), ["⋯ 9 lines", "19 - x19", "20 - x20"]);
+	// The end keeps the name of its function
+	const two = [...numbered(1, 12, "+"), "+13 def b():", ...numbered(14, 18, "+", "    y")];
+	assert.deepEqual(shows("edit", two).slice(-6), ["7 + x7", "⋯ 5 lines", "13 + def b():", "⋯ 3 lines", "17 +     y17", "18 +     y18"]);
 	assert.deepEqual([shows("edit", numbered(2, 30, "+"), true)[0], shows("edit", numbered(2, 30, "+"), true).length], ["+29", 30]);
 
 	const body = numbered(1, 9, "").map((line) => line.trim());

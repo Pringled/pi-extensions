@@ -582,7 +582,11 @@ function startAndEnd(lines: string[], place: number[], room: number): Array<numb
 	const changes = place.filter((i) => isChange(lines[i]));
 	const [before, after] = ["-", "+"].map((sign) => changes.filter((i) => lines[i][0] === sign));
 	const landmark = isChange(lines[place[0]]) ? [] : [place[0]];
-	const order = [...new Set([...landmark, ...(after.length ? after : before).slice(-2), before[0], after[0], after[1], before[1], after[2], ...after, ...before].filter((i) => i !== undefined))];
+	const side = after.length ? after : before;
+	const end = side.slice(-2);
+	// The function that the end is in, or it would seem to belong to the code shown above it
+	const owner = side[scopeAbove(side.slice(0, -2).map((i) => codeOf(lines[i])), Math.min(...end.map((i) => indentOf(codeOf(lines[i])))), false)];
+	const order = [...new Set([...landmark, ...end, owner, before[0], after[0], after[1], before[1], after[2], ...after, ...before].filter((i) => i !== undefined))];
 	const withMarks = (shown: number[]) =>
 		shown.flatMap((i, k): Array<number | string> => {
 			const skipped = k ? place.slice(place.indexOf(shown[k - 1]) + 1, place.indexOf(i)).filter((n) => hasCode(lines[n])) : [];
