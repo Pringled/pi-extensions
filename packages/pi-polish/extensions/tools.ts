@@ -491,7 +491,8 @@ function withoutCodeBlocks(code: string[]): string[] {
 function previewOfFile(lines: string[], path: string): Array<number | string> {
 	const all = lines.map((_, i) => i);
 	if (lines.length <= MAX_FILE_ROWS) return all;
-	const more = (rows: number[]) => [...rows, `⋯ ${lines.length - rows.length} more lines`];
+	// "More" would sound like they all come after these rows
+	const more = (rows: number[]) => [...rows, `⋯ ${lines.length - rows.length} ${rows[0] > lines.findIndex(hasCode) ? "lines hidden" : "more lines"}`];
 	const codes = lines.map(codeOf);
 	const names = isMarkdown(path) ? withoutCodeBlocks(codes).flatMap((code, i) => (HEADING.test(code) ? [i] : [])) : all.filter((i) => DECLARATION.test(codes[i]) || (/\.html?$/i.test(path) && HTML_PART.test(codes[i])));
 	if (names.length > 1) return more(names.slice(0, MAX_FILE_NAMES));

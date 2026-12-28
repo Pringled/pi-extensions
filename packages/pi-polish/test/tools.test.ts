@@ -232,16 +232,16 @@ test("an edit shows each place it changed under the function it's in, and says w
 
 	const body = numbered(1, 9, "").map((line) => line.trim());
 	assert.deepEqual(shows("write", ["import os", "", "go()"]), ["+3", "1 + import os", "2 +", "3 + go()"]);
-	assert.deepEqual(shows("write", ["import os", "", "@cached", "def run():", "", "    go()", ...body]), ["+15", "4 + def run():", "6 +     go()", "7 + 1 x1", "⋯ 12 more lines"]);
+	assert.deepEqual(shows("write", ["import os", "", "@cached", "def run():", "", "    go()", ...body]), ["+15", "4 + def run():", "6 +     go()", "7 + 1 x1", "⋯ 12 lines hidden"]);
 	// Or what's in it
-	assert.deepEqual(shows("write", ["import os", "", "class A:", "    def b(self):", ...body, "    def c(self):"]).slice(1), ["3 + class A:", "4 +     def b(self):", "14 +     def c(self):", "⋯ 11 more lines"]);
+	assert.deepEqual(shows("write", ["import os", "", "class A:", "    def b(self):", ...body, "    def c(self):"]).slice(1), ["3 + class A:", "4 +     def b(self):", "14 +     def c(self):", "⋯ 11 lines hidden"]);
 	assert.deepEqual(shows("write", ["# A", "```sh", "# run", "```", ...body, "## B"], false, "a.md").slice(1), ["1 + # A", "14 + ## B", "⋯ 12 more lines"]);
-	assert.deepEqual(shows("write", ["<!doctype html>", "<head>", "<title>A</title>", ...body, "<h1>B</h1>"], false, "a.html").slice(1), ["3 + <title>A</title>", "13 + <h1>B</h1>", "⋯ 11 more lines"]);
+	assert.deepEqual(shows("write", ["<!doctype html>", "<head>", "<title>A</title>", ...body, "<h1>B</h1>"], false, "a.html").slice(1), ["3 + <title>A</title>", "13 + <h1>B</h1>", "⋯ 11 lines hidden"]);
 	assert.deepEqual(shows("write", ["class A {", "  on<K extends keyof B>(key: K): this {", ...body], false, "a.ts").slice(1, 3), ["1 + class A {", "2 +   on<K extends keyof B>(key: K): this {"]);
 	const imports = ["#!/usr/bin/env python3", '"""Makes a plot.', "", 'From a file."""', "import csv", "from os import (", "    path,", ")", "", "# The input", "rows = 1", "a = 2", "b = 3", "c = 4"];
-	assert.deepEqual(shows("write", imports), ["+14", "11 + rows = 1", "12 + a = 2", "13 + b = 3", "⋯ 11 more lines"]);
+	assert.deepEqual(shows("write", imports), ["+14", "11 + rows = 1", "12 + a = 2", "13 + b = 3", "⋯ 11 lines hidden"]);
 	const short = ["/*", "Makes a plot.", "*/", ...Array.from({ length: 8 }, (_, i) => `import "${i}";`), "run();"];
-	assert.deepEqual(shows("write", short, false, "a.js"), ["+12", "12 + run();", "⋯ 11 more lines"]);
+	assert.deepEqual(shows("write", short, false, "a.js"), ["+12", "12 + run();", "⋯ 11 lines hidden"]);
 	assert.deepEqual(shows("write", ["", "type git", "", ...body]).slice(1, 3), ["2 + type git", "4 + 1 x1"]);
 	await pi.dispose();
 });
