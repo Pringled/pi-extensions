@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { fauxAssistantMessage, fauxToolCall, startPi } from "../../../test/harness.mts";
+import { fauxAssistantMessage, fauxToolCall, plain, startPi } from "../../../test/harness.mts";
 
 const extensions = ["packages/pi-checkpoints/extensions/checkpoints.ts"];
 
@@ -49,5 +49,61 @@ test("a change made outside Pi is called out, and declining leaves the file alon
 	await pi.session.navigateTree(afterFirstRun.id);
 	assert.match(String(pi.ui.dialogs[0].body), /notes\.txt {2}\(changed since Pi's last edit/);
 	assert.equal(readFileSync(file, "utf8"), "mine\n");
+	await pi.dispose();
+});
+
+test("the changes view shows one diff per file since your last message that changed files, and further back with ←", async () => {
+	const edit = (path: string, oldText: string, newText: string) => fauxAssistantMessage(fauxToolCall("edit", { path, edits: [{ oldText, newText }] }));
+	const items: Record<string, { text?: string; open: () => void }> = {};
+	(globalThis as any)[Symbol.for("pi-context-bar.item")] = (key: string, text: string | undefined, open: () => void) => (items[key] = { text, open });
+	const pi = await startPi({
+		extensions,
+		replies: [
+			fauxAssistantMessage(fauxToolCall("write", { path: "a.txt", content: "one\ntwo\n" })),
+			fauxAssistantMessage("Written."),
+			edit("a.txt", "two", "wrong"),
+			edit("a.txt", "wrong", "right"),
+			fauxAssistantMessage(fauxToolCall("write", { path: "b.txt", content: "new\n" })),
+			fauxAssistantMessage("Edited."),
+			fauxAssistantMessage("You're welcome."),
+			edit("a.txt", "right", "last"),
+			fauxAssistantMessage("Edited."),
+		],
+	});
+	const shown = (width = 100) => plain(pi.ui.open!.component.render(width));
+	const diff = () => shown().slice(1, -1).map((line) => line.replace(/^│ | *│$/g, "").trim()).filter(Boolean);
+	const press = (key: string) => pi.ui.open!.component.handleInput(key);
+	assert.equal(items.changes.text, undefined);
+	await pi.command("/changes");
+	assert.match(pi.ui.notes.at(-1)!.message, /hasn't changed any files/);
+
+	await pi.session.prompt("write a");
+	await pi.session.prompt("fix a and add b");
+	// A message that changes nothing leaves the count
+	await pi.session.prompt("thanks");
+	assert.equal(items.changes.text, "2 files changed");
+
+	void pi.command("/changes");
+	await new Promise((resolve) => setTimeout(resolve, 20));
+	assert.match(shown()[0], /^╭─ Changes since "fix a and add b" · 2 files \+2 −1 ─+ ← earlier · enter fold · esc close ─╮$/);
+	assert.deepEqual(diff().map((line) => line.replace(/\s+/g, " ")), ["▾ a.txt +1 −1", "1 one", "-2 two", "+2 right", "▾ b.txt +1", "+1 new"]);
+	press("\r");
+	assert.match(diff()[1], /^▾ b\.txt/);
+	press("\x1b[D");
+	assert.match(shown()[0], /Changes since "write a" · 2 messages · 2 files \+3 ─+ → later/);
+	for (const width of [20, 40, 60, 100]) for (const line of shown(width)) assert.equal(line.length, width);
+	items.changes.open();
+	assert.equal(pi.ui.open, undefined);
+
+	// Changed by hand before Pi's next edit, which isn't Pi's change
+	writeFileSync(join(pi.cwd, "a.txt"), "one\nright\nmine\n");
+	await pi.session.prompt("once more");
+	assert.equal(items.changes.text, "1 file changed");
+	items.changes.open();
+	await new Promise((resolve) => setTimeout(resolve, 20));
+	press("\x1b[D");
+	assert.deepEqual(diff().filter((line) => /^[-+]|in between/.test(line)).map((line) => line.replace(/\s+/g, " ")), ["-2 two", "+2 right", "changed in between, not by Pi's edits", "-2 right", "+2 last"]);
+	pi.ui.open!.done();
+	delete (globalThis as any)[Symbol.for("pi-context-bar.item")];
 	await pi.dispose();
 });

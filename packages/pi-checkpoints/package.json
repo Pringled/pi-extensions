@@ -1,6 +1,6 @@
 {
   "name": "pi-checkpoints",
-  "version": "0.1.2",
+  "version": "0.2.0",
   "license": "MIT",
   "author": "Thomas van Dongen",
   "type": "module",
@@ -13,13 +13,14 @@
     "README.md",
     "LICENSE"
   ],
-  "description": "Rewind your files along with the conversation: Pi's /tree and /fork also restore the files Pi edited",
+  "description": "See what Pi changed as one diff per file, and rewind it along with the conversation",
   "keywords": [
     "pi-package",
     "pi",
     "pi-coding-agent",
     "checkpoints",
     "rewind",
+    "diff",
     "undo"
   ],
   "repository": {
@@ -34,6 +35,7 @@
     "image": "https://raw.githubusercontent.com/Pringled/pi-extensions/main/assets/images/pi-checkpoints-dark.gif"
   },
   "peerDependencies": {
-    "@earendil-works/pi-coding-agent": "*"
+    "@earendil-works/pi-coding-agent": "*",
+    "@earendil-works/pi-tui": "*"
   }
 }

@@ -44,7 +44,7 @@ Minimal extensions that make [Pi](https://pi.dev) more beautiful and more useful
 | [`pi-custom-agents`](packages/pi-custom-agents) | Write your own subagents as markdown files and run them in the background with `/agent`. | [![npm](https://img.shields.io/npm/v/pi-custom-agents)](https://www.npmjs.com/package/pi-custom-agents) |
 | [`pi-model-pick`](packages/pi-model-pick) | A model picker with favorite and recent models first. | [![npm](https://img.shields.io/npm/v/pi-model-pick)](https://www.npmjs.com/package/pi-model-pick) |
 | [`pi-outputs`](packages/pi-outputs) | Find and open the plots, tables and reports Pi made. | [![npm](https://img.shields.io/npm/v/pi-outputs)](https://www.npmjs.com/package/pi-outputs) |
-| [`pi-checkpoints`](packages/pi-checkpoints) | Rewind the files Pi edited along with the conversation. | [![npm](https://img.shields.io/npm/v/pi-checkpoints)](https://www.npmjs.com/package/pi-checkpoints) |
+| [`pi-checkpoints`](packages/pi-checkpoints) | See what Pi changed, and rewind it along with the conversation. | [![npm](https://img.shields.io/npm/v/pi-checkpoints)](https://www.npmjs.com/package/pi-checkpoints) |
 
 <details>
 <summary>Demos</summary>
