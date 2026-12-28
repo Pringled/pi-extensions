@@ -25,6 +25,7 @@ async function open(pi: Awaited<ReturnType<typeof startPi>>) {
 }
 
 test("files made by Pi, commands and background jobs are listed, and the project's own files and junk aren't", async () => {
+	const sibling = `sibling-${process.pid}`;
 	const pi = await startPi({
 		extensions,
 		replies: [
@@ -37,6 +38,8 @@ test("files made by Pi, commands and background jobs are listed, and the project
 			fauxAssistantMessage("done"),
 			bash("ls > /dev/null"),
 			bash("mv plots/loss.svg readme-loss.svg; for i in $(seq 1 30); do echo $i > plots/$i.png; done"),
+			bash(`ls; echo a > gone.csv; echo b > ../${sibling}/tracked.csv; echo b > nested/tracked.csv`),
+			bash("rm gone.csv"),
 			fauxAssistantMessage("done"),
 		],
 	});
@@ -48,7 +51,16 @@ test("files made by Pi, commands and background jobs are listed, and the project
 	}
 	execFileSync("git", ["init", "-q"], { cwd: pi.cwd });
 	execFileSync("git", ["add", "tracked.csv"], { cwd: pi.cwd });
+	const other = join(pi.cwd, "..", sibling);
+	for (const repo of [other, join(pi.cwd, "nested")]) {
+		mkdirSync(repo);
+		writeFileSync(join(repo, "tracked.csv"), "old");
+		execFileSync("git", ["init", "-q"], { cwd: repo });
+		execFileSync("git", ["add", "tracked.csv"], { cwd: repo });
+	}
 	await pi.session.prompt("go");
+	// The user's own
+	writeFileSync(join(pi.cwd, "mine.md"), "# Mine");
 	// As a background job would after Pi stopped, too long ago to be the next command's
 	writeFileSync(join(pi.cwd, "late.csv"), "a,b");
 	await new Promise((resolve) => setTimeout(resolve, 1100));
@@ -58,6 +70,9 @@ test("files made by Pi, commands and background jobs are listed, and the project
 	const made: any[] = pi.session.sessionManager.getBranch().filter((entry: any) => entry.customType === "artifacts-made");
 	const lines = made.map((entry) => pi.session.extensionRunner.getEntryRenderer("artifacts-made")!(entry, { expanded: false } as any, theme) as any);
 	assert.deepEqual(plain(lines[0].render(80)), ["  Artifacts  loss.svg, report.html · alt+a"]);
+	assert.equal(readFileSync(join(other, "tracked.csv"), "utf8").trim(), "b");
+	rmSync(other, { recursive: true });
+	assert.ok(made[1].data.includes("late.csv") && !made[1].data.some((name: string) => /mine|gone|tracked/.test(name)));
 	assert.match(plain(lines[1].render(80))[0], /^ {2}Artifacts {2}30\.png, .* and \d+ more · alt\+a$/);
 	assert.match(plain(lines[1].render(30))[0], /^ {2}Artifacts {2}\d+ files · alt\+a$/);
 	lines[0].handleMouse({ type: "click", button: "left" });

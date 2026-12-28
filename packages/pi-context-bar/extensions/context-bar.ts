@@ -115,15 +115,18 @@ export default function (pi: ExtensionAPI) {
 					let dropped = 0;
 					while (dropped < DROPS.length && visibleWidth(line(dropped, MIN_BAR_WIDTH)) > width) dropped++;
 					const spare = Math.max(0, width - visibleWidth(line(dropped, MIN_BAR_WIDTH)));
-					let out = line(dropped, Math.min(BAR_WIDTH, MIN_BAR_WIDTH + spare));
-					// These and the statuses only show when they fit whole
+					// The first to go when there's no room for everything
+					const extra = [...items.values()];
+					const room = extra.reduce((sum, { text }) => sum + visibleWidth(sep + text), 0);
+					const fits = !dropped && room <= spare;
+					let out = line(dropped, Math.min(BAR_WIDTH, MIN_BAR_WIDTH + spare - (fits ? room : 0)));
 					clicks = [];
-					for (const { text, open } of items.values()) {
+					for (const { text, open } of fits ? extra : []) {
 						const start = visibleWidth(out + sep);
-						if (start + visibleWidth(text) > width) break;
 						out += sep + theme.fg("muted", text);
 						clicks.push({ from: start, to: start + visibleWidth(text), open });
 					}
+					// Statuses only show when they fit whole
 					for (const status of statuses) {
 						if (visibleWidth(out + sep + status) > width) break;
 						out += sep + status;

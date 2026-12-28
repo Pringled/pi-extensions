@@ -104,7 +104,8 @@ export default function (pi: ExtensionAPI) {
 		);
 		lookedAt = Math.min(Date.now(), others);
 		for (const file of found) seen.set(file.path, mark(file));
-		const files = await untracked(pi, found, ctx.cwd);
+		// Markdown that no command made is mostly the user's own, such as notes saved between two questions
+		const files = await untracked(pi, found.filter((file) => kindOf(file.path) !== "text" || gone.has(mark(file)) || (command && file.at >= run.since - 1000)));
 		if (!files.length) return;
 		const moved = files.filter((file) => gone.has(mark(file)));
 		for (const file of moved) add([file], gone.get(mark(file))!);
@@ -143,7 +144,7 @@ export default function (pi: ExtensionAPI) {
 			seen.set(file.path, mark(file));
 			// An edit to a file from before this session doesn't make it one of this session
 			if (event.toolName === "edit" && !artifacts.some((known) => known.path === file.path)) return;
-			const files = await untracked(pi, [file], ctx.cwd);
+			const files = await untracked(pi, [file]);
 			if (!files.length) return;
 			add(files, "written by Pi");
 			save();
@@ -156,6 +157,8 @@ export default function (pi: ExtensionAPI) {
 	pi.on("agent_start", async () => fresh.clear());
 	pi.on("agent_end", async (_event, ctx) => {
 		await lookAround(ctx);
+		refresh();
+		if (ctx.mode === "tui") showCount();
 		const names = artifacts.filter((file) => fresh.has(file.path)).map((file) => oneLine(basename(file.path)));
 		if (ctx.mode === "tui" && names.length) pi.appendEntry(MADE, names);
 	});

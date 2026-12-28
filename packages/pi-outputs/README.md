@@ -15,10 +15,11 @@ pi install npm:pi-outputs
 
 When Pi made something to look at, a line under its reply says what. Click it, press `alt+a` or run `/artifacts` for a list of the images, HTML pages, PDFs, tables and Markdown files that were made in the session, by Pi itself or by a script or background job it ran.
 
-- Click a file or press `enter` to open it. Markdown and tables open full screen in Pi, where `enter` again opens them in their own app. Everything else opens in its app right away.
-- Press `space` for a preview of any file. Images need a terminal that can show them, such as Ghostty or Kitty.
+- Click a file or press `enter` to open it. Markdown and CSV files open full screen in Pi unless they're very large, and `enter` again opens them in their own app. Everything else opens in its app right away.
+- Press `space` to preview an image, Markdown or CSV file. Image previews need a terminal such as Ghostty or Kitty.
+- With [pi-context-bar](../pi-context-bar), the number of files is at the end of its line when there's room. Click it to open the list.
 
-Files that were already in git aren't listed, and neither are caches, test output or Markdown drafts in a temporary folder.
+Files that were already in git aren't listed, and neither are caches, test output, Markdown drafts in a temporary folder or Markdown that changes while Pi isn't running a command.
 
 ## License
 

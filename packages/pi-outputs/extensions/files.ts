@@ -1,4 +1,4 @@
-import { readdirSync, realpathSync, statSync } from "node:fs";
+import { existsSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, extname, isAbsolute, join, relative, resolve } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
@@ -113,16 +113,23 @@ export function madeSince(cwd: string, since: number, text: string, moved: Set<s
 	return [...found.values()].filter((file) => file.at >= since || moved.has(mark(file)));
 }
 
+/** The repository a folder is in, which can be another one than the project's. */
+function repository(folder: string): string | undefined {
+	if (existsSync(join(folder, ".git"))) return folder;
+	return dirname(folder) === folder ? undefined : repository(dirname(folder));
+}
+
 /** Leaves out files that git tracks: a checkout or an edit changes those too, and they belong to the project. */
-export async function untracked(pi: ExtensionAPI, files: Found[], cwd: string): Promise<Found[]> {
-	if (!files.length) return files;
-	const git = async (args: string[], cwd: string) => {
-		const { code, stdout } = await pi.exec("git", args, { cwd, timeout: 5000 });
-		return code ? "" : stdout;
-	};
-	const top = realFolder((await git(["rev-parse", "--show-toplevel"], cwd)).trim() || cwd);
-	// Asks by extension, since a checkout can change more files than fit on a command line
-	const types = new Set(files.map((file) => `:(icase)*${extname(file.path)}`));
-	const known = new Set((await git(["ls-files", "-z", "--", ...types], top)).split("\0"));
-	return files.filter((file) => !known.has(relative(top, file.path).replaceAll("\\", "/")));
+export async function untracked(pi: ExtensionAPI, files: Found[]): Promise<Found[]> {
+	const tracked = new Set<string>();
+	const tops = new Map(files.map((file) => [file, repository(dirname(file.path))]));
+	for (const top of new Set(tops.values())) {
+		if (!top) continue;
+		const own = files.filter((file) => tops.get(file) === top);
+		// Asks by extension, since a checkout can change more files than fit on a command line
+		const types = new Set(own.map((file) => `:(icase)*${extname(file.path)}`));
+		const { code, stdout } = await pi.exec("git", ["ls-files", "-z", "--", ...types], { cwd: top, timeout: 5000 });
+		if (!code) for (const path of stdout.split("\0")) tracked.add(join(top, path));
+	}
+	return files.filter((file) => !tracked.has(file.path));
 }
