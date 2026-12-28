@@ -1,6 +1,6 @@
-import { readFileSync } from "node:fs";
+import { readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { relative, resolve } from "node:path";
+import { basename, relative, resolve } from "node:path";
 import {
 	getLanguageFromPath,
 	highlightCode,
@@ -72,6 +72,9 @@ const DECLARATION = new RegExp(String.raw`^\s*${MODIFIERS}(?:(?:def|class|functi
 const HTML_PART = /<(?:title|h[1-3]|form|table)\b/i;
 // Pi's diff takes seconds on longer files that changed completely
 const MAX_REWRITE_LINES = 3000;
+const MAX_REWRITE_BYTES = 300_000;
+// What was in these stays out of the session
+const SECRETS = /^\.env|secret|credential|\.(?:pem|key)$/i;
 const BG_RESET = "\x1b[49m";
 
 type Kind = "bash" | "read" | "search" | "list" | "tools" | "mcp" | "code" | "fetch" | "start" | "status" | "kill";
@@ -808,7 +811,7 @@ function errorText(theme: any, text: string, expanded: boolean): Component {
 	const body = expanded ? lines.join("\n") : lines[0] + (lines.length > 1 ? theme.fg("dim", `  (${keyText("app.tools.expand")} details)`) : "");
 	return {
 		invalidate() {},
-		render: (width: number) => wrapTextWithAnsi(theme.fg("error", body), Math.max(10, width - 4)).map((line, i) => (i === 0 ? theme.fg("error", "  └ ") : "    ") + line),
+		render: (width: number) => wrapTextWithAnsi(theme.fg("error", body), Math.max(1, width - 4)).map((line, i) => (i === 0 ? theme.fg("error", "  └ ") : "    ") + line),
 	};
 }
 
@@ -1069,7 +1072,8 @@ export default async function (pi: ExtensionAPI) {
 	const replaced = new Map<string, string>();
 	const oldText = (path: string) => {
 		try {
-			return readFileSync(path, "utf8").replace(/\r\n/g, "\n");
+			const file = statSync(path);
+			return file.isFile() && file.size <= MAX_REWRITE_BYTES ? readFileSync(path, "utf8").replace(/\r\n/g, "\n") : undefined;
 		} catch {
 			return undefined;
 		}
@@ -1077,12 +1081,13 @@ export default async function (pi: ExtensionAPI) {
 	pi.on("agent_start", async () => replaced.clear());
 	pi.on("tool_call", async (event, ctx) => {
 		const { path, content } = event.input as { path?: string; content?: string };
-		if (event.toolName !== "write" || !path || typeof content !== "string") return;
+		if (event.toolName !== "write" || !path || typeof content !== "string" || content.length > MAX_REWRITE_BYTES || SECRETS.test(basename(path))) return;
 		const old = oldText(resolve(ctx.cwd, path));
 		if (old && Math.max(old.split("\n").length, content.split("\n").length) <= MAX_REWRITE_LINES) replaced.set(event.toolCallId, old);
 	});
 	pi.on("tool_result", async (event) => {
 		const old = replaced.get(event.toolCallId);
+		replaced.delete(event.toolCallId);
 		if (old === undefined || event.isError || event.details) return;
 		return { details: { diff: generateDiffString(old, String(event.input.content).replace(/\r\n/g, "\n")).diff } };
 	});

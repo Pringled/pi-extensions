@@ -45,9 +45,13 @@ test("each run leaves a line under the reply that says how long it took, except 
 	assert.deepEqual(["29s · 9:15 AM", "30s · 9:15 AM", "1m 2s · 9:15 AM"].map((time) => row(time).render(40).length), [0, 2, 2]);
 	// What other extensions add under a reply joins that line, or takes the empty line itself when the time is hidden
 	const note = () => new CustomEntryComponent({ ...times[0], customType: "note" }, () => new Text("note", 0, 0));
+	const message = fauxAssistantMessage("Hi") as any;
+	const reply = new AssistantMessageComponent(message);
 	for (const [time, blank] of [["30s", 0], ["5s", 1]] as const) {
 		await pi.session.prompt("hi");
 		row(`${time} · 9:15 AM`);
+		// Pi updates the messages above too, such as on ctrl+o
+		reply.updateContent(message);
 		assert.deepEqual([note(), note()].map((line) => line.render(40).length), [1 + blank, 1]);
 	}
 	new UserMessageComponent("next");

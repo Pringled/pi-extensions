@@ -176,7 +176,7 @@ export default function (pi: ExtensionAPI) {
 			const doing = (run: Run) => {
 				const steps = run.steps.join("") ? run.steps.join(", ") : "";
 				const own = steps ? `${steps}: ` : "";
-				const last = run.steps.length > 1 ? undefined : run.activity.filter((line) => line.startsWith(own)).at(-1)?.slice(own.length).replace(/\s+/g, " ").replaceAll("`", "");
+				const last = run.steps.length > 1 ? undefined : run.activity.filter((line) => line.startsWith(own)).at(-1)?.slice(own.length).replace(/\s+/g, " ");
 				return steps || last ? `  ${[steps, last].filter(Boolean).join(" · ")}` : "";
 			};
 			// ▸ on every line that a click opens

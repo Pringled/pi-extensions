@@ -96,15 +96,16 @@ test("files made by Pi, commands and background jobs are listed, and the project
 test("Markdown that a background job writes is listed, but not what's written while nothing runs", async (t) => {
 	const running = Symbol.for("pi-background.running");
 	t.after(() => delete (globalThis as any)[running]);
-	const pi = await startPi({ extensions, replies: [bash("true"), ...Array(3).fill(fauxAssistantMessage("done"))] });
+	const pi = await startPi({ extensions, replies: [bash("true"), ...["Started, it writes report.md", "It's done", "hi"].map((text) => fauxAssistantMessage(text))] });
 	(globalThis as any)[running] = () => 1;
 	await pi.session.prompt("start a job");
 	writeFileSync(join(pi.cwd, "report.md"), "# Report");
+	writeFileSync(join(pi.cwd, "notes.md"), "# Mine");
 	(globalThis as any)[running] = () => 0;
 	await pi.session.prompt("the job is done");
 	writeFileSync(join(pi.cwd, "mine.md"), "# Mine");
 	await pi.session.prompt("hi");
-	assert.match((await open(pi)).rows().join("\n"), /^▸ ● report\.md .* made by a background job$/);
+	assert.match((await open(pi)).rows().join("\n"), /^▸ ● report\.md .* made while a job ran$/);
 	await pi.dispose();
 });
 

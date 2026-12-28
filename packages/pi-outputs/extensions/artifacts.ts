@@ -82,7 +82,12 @@ export default function (pi: ExtensionAPI) {
 	// Background jobs go on after their command returns, so the next look starts from the last one
 	let lookedAt = Date.now();
 	const jobsRun = () => ((globalThis as any)[Symbol.for("pi-background.running")]?.() ?? 0) > 0;
-	let jobsRan = false;
+	// When the first of the background jobs that run now, or that ran at the last look, started
+	let jobsSince = Infinity;
+	// Markdown from that time: the job's if Pi names it, or else it's mostly the user's own
+	const maybe = new Map<string, Found>();
+	// What Pi said since those jobs started, as it may name the file only then
+	let said = "";
 	let shown = false;
 	let closeCard: (() => void) | undefined;
 	// What this run made
@@ -107,10 +112,13 @@ export default function (pi: ExtensionAPI) {
 		);
 		lookedAt = Math.min(Date.now(), others);
 		for (const file of found) seen.set(file.path, mark(file));
-		const byJob = jobsRan || jobsRun();
-		jobsRan = jobsRun();
-		// Markdown that no command or job made is mostly the user's own, such as notes saved between two questions
-		const files = await untracked(pi, found.filter((file) => kindOf(file.path) !== "text" || byJob || gone.has(mark(file)) || (command && file.at >= run.since - 1000)));
+		if (jobsRun()) jobsSince = Math.min(jobsSince, run.since);
+		const jobsFrom = jobsSince;
+		if (!jobsRun()) jobsSince = Infinity;
+		const duringJob = (file: Found) => file.at >= jobsFrom;
+		for (const file of found) if (kindOf(file.path) === "text" && duringJob(file)) maybe.set(file.path, file);
+		// Markdown that no command made is mostly the user's own, such as notes saved between two questions
+		const files = await untracked(pi, found.filter((file) => kindOf(file.path) !== "text" || gone.has(mark(file)) || (command && file.at >= run.since - 1000)));
 		if (!files.length) return;
 		const moved = files.filter((file) => gone.has(mark(file)));
 		for (const file of moved) add([file], gone.get(mark(file))!);
@@ -118,7 +126,9 @@ export default function (pi: ExtensionAPI) {
 		// Of commands that ran at the same time, the only one running when the file was made is the one that made it
 		const unclear = (file: Found) => !named(file) && ended.some((other) => other !== run && file.at >= other.since - MARGIN && file.at <= other.until + MARGIN);
 		const byCommand = made.filter((file) => command && file.at >= run.since - 1000 && !unclear(file));
-		add(made.filter((file) => !byCommand.includes(file)), byJob ? "made by a background job" : "");
+		const rest = made.filter((file) => !byCommand.includes(file));
+		add(rest.filter(duringJob), "made while a job ran");
+		add(rest.filter((file) => !duringJob(file)), "");
 		add(byCommand, `$ ${mainCommand(command)}`);
 		save();
 	};
@@ -160,8 +170,18 @@ export default function (pi: ExtensionAPI) {
 		}
 	});
 	pi.on("agent_start", async () => fresh.clear());
-	pi.on("agent_end", async (_event, ctx) => {
+	pi.on("agent_end", async (event, ctx) => {
 		await lookAround(ctx);
+		said += event.messages.flatMap((m) => (m.role === "assistant" ? m.content : [])).map((part) => (part.type === "text" ? part.text : "")).join("\n");
+		const named = await untracked(pi, [...maybe.values()].filter((file) => said.includes(basename(file.path)) && !artifacts.some((known) => known.path === file.path)));
+		if (named.length) {
+			add(named, "made while a job ran");
+			save();
+		}
+		if (!jobsRun()) {
+			maybe.clear();
+			said = "";
+		}
 		refresh();
 		if (ctx.mode === "tui") showCount();
 		const names = artifacts.filter((file) => fresh.has(file.path)).map((file) => oneLine(basename(file.path)));

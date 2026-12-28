@@ -36,8 +36,15 @@ function patchOnce(proto: any, method: string, wrap: (original: (...args: any[])
 	proto[method] = replacement;
 }
 
+const underReplySeen = Symbol("pi-polish.seen");
 // The lines that extensions add under the last reply, starting with how long it took. Shared, since a patch outlives /reload
 const underReply: { rows?: any[] } = ((globalThis as any)[Symbol.for("pi-polish.underReply")] ??= {});
+
+/** What comes after a new message isn't under the last reply. Pi also updates messages that are already there. */
+function startsAnew(message: any) {
+	if (!message[underReplySeen]) underReply.rows = undefined;
+	message[underReplySeen] = true;
+}
 
 /** Draws the lines under a reply as one block, without the empty line that Pi puts above each. */
 function joinRows(first: any) {
@@ -52,7 +59,7 @@ function joinRows(first: any) {
 				this.above = [...(underReply.rows ?? [])];
 				underReply.rows?.push(this);
 			}
-			if (this.above.some((row: any) => !row.isHidden)) this.children.shift();
+			if (this.above.some((row: any) => row.hasContent() && !row.isHidden)) this.children.shift();
 		},
 	);
 }
@@ -64,7 +71,7 @@ export default function (pi: ExtensionAPI) {
 				// Two columns of padding so reply text lines up behind the ● marker, like tool rows
 				this.outputPad = Math.max(this.outputPad ?? 1, 2);
 				original.call(this, message, ...rest);
-				underReply.rows = undefined;
+				startsAnew(this);
 				// Hidden thinking draws nothing instead of a "Thinking..." line plus spacers. Its rows stay in place,
 				// so extensions that read pi's layout, like pi-stereo-view, still match it
 				// A block collapsed by clicking it while thinking is shown keeps its line, so it can be clicked open again
@@ -94,7 +101,7 @@ export default function (pi: ExtensionAPI) {
 		patchOnce(UserMessageComponent.prototype, "rebuild", (original) =>
 			function (this: any) {
 				this.outputPad = Math.max(this.outputPad ?? 1, 2);
-				underReply.rows = undefined;
+				startsAnew(this);
 				return original.call(this);
 			},
 		);
