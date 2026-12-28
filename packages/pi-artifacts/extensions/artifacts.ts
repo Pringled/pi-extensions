@@ -1,10 +1,12 @@
 import { readFileSync } from "node:fs";
 import { basename, extname, relative } from "node:path";
 import { type ExtensionAPI, type ExtensionContext, getMarkdownTheme, type Theme, type ThemeColor } from "@earendil-works/pi-coding-agent";
-import { getCapabilities, getImageDimensions, Image, Key, Markdown, matchesKey, stripTerminalSequences, truncateToWidth, type TuiMouseEvent, visibleWidth } from "@earendil-works/pi-tui";
+import { getCapabilities, getImageDimensions, Image, Key, Markdown, matchesKey, sliceByColumn, stripTerminalSequences, truncateToWidth, type TuiMouseEvent, visibleWidth } from "@earendil-works/pi-tui";
 import { type Found, kindOf, look, madeSince, mark, realFolder, untracked, written } from "./files.ts";
 
 type Artifact = Found & { from: string };
+/** The lines of a preview. An image is drawn as one block, so it has no frame at the sides. */
+type Preview = ((width: number) => readonly string[]) & { image?: boolean };
 type Run = { since: number; until: number };
 
 const ENTRY = "artifacts";
@@ -39,8 +41,8 @@ function mainCommand(command: string): string {
 	return (rest || whole).split("\n")[0];
 }
 
-/** The first rows of a CSV file as a Markdown table, with the columns that fit and how many are left out. */
-function table(csv: string, separator: string, width: number, most: number): { text: string; left: number } {
+/** The first rows of a CSV file as a Markdown table, with the columns that fit and what is left out. */
+function table(csv: string, separator: string, width: number, most: number): { text: string; note: string } {
 	const rows: string[][] = [];
 	// A cell in quotes can hold separators and line breaks
 	const cells = separator === "," ? /(,|\r?\n)(?:"((?:[^"]|"")*)"|([^,\r\n]*))/g : /(\t|\r?\n)(?:"((?:[^"]|"")*)"|([^\t\r\n]*))/g;
@@ -48,7 +50,8 @@ function table(csv: string, separator: string, width: number, most: number): { t
 		if (before !== separator && rows.push([]) > most) break;
 		rows.at(-1)!.push(truncateToWidth((quoted?.replaceAll('""', '"') ?? plain).replace(/\s+/g, " ").trim(), MAX_CELL, "…"));
 	}
-	if (rows.length > most) rows.pop();
+	const more = rows.length > most;
+	if (more) rows.pop();
 	const columns = Math.max(...rows.map((row) => row.length));
 	let shown = 0;
 	for (let used = 0; shown < columns; shown++) {
@@ -57,7 +60,7 @@ function table(csv: string, separator: string, width: number, most: number): { t
 	}
 	const line = (cells: string[]) => `| ${cells.join(" | ")} |`;
 	const text = rows.map((row) => line(Array.from({ length: shown }, (_, i) => stripTerminalSequences(row[i] ?? "").replace(/[\\`*_[\]<>|~]/g, "\\$&"))));
-	return { text: [text[0], line(Array(shown).fill("---")), ...text.slice(1)].join("\n"), left: columns - shown };
+	return { text: [text[0], line(Array(shown).fill("---")), ...text.slice(1)].join("\n"), note: [more && (most === 2 ? "First row" : `First ${most - 1} rows`), columns > shown && `${columns - shown} more ${columns - shown === 1 ? "column" : "columns"}`].filter(Boolean).join(" · ") };
 }
 
 export default function (pi: ExtensionAPI) {
@@ -161,25 +164,36 @@ export default function (pi: ExtensionAPI) {
 	};
 
 	/** The start of a text file, or an image where the terminal can show one. */
-	const preview = (file: Artifact, theme: Theme, rows: number): ((width: number) => readonly string[]) => {
-		const note = (text: string) => (width: number) => [theme.fg("muted", stripTerminalSequences(truncateToWidth(` ${text}`, width, "…")))];
+	const preview = (file: Artifact, theme: Theme, rows: number): Preview => {
+		const note = (text: string): Preview => (width) => [theme.fg("muted", stripTerminalSequences(truncateToWidth(` ${text}`, width, "…")))];
 		try {
 			const mime = MIME[extname(file.path).toLowerCase()];
 			if (mime) {
-				if (!getCapabilities().images) return note("This terminal can't show images. Press enter to open it.");
+				if (!getCapabilities().images) return note("Can't show images here. Enter to open.");
 				const data = readFileSync(file.path).toString("base64");
 				if (!getImageDimensions(data, mime)) return note("Couldn't read this image.");
 				const image = new Image(data, mime, { fallbackColor: (text) => theme.fg("muted", text) }, { maxHeightCells: rows, maxWidthCells: 100, filename: basename(file.path) });
-				return (width) => image.render(width);
+				return Object.assign((width: number) => image.render(width), { image: true });
 			}
-			if (!/\.(csv|tsv|md)$/i.test(file.path) || file.size > 5_000_000) return note("No preview. Press enter to open it.");
+			if (!/\.(csv|tsv|md)$/i.test(file.path) || file.size > 5_000_000) return note("No preview. Enter to open.");
 			const content = stripTerminalSequences(readFileSync(file.path, "utf8").slice(0, 100_000));
 			if (!content.trim()) return note("Nothing in it yet.");
-			const markdown = (text: string, width: number) => new Markdown(text, 1, 0, getMarkdownTheme()).render(width).slice(0, rows);
-			if (/\.md$/i.test(file.path)) return (width) => markdown(content.split("\n").slice(0, rows).join("\n"), width);
+			const markdown = (text: string, width: number) => new Markdown(text, 1, 0, getMarkdownTheme()).render(width);
+			if (/\.md$/i.test(file.path)) {
+				return (width) => {
+					const source = content.split("\n");
+					const lines = markdown(source.slice(0, 3 * rows).join("\n"), width);
+					return lines.length > rows || source.slice(3 * rows).some((line) => line.trim()) ? [...lines.slice(0, rows - 1), ...note("…")(width)] : lines;
+				};
+			}
 			return (width) => {
-				const { text, left } = table(content, /\.tsv$/i.test(file.path) ? "\t" : ",", width - 4, Math.max(2, rows - 5));
-				return [...markdown(text, width), ...(left ? note(`${left} more columns`)(width) : [])];
+				// Without pi-polish, there's a line between all rows
+				for (let most = rows - 4; ; ) {
+					const { text, note: rest } = table(content, /\.tsv$/i.test(file.path) ? "\t" : ",", width - 4, most);
+					const lines = [...markdown(text, width), ...(rest ? note(rest)(width) : [])];
+					if (lines.length <= rows || most <= 2) return lines;
+					most = Math.max(2, most - Math.ceil((lines.length - rows) / 2));
+				}
 			};
 		} catch {
 			return note("Couldn't read this file.");
@@ -199,11 +213,19 @@ export default function (pi: ExtensionAPI) {
 			await ctx.ui.custom<void>((tui, theme, _kb, done) => {
 				let at = 0;
 				let top = 0;
-				let previewed: ((width: number) => readonly string[]) | undefined;
+				let previewed: Preview | undefined;
+				let previewRows = 0;
+				// Without empty lines where the terminal is low
+				const gap = () => (tui.terminal.rows < 20 ? [] : [""]);
 				const page = () => Math.max(3, Math.floor(tui.terminal.rows * 0.6) - 4);
+				const load = () => {
+					// Room for a table with at least one row
+					previewRows = Math.max(6, page());
+					previewed = preview(files[at], theme, previewRows);
+				};
 				const move = (delta: number) => {
 					at = Math.max(0, Math.min(files.length - 1, at + delta));
-					if (previewed) previewed = preview(files[at], theme, page());
+					if (previewed) load();
 					tui.requestRender();
 				};
 				return {
@@ -219,7 +241,8 @@ export default function (pi: ExtensionAPI) {
 						if (matchesKey(data, Key.down) || matchesKey(data, Key.right)) return move(1);
 						if (matchesKey(data, Key.enter)) return openFile(files[at], ctx);
 						if (matchesKey(data, Key.space)) {
-							previewed = previewed ? undefined : preview(files[at], theme, page());
+							if (previewed) previewed = undefined;
+							else load();
 							tui.requestRender();
 						}
 					},
@@ -227,9 +250,10 @@ export default function (pi: ExtensionAPI) {
 					handleMouse: (event: TuiMouseEvent) => {
 						if (event.type === "wheel" && event.wheelDelta) return move(Math.sign(event.wheelDelta)), { handled: true };
 						if (event.type !== "click" || event.button !== "left") return undefined;
-						const row = top + event.y - 2;
+						const first = 1 + gap().length;
+						const row = top + event.y - first;
 						if (event.y === 0) done();
-						else if (!previewed && event.y >= 2 && event.y < 2 + page() && files[row]) {
+						else if (!previewed && event.y >= first && event.y < first + page() && files[row]) {
 							at = row;
 							openFile(files[row], ctx);
 							tui.requestRender();
@@ -239,15 +263,20 @@ export default function (pi: ExtensionAPI) {
 					render(width: number) {
 						const inner = width - 4;
 						const frame = (text: string) => theme.fg("border", text);
-						const edge = (left: string, right: string, start: string, end: string) => truncateToWidth(frame(start) + left + frame("─".repeat(Math.max(1, width - 4 - visibleWidth(left) - visibleWidth(right)))) + right + frame(end), width);
+						// The first title and hint that fit, so the corners always do
+						const title = (options: [string, string][]) => {
+							const [head, hint] = options.find(([head, hint]) => visibleWidth(head + hint) < width - 4) ?? ["", ""];
+							return truncateToWidth(frame("╭─") + head + frame("─".repeat(Math.max(1, width - 4 - visibleWidth(head + hint)))) + theme.fg("dim", hint) + frame("─╮"), width);
+						};
 						const row = (line: string) => frame("│ ") + truncateToWidth(line, inner, "…") + "\x1b[0m" + " ".repeat(Math.max(0, inner - visibleWidth(line))) + frame(" │");
 						const foot = frame(`╰${"─".repeat(Math.max(0, width - 2))}╯`);
 						const file = files[at];
 						if (previewed) {
-							const head = ` ${theme.fg(COLORS[kindOf(file.path)] ?? "muted", "●")} ${theme.bold(theme.fg("toolTitle", oneLine(basename(file.path))))}  ${theme.fg("dim", `${at + 1} of ${files.length}`)} `;
-							// An image is drawn as one block, so it has no frame at the sides
-							const lines = MIME[extname(file.path).toLowerCase()] ? ["", ...previewed(width), ""] : ["", ...previewed(inner), ""].map(row);
-							return [edge(head, theme.fg("muted", inner < 60 ? " esc back " : " ← → next · enter open · esc back "), "╭─", "─╮"), ...lines, foot];
+							if (previewRows !== Math.max(6, page())) load();
+							const name = ` ${theme.fg(COLORS[kindOf(file.path)] ?? "muted", "●")} ${theme.bold(theme.fg("toolTitle", truncateToWidth(oneLine(basename(file.path)), Math.max(1, width - 10), "…")))} `;
+							const count = theme.fg("muted", ` ${at + 1} of ${files.length} `);
+							const lines = previewed.image ? [...gap(), ...previewed(width), ...gap()] : [...gap(), ...previewed(inner), ...gap()].map(row);
+							return [title([[name + count, " ← → browse · enter open · esc back "], [name + count, " esc back "], [name, " esc back "], [name, ""]]), ...lines, foot];
 						}
 						top = Math.max(0, Math.min(at, Math.max(top, at - page() + 1)));
 						const name = (artifact: Artifact) => {
@@ -263,16 +292,21 @@ export default function (pi: ExtensionAPI) {
 							const on = top + i === at;
 							// The end of a path says which file it is
 							const full = name(file);
-							const short = visibleWidth(full) > nameWidth ? `…${full.slice(1 - nameWidth)}` : full;
+							const end = `/${basename(full)}`;
+							// Files with the same name keep more of their folder
+							const unique = files.filter((other) => basename(other.path) === basename(file.path)).length === 1;
+							const cut = unique && visibleWidth(end) < nameWidth && full.includes("/") ? end : sliceByColumn(full, visibleWidth(full) - nameWidth + 1, nameWidth - 1, true);
+							const short = visibleWidth(full) > nameWidth ? `…${cut}` : full;
 							const kind = kindOf(file.path);
-							const start = `${on ? theme.fg("accent", "▸ ") : "  "}${theme.fg(COLORS[kind] ?? "muted", "●")} ${pad(on ? theme.bold(short) : short, nameWidth)}  ${theme.fg("muted", pad(kind, kindWidth))}  ${theme.fg("muted", size(file.size).padStart(6))}`;
+							const start = `${on ? theme.fg("accent", "▸ ") : "  "}${theme.fg(COLORS[kind] ?? "muted", "●")} ${pad(on ? theme.bold(theme.fg("accent", short)) : short, nameWidth)}  ${theme.fg("muted", pad(kind, kindWidth))}  ${theme.fg("muted", size(file.size).padStart(6))}`;
 							const when = `  ${theme.fg("dim", pad(ago(file.at), agoWidth))}`;
 							const room = inner - visibleWidth(start) - agoWidth - 6;
 							return row(room < 0 ? start : room > 12 ? `${start}${when}    ${theme.fg("dim", stripTerminalSequences(truncateToWidth(oneLine(file.from), room, "…")))}` : start + when);
 						});
-						const head = ` ${theme.bold(theme.fg("toolTitle", "Artifacts"))}  ${theme.fg("dim", `${files.length} in this session`)} `;
-						const hint = theme.fg("muted", inner < 76 ? " esc to close " : " enter open · space preview · esc close ");
-						return [edge(head, hint, "╭─", "─╮"), row(""), ...rows, row(""), foot];
+						const heading = ` ${theme.bold(theme.fg("toolTitle", "Artifacts"))} `;
+						const count = theme.fg("muted", ` ${files.length} in this session `);
+						const keys = "enter open · space preview";
+						return [title([[heading + count, ` ${keys} · esc close `], [heading, ` ${keys} `], [heading, " esc close "], [heading, ""]]), ...gap().map(row), ...rows, ...gap().map(row), foot];
 					},
 				};
 			});

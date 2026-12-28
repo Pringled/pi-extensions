@@ -56,21 +56,25 @@ test("files made by Pi, commands and background jobs are listed, and the project
 	assert.match(others.join("\n"), /late\.csv +table .* made in the meantime/);
 	assert.match(others.join("\n"), /readme-loss\.svg +image .* \$ echo a > plots\/loss\.svg/);
 	assert.match(others.join("\n"), /report\.html +page .* written by Pi/);
-	for (let width = 12; width < 160; width++) for (const line of component.render(width)) assert.ok(visibleWidth(line) <= width, `${width}: ${line}`);
+	for (let width = 12; width < 160; width++) {
+		for (const line of component.render(width)) assert.ok(visibleWidth(line) <= width, `${width}: ${line}`);
+		assert.match(plain(component.render(width))[0], /^╭.*╮$/);
+	}
 	await pi.dispose();
 });
 
 test("a file named in the output is found outside the project, and long output without spaces doesn't take long", () => {
 	const folder = mkdtempSync(join(tmpdir(), "artifacts-"));
 	writeFileSync(join(folder, "out.pdf"), "x");
+	writeFileSync(join(folder, "loss curve.png"), "x");
 	const started = performance.now();
 	const found = madeSince(folder, 0, `${"a/b+c".repeat(20_000)}`, new Set());
 	assert.ok(performance.now() - started < 500);
-	assert.equal(found.length, 1);
+	assert.equal(found.length, 2);
 	const other = mkdtempSync(join(tmpdir(), "artifacts-"));
-	assert.equal(madeSince(other, 0, `Saved to "${join(folder, "out.pdf")}".`, new Set()).length, 1);
+	assert.equal(madeSince(other, 0, `Saved to ${join(folder, "out.pdf")}. Also "${join(folder, "loss curve.png")}"`, new Set()).length, 2);
 	symlinkSync(folder, join(other, "link"), "junction");
-	assert.equal(written("out.pdf", join(other, "link"))!.path, found[0].path);
+	assert.ok(found.some((file) => file.path === written("out.pdf", join(other, "link"))!.path));
 	for (const dir of [folder, other]) rmSync(dir, { recursive: true });
 });
 
@@ -93,7 +97,7 @@ test("commands that run at the same time get their own files", async () => {
 test("a preview shows a table or text, also when the file goes away while the list is open", async () => {
 	const pi = await startPi({
 		extensions,
-		replies: [write("runs.csv", 'run,loss,note\n1,0.5,"two\nlines, one cell"\n2,0.4,'), write("report.md", "# Report\n\nAll **good**."), fauxAssistantMessage("done"), bash("rm runs.csv report.md; echo a > new.csv"), fauxAssistantMessage("done")],
+		replies: [write("runs.csv", 'run,loss,note\n1,0.5,"two\nlines, one cell"\n2,0.4,\n' + "3,0.3,\n".repeat(50)), write("report.md", "# Report\n\nAll **good**."), fauxAssistantMessage("done"), bash("rm runs.csv report.md; echo a > new.csv"), fauxAssistantMessage("done")],
 	});
 	await pi.session.prompt("go");
 	const { component, rows } = await open(pi);
@@ -102,6 +106,7 @@ test("a preview shows a table or text, also when the file goes away while the li
 	const previews: Record<string, string> = {};
 	for (const name of names) {
 		previews[name] = rows().join("\n");
+		assert.ok(rows().length <= 20, previews[name]);
 		component.handleInput("\x1b[B");
 	}
 	assert.match(previews["report.md"], /All good\./);

@@ -18,7 +18,7 @@ Run `/artifacts` or press `alt+a` for a list of the images, HTML pages, PDFs, ta
 - Click a file or press `enter` to open it.
 - Press `space` for a preview. Images need a terminal that can show them, such as Ghostty or Kitty.
 
-Files that are in git aren't listed, and neither are caches or test output.
+Files that were already in git aren't listed, and neither are caches or test output.
 
 ## License
 
