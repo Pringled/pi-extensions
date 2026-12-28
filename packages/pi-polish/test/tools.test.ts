@@ -53,6 +53,28 @@ test("consecutive reads, commands and fetches fold into one summary row, which a
 	server.close();
 });
 
+test("a click on the failed count opens only the calls that failed, and one on the rest of the line all of them", async () => {
+	const calls = ["echo one", "echo oops; exit 1", "echo two"].map((command, i) => fauxToolCall("bash", { command }, { id: `b${i}` }));
+	const pi = await startPi({ extensions, replies: [fauxAssistantMessage(calls), fauxAssistantMessage("Done.")] });
+	await pi.session.prompt("run them");
+	const first = () => row(pi, "bash", "b0", calls[0].arguments);
+	const shows = () => plain(first().render(80)).filter((line) => line.includes("$ ")).map((line) => line.split("$ ")[1]);
+	const head = "● Ran 3 shell commands · 1 failed";
+	const clickAt = (x: number, y = 0) => (first() as any).handleMouse({ type: "click", button: "left", x, y });
+	const [failed, rest] = [head.indexOf("1 failed"), 5];
+	const all = ["echo one", "echo oops; exit 1", "echo two"];
+
+	assert.deepEqual(plain(first().render(80)), [head]);
+	for (const [x, shown] of [[failed, [all[1]]], [rest, all], [failed, [all[1]]], [failed, []], [rest, all], [rest, []]] as const) {
+		clickAt(x);
+		assert.deepEqual(shows(), shown);
+	}
+	clickAt(failed);
+	clickAt(failed, 1);
+	assert.deepEqual(shows(), []);
+	await pi.dispose();
+});
+
 test("with pi-background, starting and checking jobs joins the summary row, and opening it shows each command", async () => {
 	const pi = await startPi({ extensions: [...extensions, "packages/pi-background/extensions/background.ts"] });
 	const calls = [
@@ -86,7 +108,7 @@ test("an edit shows what changed as a diff under the row", async () => {
 	const lines = plain(raw);
 	assert.deepEqual(plain(header.render(80)), ["  Edited app.py  +1 -1"]);
 	// Pi's mark for skipped lines isn't colored as code, unlike a line of code that is the same three dots
-	const skipped = renderers.renderResult!({ content: [], details: { diff: "+1 x\n 2 ...\n   ..." } } as any, { expanded: false, isPartial: false }, theme, { ...context, state: {} } as any).render(80);
+	const skipped = renderers.renderResult!({ content: [], details: { diff: "+1 x\n 2 ...\n   ..." } } as any, { expanded: true, isPartial: false }, theme, { ...context, state: {} } as any).render(80);
 	assert.deepEqual(skipped.slice(1).map((line) => line.includes("\x1b[38;2;")), [true, false]);
 	// A new file is plain code: its lines have no background
 	const written = pi.runner.resolveToolRenderers("write", () => undefined)!.renderResult!({ content: [] } as any, { expanded: false, isPartial: false }, theme, { ...context, args: { path: "new.py", content: "x = 1\n" }, state: {} } as any).render(80);
@@ -104,7 +126,91 @@ test("an edit shows what changed as a diff under the row", async () => {
 	const band = /^\x1b\[48;[\d;]*m/.exec(slice[0])![0];
 	const marked = [...slice[0].matchAll(/(\x1b\[48;[\d;]*m)(.*?)(?=\x1b\[48;)/g)].filter(([, bg]) => bg !== band);
 	assert.deepEqual(plain(marked.map(([, , text]) => text)), ["[1:]"]);
-	assert.deepEqual(lines.map((line) => line.trim()), ["1 - print('hello')", "1 + print('bye')", "2   print('done')"]);
+	assert.deepEqual(lines.map((line) => line.trim()), ["1 - print('hello')", "1 + print('bye')"]);
+	await pi.dispose();
+});
+
+test("an edit shows each place it changed under the function it's in, and says what is hidden until it's opened", async () => {
+	const pi = await startPi({ extensions, mode: "print" });
+	const numbered = (from: number, to: number, sign: string, name = "x") => Array.from({ length: to - from + 1 }, (_, i) => `${sign}${String(from + i).padStart(2)} ${name}${from + i}`);
+	const shows = (tool: string, lines: string[], expanded = false, path = "a.py") => {
+		const [args, details] = tool === "write" ? [{ path, content: lines.join("\n") }, {}] : [{ path }, { diff: lines.join("\n") }];
+		const context = { toolCallId: "e1", args, expanded, isError: false, isPartial: false, executionStarted: true, cwd: pi.cwd, state: {}, invalidate() {} };
+		const renderers = pi.runner.resolveToolRenderers(tool, () => undefined)!;
+		const header = renderers.renderCall!(args, theme, context as any);
+		const body = renderers.renderResult!({ content: [], details } as any, { expanded, isPartial: false }, theme, context as any).render(80);
+		return [plain(header.render(80))[0].split(`${path}  `)[1], ...plain(body).map((line) => line.trim())];
+	};
+
+	const places = [
+		"  1 import csv", "+ 2 import sys", "  2 ", "   ...",
+		"  5 def load(path):", "  6     rows = read(path)", "- 7     return rows", "+ 8     return rows or []", "  8 ", "   ...",
+		" 20     b = 2", " 21     c = 3", "+23     check(c)", " 22     d = 4", " 23     e = 5", " 24     f = 6", "+28     check(f)",
+	];
+	const shown = ["+4 -1", "1   import csv", "2 + import sys", "", "6   def load(path):", "7       rows = read(path)", "7 -     return rows", "8 +     return rows or []", ""];
+	assert.deepEqual(shows("edit", places), [...shown, "22       c = 3", "23 +     check(c)", "24       d = 4", "", "26       f = 6", "28 +     check(f)"]);
+	// A function that starts above the diff's own lines comes from the file, as long as that still matches. With one more
+	// row, the code around the changes would hide the last one, so it's left out
+	const file = ["import csv", "import sys", "", "", "", "def load(path):", "    rows = read(path)", "    return rows or []", "", ...Array(6).fill(""), "def report(", "    path,", "):", "    # Totals", "    a = 1", "    b = 2", "    c = 3", "    check(c)", "    d = 4", "    e = 5", "    f = 6", "", "    check(f)"];
+	const matching = places.map((line) => ({ " 20     b = 2": " 20     b = 2", "+28     check(f)": "+27     check(f)" })[line] ?? line);
+	file.splice(26, 1);
+	writeFileSync(join(pi.cwd, "a.py"), file.join("\n"));
+	assert.deepEqual(shows("edit", matching), [...shown.filter((line) => !line.includes("read(")), "16   def report(", "23 +     check(c)", "", "26       f = 6", "27 +     check(f)"]);
+	writeFileSync(join(pi.cwd, "a.py"), "");
+	// The code around a small change stops where its block does
+	const branch = [" 1 def a(x):", " 2     if x:", " 3         b = 1", "-4         return b", "+4         return x", " 5     if y:", " 6         c = 2"];
+	assert.deepEqual(shows("edit", branch).slice(1).map((line) => line.slice(0, 3).trim()), ["1", "2", "3", "4 -", "4 +"]);
+	// Changes close together are one place, a new function names itself, and Markdown has headings
+	assert.deepEqual(shows("edit", [" 1 a", "+ 2 b", " 2 ", "+ 4 c"]), ["+2", "1   a", "2 + b", "3", "4 + c"]);
+	assert.deepEqual(shows("edit", [" 1 a", "+ 2 def b():", "+ 3     pass"]), ["+2", "2 + def b():", "3 +     pass"]);
+	assert.deepEqual(shows("edit", ["+ 1 def b():", "+ 2     pass", "+ 3 ", "+ 4 c = 1"]), ["+4", "1 + def b():", "2 +     pass", "3 +", "4 + c = 1"]);
+	// A function's name isn't repeated
+	assert.deepEqual(shows("edit", ["- 1 def b():", "+ 1 def b(x):", "  2     a = 1", "  3     b = 2", "  4     c = 3", "+ 5     d = x"]).slice(3), ["", "4       c = 3", "5 +     d = x"]);
+	assert.deepEqual(shows("edit", [" 1 # A", " 2 b", "- 3 c", "+ 3 d"], false, "a.md"), ["+1 -1", "1   # A", "3 - c", "3 + d"]);
+
+	assert.deepEqual(shows("edit", ["  5     async save(x) {", "  6         a", "  7         b", "- 8         c", "+ 8         d"]).slice(1, 3), ["5       async save(x) {", "6           a"]);
+	writeFileSync(join(pi.cwd, "a.md"), "## A\n```sh\n# new\n```\n");
+	assert.deepEqual(shows("edit", [" 1 ## A", " 2 ```sh", "-3 # old", "+3 # new", " 4 ```"], false, "a.md").slice(1), ["1   ## A", "3 - # old", "3 + # new"]);
+	// The end of a removed function keeps its name too
+	assert.deepEqual(shows("edit", [...numbered(1, 12, "-"), "-13 function b() {", ...numbered(14, 18, "-", "    y"), "-19 }"]).slice(-5), ["⋯ 5 lines", "13 - function b() {", "⋯ 4 lines", "18 -     y18", "19 - }"]);
+
+	assert.deepEqual(shows("edit", ["-1 ", "+1 "].map((sign, i) => `${sign}${"word ".repeat(13)}${i}`)).slice(1).map((line) => line.includes("…")), [false, false]);
+	const json = ["-1 ", "+1 "].map((sign, i) => `${sign}{"k":"${"abc123".repeat(40)}${i}","z":1}`);
+	assert.deepEqual(shows("edit", json).slice(1).map((line) => line.slice(-9)), ['30","z":1}', '31","z":1}'].map((end) => end.slice(-9)));
+
+	// Every removed function is named, and lines left out are always marked
+	const gone = ["a", "b", "c"].flatMap((name, i) => [`-${10 + i * 10} def ${name}():`, ...numbered(11 + i * 10, 18 + i * 10, "-", "    y")]);
+	assert.deepEqual(shows("edit", gone).slice(1).filter((line) => /def|⋯/.test(line)), ["10 - def a():", "⋯ 4 lines", "20 - def b():", "⋯ 8 lines", "30 - def c():", "⋯ 6 lines"]);
+	assert.deepEqual(shows("edit", ["+ 1 a", "  1 b", ...numbered(2, 30, "-")]).at(-1), "⋯ 20 lines");
+	assert.equal(shows("edit", [...numbered(1, 9, "+"), "  1 b", ...numbered(2, 9, "-"), ...numbered(11, 30, "+")]).find((line) => /^⋯.*-/.test(line)), "⋯ 24 lines +18 -6");
+
+	// A line added before a changed one doesn't hide which words changed
+	const rows = pi.runner.resolveToolRenderers("edit", () => undefined)!.renderResult!({ content: [], details: { diff: "-1 def b(x):\n+1 @cached\n+2 def b(x, y):" } } as any, { expanded: false, isPartial: false }, theme, { args: {}, state: {} } as any).render(80);
+	assert.deepEqual(rows.map((line) => new Set(line.match(/\x1b\[48;[\d;]*m/g)).size), [1, 1, 2]);
+
+	// A long line starts at its changed words, and wraps once it's opened
+	const long = ["-1 ", "+1 "].map((sign, i) => `${sign}${"word ".repeat(30)}was ${i} here`);
+	assert.deepEqual(shows("edit", long).slice(1).map((line) => /^1 . …word .* was \d here$/.test(line)), [true, true]);
+	assert.deepEqual(shows("edit", long, true).slice(1).map((line) => line.includes("…")), Array(6).fill(false));
+
+	// A long place shows its old and new start and the end of its new code, and later places are counted
+	assert.equal(shows("edit", numbered(1, 15, "+")).length, 16);
+	assert.deepEqual(shows("edit", [...numbered(1, 8, "-", "old"), ...numbered(1, 9, "+"), "+10 ", " 9 ", "10 ".padStart(4), " 11 ", "+14 y"]), [
+		"+11 -8", "1 - old1", "2 - old2", "⋯ 6 lines", "1 + x1", "2 + x2", "3 + x3", "4 + x4", "5 + x5", "6 + x6", "7 + x7", "8 + x8", "9 + x9", "⋯ 1 more place +1",
+	]);
+	assert.deepEqual(shows("edit", numbered(1, 20, "-")).slice(-3), ["⋯ 9 lines", "19 - x19", "20 - x20"]);
+	// The end keeps the name of its function
+	const two = [...numbered(1, 12, "+"), "+13 def b():", ...numbered(14, 18, "+", "    y")];
+	assert.deepEqual(shows("edit", two).slice(-6), ["7 + x7", "⋯ 5 lines", "13 + def b():", "⋯ 3 lines", "17 +     y17", "18 +     y18"]);
+	assert.deepEqual([shows("edit", numbered(2, 30, "+"), true)[0], shows("edit", numbered(2, 30, "+"), true).length], ["+29", 30]);
+
+	const body = numbered(1, 9, "").map((line) => line.trim());
+	assert.deepEqual(shows("write", ["import os", "", "go()"]), ["+3", "1 + import os", "2 +", "3 + go()"]);
+	assert.deepEqual(shows("write", ["import os", "", "@cached", "def run():", "", "    go()", ...body]), ["+15", "4 + def run():", "6 +     go()", "7 + 1 x1", "⋯ 12 more lines"]);
+	// Or what's in it
+	assert.deepEqual(shows("write", ["import os", "", "class A:", "    def b(self):", ...body, "    def c(self):"]).slice(1), ["3 + class A:", "4 +     def b(self):", "14 +     def c(self):", "⋯ 11 more lines"]);
+	assert.deepEqual(shows("write", ["# A", "```sh", "# run", "```", ...body, "## B"], false, "a.md").slice(1), ["1 + # A", "14 + ## B", "⋯ 12 more lines"]);
+	assert.deepEqual(shows("write", ["", "type git", "", ...body]).slice(1, 3), ["2 + type git", "4 + 1 x1"]);
 	await pi.dispose();
 });
 
@@ -139,7 +245,7 @@ test("Go diffs that Shiki's regexes choke on still render", async () => {
 	const context = { toolCallId: "e1", args, expanded: false, isError: false, isPartial: false, executionStarted: true, state: {}, invalidate() {} };
 	const renderers = pi.runner.resolveToolRenderers("edit", () => undefined)!;
 	const [first, second] = diffs.map((diff) =>
-		plain(renderers.renderResult!({ content: [], details: { diff: diff.join("\n") } } as any, { expanded: false, isPartial: false }, theme, context as any).render(200))
+		plain(renderers.renderResult!({ content: [], details: { diff: diff.join("\n") } } as any, { expanded: true, isPartial: false }, theme, context as any).render(200))
 			.map((line) => line.trim().replace(/\s+/g, " ")),
 	);
 	assert.equal(first[0], "1 - type T struct {");

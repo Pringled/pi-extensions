@@ -9,7 +9,7 @@ import {
 	type ExtensionAPI,
 	type ToolRenderers,
 } from "@earendil-works/pi-coding-agent";
-import { backgroundAnsi, colorToOklch, type Component, Container, MouseRegion, oklchColor, stripTerminalSequences, Text, truncateToWidth, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
+import { backgroundAnsi, colorToOklch, type Component, Container, MouseRegion, oklchColor, sliceByColumn, stripTerminalSequences, Text, truncateToWidth, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 import { shortCommand } from "./command.ts";
 import { spread, strong } from "./look.ts";
 import bash from "@shikijs/langs/shellscript";
@@ -55,7 +55,19 @@ const FILE_TOOL_GUIDELINES: Record<string, string[]> = {
 	],
 };
 
-const DIFF_PREVIEW_LINES = 16;
+// An edit shows about this many rows, or a few more if that finishes a place
+const DIFF_ROWS = 12;
+const MAX_DIFF_ROWS = 15;
+const MIN_PLACE_ROWS = 6;
+const SMALL_EDIT = 6;
+const MAX_FILE_ROWS = 10;
+const NEW_FILE_ROWS = 3;
+const MAX_FILE_NAMES = 6;
+const HEADING = /^#{1,6} /;
+const CLOSING = /^\s*[)\]}]/;
+const MODIFIERS = String.raw`(?:(?:export|default|async|abstract|final|static|public|private|protected|pub(?:\(\w+\))?|unsafe) )*`;
+// The last part is a method in JavaScript and alike, or a test
+const DECLARATION = new RegExp(String.raw`^\s*${MODIFIERS}(?:(?:def|class|function|func|fn|interface|struct|enum|impl|trait|record)\b[^:]|type \w+.* (?:=|struct|interface)|const \w+ = (?:async )?(?:function\b|\(.*=>|\w+ =>))|^\s*${MODIFIERS}(?!(?:if|for|while|switch|catch|with|return)\b)(?:[gs]et )?[\w$#]+\(.*\{$`);
 const BG_RESET = "\x1b[49m";
 
 type Kind = "bash" | "read" | "search" | "list" | "tools" | "mcp" | "code" | "fetch" | "start" | "status" | "kill";
@@ -99,6 +111,8 @@ interface Group {
 	// Opened or folded by a click, overriding ctrl+o for this group until ctrl+o is toggled
 	open?: boolean;
 	openUnder?: boolean;
+	// Opened by a click on "2 failed", so it shows only those
+	failedOnly?: boolean;
 }
 
 type Result = { content: Array<{ type: string; text?: string }>; details?: unknown };
@@ -427,23 +441,270 @@ function withBackground(line: string, spans: Span[], on: string, off: string): s
 	return inside ? out + off : out;
 }
 
+/** The code of a diff line, without its sign and number. */
+const codeOf = (line: string) => /^[+\- ]\s*\d*\s(.*)$/.exec(line)?.[1] ?? line.slice(1);
+
+const linesOf = (file: string) => {
+	try {
+		return readFileSync(file, "utf8").split(/\r?\n/);
+	} catch {
+		return undefined;
+	}
+};
+const hasCode = (line: string) => codeOf(line).trim() !== "";
+
+const range = (from: number, to: number) => Array.from({ length: Math.max(0, to - from) }, (_, i) => from + i);
+const indentOf = (code: string) => /^\s*/.exec(code)![0].length;
+const isChange = (line: string) => /^[+-]/.test(line);
+const isMarkdown = (path: string) => /\.mdx?$/i.test(path);
+const isSkip = (line: string) => /^\s+\.\.\.$/.test(line);
+
+/** Markdown without its code blocks, where a # starts a comment. */
+function withoutCodeBlocks(code: string[]): string[] {
+	let open = "";
+	return code.map((line) => {
+		const fence = /^\s*(`{3,}|~{3,})/.exec(line)?.[1];
+		if (fence && !open) open = fence;
+		// Only a fence as long as the first closes it, so an example can hold a shorter one
+		else if (fence?.startsWith(open)) open = "";
+		return open || fence ? "" : line;
+	});
+}
+
+/** What a long new file has in it: its functions, classes or headings, or else its first lines. */
+function previewOfFile(lines: string[], path: string): Array<number | string> {
+	const all = lines.map((_, i) => i);
+	if (lines.length <= MAX_FILE_ROWS) return all;
+	const more = (rows: number[]) => [...rows, `⋯ ${lines.length - rows.length} more lines`];
+	const codes = lines.map(codeOf);
+	const names = isMarkdown(path) ? withoutCodeBlocks(codes).flatMap((code, i) => (HEADING.test(code) ? [i] : [])) : all.filter((i) => DECLARATION.test(codes[i]));
+	if (names.length > 1) return more(names.slice(0, MAX_FILE_NAMES));
+	const code = all.filter((i) => hasCode(lines[i]));
+	const start = Math.max(0, code.indexOf(names[0]));
+	return more(code.slice(Math.max(0, Math.min(start, code.length - NEW_FILE_ROWS))).slice(0, NEW_FILE_ROWS));
+}
+
+/** The function, class or heading that code with this indent is in, looking up from the line before it. */
+function scopeAbove(code: string[], indent: number, headings: boolean): number {
+	for (let i = code.length - 1; i >= 0; i--) {
+		if (headings) {
+			if (HEADING.test(code[i])) return i;
+			continue;
+		}
+		if (indent === 0) return -1;
+		// A closing bracket ends something else, or a signature of several lines
+		if (!code[i].trim() || CLOSING.test(code[i]) || indentOf(code[i]) >= indent) continue;
+		indent = indentOf(code[i]);
+		if (DECLARATION.test(code[i]) || (indent === 0 && /\w/.test(code[i]))) return i;
+	}
+	return -1;
+}
+
+/** Pi gives unchanged lines their old number, which seems to run backward after an added line. */
+function withNewNumbers(diff: string[]): string[] {
+	let offset = 0;
+	return diff.map((line) => {
+		offset += line[0] === "+" ? 1 : line[0] === "-" ? -1 : 0;
+		return line.replace(/^ (\s*\d+)/, (_, n: string) => ` ${String(Number(n) + offset).padStart(n.length)}`);
+	});
+}
+
+/**
+ * What an edit shows until it's opened: each changed place under a line that says where it is, with an empty row
+ * between places. `file` is the file after the edit, to find a function that starts above the diff's own lines.
+ */
+function previewOfEdit(diff: string[], path: string, file: string[] | undefined): { lines: string[]; rows: Array<number | string> } {
+	const headings = isMarkdown(path);
+	const codeOnly = diff.some((line) => isChange(line) && hasCode(line));
+	const matters = (line: string) => isChange(line) && (!codeOnly || hasCode(line));
+
+	// A removed line has its old number, and stands where the next new one is
+	let next: number | undefined;
+	const newNumber = diff.map((line) => {
+		const n = line[0] === "-" && next !== undefined ? next : Number(/^.\s*(\d+)/.exec(line)?.[1]);
+		next = line[0] === "-" ? n : n + 1;
+		return n;
+	});
+	// The file may have changed again since the edit
+	const matching = file && diff.every((line, i) => line[0] === "-" || isSkip(line) || file[newNumber[i] - 1] === codeOf(line)) ? file : undefined;
+	const current = headings && matching ? withoutCodeBlocks(matching) : matching;
+
+	// Changes with at most two unchanged lines between them are one place, and show those lines
+	const places: number[][] = [];
+	diff.forEach((line, i) => {
+		if (!matters(line)) return;
+		const place = places.at(-1);
+		const between = place ? range(place.at(-1)! + 1, i).filter((k) => !isChange(diff[k])) : [];
+		if (place && between.length <= 2 && !between.some((k) => isSkip(diff[k]))) place.push(...between, i);
+		else places.push([i]);
+	});
+
+	const lines: string[] = [];
+	const at: number[] = [];
+	const landmarks: Array<number | undefined> = [];
+	let copied = 0;
+	// Functions that are already on screen, by line number
+	const named = new Set<number>();
+	const copyTo = (end: number) => {
+		for (; copied < end; copied++) at[copied] = lines.push(diff[copied]) - 1;
+	};
+	// More places than rows never fit
+	for (const place of places.slice(0, MAX_DIFF_ROWS)) {
+		const first = place[0];
+		let start = first;
+		while (start > 0 && !isSkip(diff[start - 1])) start--;
+		const code = codeOf(diff[first]);
+		landmarks.push(undefined);
+		const own = place.filter((i) => diff[i][0] !== "-").map((i) => newNumber[i]);
+		// A change that starts with a function or heading says where it is itself
+		if (headings ? HEADING.test(code) && current?.[newNumber[first] - 1] !== "" : DECLARATION.test(code) || /^\s*(?:@|#\[)/.test(code)) {
+			own.forEach((n) => named.add(n));
+			continue;
+		}
+
+		const above = range(start, first).filter((i) => diff[i][0] !== "-");
+		const indent = place.reduce((least, i) => (matters(diff[i]) ? Math.min(least, indentOf(codeOf(diff[i]))) : least), Infinity);
+		// In Markdown only the file tells whether a # is in a code block
+		const near = headings && current ? undefined : above[scopeAbove(above.map((i) => codeOf(diff[i])), indent, headings)];
+		const far = near === undefined && current ? scopeAbove(current.slice(0, newNumber[first] - 1), indent, headings) + 1 : 0;
+		const scope = near === undefined ? far : newNumber[near];
+		const isNewScope = scope > 0 && !named.has(scope);
+		[scope, ...own].forEach((n) => named.add(n));
+		if (isNewScope && near === undefined) {
+			copyTo(start);
+			const width = (/^.(\s*\d+)/.exec(diff[first])?.[1] ?? "").length;
+			landmarks[landmarks.length - 1] = lines.push(` ${String(scope).padStart(width)} ${current![scope - 1]}`) - 1;
+			continue;
+		}
+		const before = above.filter((i) => diff[i][0] === " " && (hasCode(diff[i]) || indent === 0)).at(-1);
+		const landmark = isNewScope && near !== undefined && diff[near][0] === " " ? near : before;
+		copyTo(first);
+		if (landmark !== undefined && hasCode(diff[landmark])) landmarks[landmarks.length - 1] = at[landmark];
+	}
+	copyTo(diff.length);
+
+	const rowsOf = (places: number[][]): { rows: Array<number | string>; isWhole: boolean } => {
+		const rows: Array<number | string> = [];
+		let shown = 0;
+		let isWhole = true;
+		for (const place of places) {
+			const landmark = landmarks[shown];
+			const start = landmark === undefined || place.some((i) => at[i] === landmark) ? [] : [landmark];
+			const gap = rows.length ? 1 : 0;
+			// With its empty lines if there's room, since they keep two new functions apart
+			const spaced = [...start, ...range(at[place[0]], at[place.at(-1)!] + 1)];
+			const whole = rows.length + gap + spaced.length <= DIFF_ROWS ? spaced : [...start, ...place.map((i) => at[i])];
+			isWhole = rows.length < DIFF_ROWS && rows.length + gap + whole.length <= MAX_DIFF_ROWS;
+			const room = DIFF_ROWS - rows.length - gap;
+			if (!isWhole && room < MIN_PLACE_ROWS) break;
+			if (gap) rows.push("");
+			rows.push(...(isWhole ? whole : startAndEnd(lines, whole, room)));
+			shown++;
+			if (!isWhole) break;
+		}
+		const more = places.slice(shown);
+		if (more.length) rows.push(`⋯ ${more.length} more ${more.length === 1 ? "place" : "places"}${signCounts(more.flat().map((i) => diff[i]))}`);
+		return { rows, isWhole };
+	};
+
+	// A small edit also shows the code around its changes, unless that hides one of them
+	if (!headings && places.flat().filter((i) => matters(diff[i])).length <= SMALL_EDIT) {
+		const around = rowsOf(places.map((place) => withCodeAround(diff, place, places.length === 1 ? 2 : 1)));
+		if (around.isWhole) return { lines, rows: around.rows };
+	}
+	return { lines, rows: rowsOf(places).rows };
+}
+
+/** A changed place with up to `most` lines on each side, from the line that opens its block to the block's end. */
+function withCodeAround(diff: string[], place: number[], most: number): number[] {
+	const indent = (i: number) => (diff[i]?.[0] === " " && !isSkip(diff[i]) && hasCode(diff[i]) ? indentOf(codeOf(diff[i])) : -1);
+	const own = Math.min(...place.filter((i) => hasCode(diff[i])).map((i) => indentOf(codeOf(diff[i]))));
+	// Outside a function, the lines around it say little
+	if (!own || own === Infinity) return place;
+	const [before, after]: number[][] = [[], []];
+	for (let i = place[0] - 1; before.length < most && indent(i) >= 0 && (!before.length || indent(i + 1) >= own); i--) before.unshift(i);
+	for (let i = place.at(-1)! + 1; after.length < most && indent(i) >= own && !DECLARATION.test(codeOf(diff[i])); i++) after.push(i);
+	return [...before, ...place, ...after];
+}
+
+const signCounts = (lines: string[]) =>
+	["+", "-"].map((sign) => [sign, lines.filter((line) => line[0] === sign).length] as const).map(([sign, n]) => (n ? ` ${sign}${n}` : "")).join("");
+
+/** The part of a long place that fits: its old and new start, its functions, the end of its new code, and more of it. */
+function startAndEnd(lines: string[], place: number[], room: number): Array<number | string> {
+	const changes = place.filter((i) => isChange(lines[i]));
+	const [before, after] = ["-", "+"].map((sign) => changes.filter((i) => lines[i][0] === sign));
+	const landmark = isChange(lines[place[0]]) ? [] : [place[0]];
+	const side = after.length ? after : before;
+	const end = side.slice(-2);
+	// The function that the end is in, or it would seem to belong to the code shown above it
+	const inside = end.map((i) => codeOf(lines[i])).filter((code) => !CLOSING.test(code));
+	const owner = inside.length ? side[scopeAbove(side.slice(0, -2).map((i) => codeOf(lines[i])), Math.min(...inside.map(indentOf)), false)] : undefined;
+	const names = side.filter((i) => DECLARATION.test(codeOf(lines[i]))).slice(0, 4);
+	// What was removed matters more than how it ended
+	const order = [...new Set([...landmark, ...(after.length ? [...end, owner] : []), before[0], after[0], ...names, ...end, after[1], before[1], after[2], ...after, ...before].filter((i) => i !== undefined))];
+	const withMarks = (shown: number[]) =>
+		[...shown, undefined].flatMap((i, k): Array<number | string> => {
+			const skipped = k ? place.slice(place.indexOf(shown[k - 1]) + 1, i === undefined ? undefined : place.indexOf(i)).filter((n) => hasCode(lines[n])) : [];
+			const isMixed = new Set(skipped.map((n) => lines[n][0]).filter((sign) => sign !== " ")).size > 1;
+			// The mark takes a row too, so a single line is shown instead
+			const mark = skipped.length > 1 ? [`⋯ ${skipped.length} lines${isMixed ? signCounts(skipped.map((n) => lines[n])) : ""}`] : skipped;
+			return i === undefined ? mark : [...mark, i];
+		});
+	for (let n = room; ; n--) {
+		const rows = withMarks(order.slice(0, n).sort((a, b) => a - b));
+		if (rows.length <= room || n === 1) return rows;
+	}
+}
+
+/** Which removed line became which added one: the most alike, in order, so a line added before them doesn't shift them. */
+function pairs(bodies: string[], removed: number[], added: number[]): Array<[number, number]> {
+	const alike = (r: number, a: number) => {
+		const [x, y] = [bodies[r].trim(), bodies[a].trim()];
+		const [short, long] = [Math.min(x.length, y.length), Math.max(x.length, y.length, 1)];
+		let start = 0;
+		while (start < short && x[start] === y[start]) start++;
+		let end = 0;
+		while (end < short - start && x.at(-1 - end) === y.at(-1 - end)) end++;
+		return start + end >= long * 0.3 ? (start + end) / long : 0;
+	};
+	const inOrder = removed.slice(0, added.length).map((r, k): [number, number] => [r, added[k]]);
+	if (removed.length * added.length > 400 || (removed.length === added.length && inOrder.every(([r, a]) => alike(r, a)))) return inOrder;
+	// The best score for the lines from r and a on, and the pairs that give it
+	let next = added.concat(0).map(() => ({ score: 0, found: [] as Array<[number, number]> }));
+	for (const r of [...removed].reverse()) {
+		const row = [{ score: 0, found: [] as Array<[number, number]> }];
+		for (let k = added.length - 1; k >= 0; k--) {
+			const score = alike(r, added[k]);
+			const options = [next[k], row[0], ...(score ? [{ score: score + next[k + 1].score, found: [[r, added[k]] as [number, number], ...next[k + 1].found] }] : [])];
+			row.unshift(options.reduce((best, option) => (option.score > best.score ? option : best)));
+		}
+		next = row;
+	}
+	return next[0].found;
+}
+
 class DiffView implements Component {
 	private highlighted: string[];
+	/** For a replaced line, what comes before its first change, and the width of the longer side. */
+	private unchangedStart = new Map<number, { start: string; width: number }>();
 	private bands: ReturnType<typeof diffBands>;
 	private cachedRender?: { width: number; lines: string[] };
 
 	constructor(
 		private lines: string[],
 		private theme: any,
-		private footer?: string,
 		path = "",
 		// Every line of a new file is added, so only the numbers and signs say so and the code stays easy to read
 		private isNew = false,
+		// Text is a row of its own, such as an empty one between two places
+		private rows: Array<number | string> = lines.map((_, i) => i),
+		private wraps = false,
 	) {
 		const palette = paletteFor(theme);
 		const bands = (this.bands = diffBands(theme));
 		// Highlight each side of the diff as one snippet so multi-line strings and docstrings color correctly
-		const bodies = lines.map((line) => (/^[+\- ]\s*\d*\s(.*)$/.exec(line)?.[1] ?? line.slice(1)).replace(/\t/g, "    "));
+		const bodies = lines.map((line) => codeOf(line).replace(/\t/g, "    "));
 		const lang = getLanguageFromPath(path);
 		const side = (skip: string) => {
 			const index = lines.flatMap((line, i) => (line[0] === skip ? [] : [i]));
@@ -455,6 +716,7 @@ class DiffView implements Component {
 		// Pi's "..." for skipped lines is the only line without a number
 		this.highlighted = bodies.map((b, i) => (/^\s+\.\.\.$/.test(lines[i]) ? theme.fg("dim", b) : ((lines[i][0] === "-" ? before : after)?.get(i) ?? theme.fg("toolTitle", b))));
 
+		const shown = new Set(rows);
 		for (let i = 0; i < lines.length; ) {
 			if (lines[i][0] !== "-") {
 				i++;
@@ -464,9 +726,16 @@ class DiffView implements Component {
 			while (removedEnd < lines.length && lines[removedEnd][0] === "-") removedEnd++;
 			let addedEnd = removedEnd;
 			while (addedEnd < lines.length && lines[addedEnd][0] === "+") addedEnd++;
-			for (let k = 0; k < Math.min(removedEnd - i, addedEnd - removedEnd); k++) {
-				const [r, a] = [i + k, removedEnd + k];
-				const spans = changedSpans(bodies[r], bodies[a]);
+			for (const [r, a] of pairs(bodies, range(i, removedEnd), range(removedEnd, addedEnd))) {
+				// Changed words say nothing without the line they are compared with
+				if (!shown.has(r) || !shown.has(a)) continue;
+				let same = 0;
+				while (same < bodies[r].length && bodies[r][same] === bodies[a][same]) same++;
+				const width = Math.max(visibleWidth(bodies[r]), visibleWidth(bodies[a]));
+				[r, a].forEach((n) => this.unchangedStart.set(n, { start: bodies[r].slice(0, same), width }));
+				// Only a tab that became spaces, or the other way around
+				const indent: Span = [0, indentOf(bodies[r])];
+				const spans: [Span[], Span[]] | undefined = bodies[r] === bodies[a] && codeOf(lines[r]) !== codeOf(lines[a]) ? [[indent], [indent]] : changedSpans(bodies[r], bodies[a]);
 				if (!spans) continue;
 				this.highlighted[r] = withBackground(this.highlighted[r], spans[0], bands.removedWordBg, bands.removedBg);
 				this.highlighted[a] = withBackground(this.highlighted[a], spans[1], bands.addedWordBg, bands.addedBg);
@@ -479,23 +748,38 @@ class DiffView implements Component {
 		if (this.cachedRender?.width === width) return this.cachedRender.lines;
 
 		const { addedBg, removedBg } = this.bands;
-		const out = this.lines.map((line, i) => {
+		const out = this.rows.flatMap((i) => {
+			if (typeof i === "string") return truncateToWidth(this.theme.fg("dim", i && `    ${i}`), width);
+			const line = this.lines[i];
 			const sign = line[0];
-			const num = /^[+\- ](\s*\d*)\s/.exec(line)?.[1] ?? "";
+			const isPreview = !this.wraps && this.rows.length < this.lines.length;
+			// At least three wide, so code starts in the same column in most files. An unchanged empty line has none
+			const num = sign === " " && isPreview && !hasCode(line) ? "" : (/^[+\- ](\s*\d*)\s/.exec(line)?.[1] ?? "").padStart(3);
 			const gutterText = `    ${num} ${sign === " " ? " " : sign} `;
 			// Line numbers and +/- signs tinted to match their band, like Claude Code, instead of dim gray
 			const gutter = this.theme.fg(sign === "+" ? "toolDiffAdded" : sign === "-" ? "toolDiffRemoved" : "dim", gutterText);
 			const inner = Math.max(10, width);
-			const text = truncateToWidth(gutter + this.highlighted[i], inner);
-			if (sign === " " || this.isNew) return text;
+			const room = Math.max(1, inner - visibleWidth(gutterText));
+			const texts = this.wraps
+				? wrapTextWithAnsi(this.highlighted[i], room).map((part, k) => (k ? " ".repeat(visibleWidth(gutterText)) : gutter) + part)
+				: [truncateToWidth(gutter + this.fromChange(i, room), inner, "…")];
+			if (sign === " " || this.isNew) return texts;
 			const bg = sign === "+" ? addedBg : removedBg;
-			const pad = " ".repeat(Math.max(0, inner - visibleWidth(text)));
 			// Highlighter resets would end the band early, so restore the background after each one
-			return `${bg}${text.replace(/\x1b\[0?m/g, (m) => m + bg)}${pad}${BG_RESET}`;
+			return texts.map((text) => `${bg}${text.replace(/\x1b\[0?m/g, (m) => m + bg)}${" ".repeat(Math.max(0, inner - visibleWidth(text)))}${BG_RESET}`);
 		});
-		if (this.footer) out.push(truncateToWidth(this.footer, width));
 		this.cachedRender = { width, lines: out };
 		return out;
+	}
+
+	/** A line without its start when its first change would be cut off, with a few of the words before it. */
+	private fromChange(i: number, room: number): string {
+		const { start, width } = this.unchangedStart.get(i) ?? { start: "", width: 0 };
+		if (width <= room || visibleWidth(start) < room - 12) return this.highlighted[i];
+		const target = start.length - Math.floor(room / 3);
+		const word = start.lastIndexOf(" ", target) + 1;
+		const from = visibleWidth(start.slice(0, target - word < room / 3 ? word : target));
+		return this.theme.fg("dim", "…") + sliceByColumn(this.highlighted[i], from, Number.MAX_SAFE_INTEGER);
 	}
 
 	invalidate(): void {
@@ -519,6 +803,8 @@ export default async function (pi: ExtensionAPI) {
 	shiki ??= await createHighlighterCore({ themes: SHIKI_THEMES, langs: SHIKI_LANGS, engine: createOnigurumaEngine(import("shiki/wasm")) }).catch(() => undefined);
 	// Tells pi-background that its ctrl+b hint goes under the running command's row, drawn below
 	(globalThis as any)[Symbol.for("pi-polish.showsMoveHint")] = true;
+	// Lets pi-checkpoints draw its diffs the way edits look here
+	(globalThis as any)[Symbol.for("pi-polish.diff")] = (lines: string[], theme: any, path: string, isNew: boolean) => new DiffView(lines, theme, path, isNew);
 	const cwd = process.cwd();
 	const groupOf = new Map<string, Group>();
 	const rowInvalidate = new Map<string, () => void>();
@@ -667,12 +953,12 @@ export default async function (pi: ExtensionAPI) {
 		return [...lines, ...output.flatMap((line) => wrapTextWithAnsi(theme.fg(m.error ? "error" : "toolOutput", line), width))];
 	};
 
-	const tree = (group: Group, theme: any): Component => ({
+	const tree = (group: Group, theme: any, members: Member[]): Component => ({
 		invalidate() {},
 		render(width: number) {
 			const lines = [spread(groupHead(group, theme), took(group, theme), width)];
-			group.members.forEach((m, i) => {
-				const last = i === group.members.length - 1;
+			members.forEach((m, i) => {
+				const last = i === members.length - 1;
 				const mark = m.error ? failMark(theme, true) : "";
 				memberLines(m, theme, Math.max(10, width - 6)).forEach((line, j) => {
 					const branch = j === 0 ? (last ? "└ " : "├ ") : last ? "  " : "│ ";
@@ -689,7 +975,10 @@ export default async function (pi: ExtensionAPI) {
 		// Live rows wait for tool_execution_start to place them; history rows without a group render alone
 		if (!group) return live || !ready ? empty() : undefined;
 		if (group.members[0].id !== toolCallId) return empty();
-		if (shown(group, context.expanded)) return clickable(group, tree(group, theme), context.expanded);
+		if (shown(group, context.expanded)) {
+			const members = showsFailed(group, context.expanded) ? group.members.filter((m) => m.error) : group.members;
+			return clickable(group, tree(group, theme, members), context.expanded);
+		}
 
 		const { running, failed } = groupState(group);
 		if (running) {
@@ -707,10 +996,20 @@ export default async function (pi: ExtensionAPI) {
 
 	/** Whether a group shows as a tree: ctrl+o's state, unless a click changed it since ctrl+o was last toggled. */
 	const shown = (group: Group, expanded?: boolean) => (group.open !== undefined && group.openUnder === Boolean(expanded) ? group.open : Boolean(expanded));
+	const showsFailed = (group: Group, expanded?: boolean) => Boolean(group.failedOnly && group.openUnder === Boolean(expanded));
+	/** Whether a click is on the "2 failed" at the end of a group's line. */
+	const onFailed = (group: Group, { x, y }: { x: number; y: number }) => {
+		const { running, failed } = groupState(group);
+		const from = visibleWidth(`  ${summary(group, running)}${running ? "…" : ""} · `);
+		return failed > 0 && y === 0 && x >= from && x < from + `${failed} failed`.length;
+	};
 	const clickable = (group: Group, row: Component, expanded?: boolean): Component =>
 		new MouseRegion(row, (event) => {
 			if (event.type !== "click" || event.button !== "left") return undefined;
-			group.open = !shown(group, expanded);
+			const failedOnly = onFailed(group, event);
+			// A click on the other part of the line switches between all calls and the failed ones
+			group.open = !shown(group, expanded) || (event.y === 0 && failedOnly !== showsFailed(group, expanded));
+			group.failedOnly = failedOnly;
 			group.openUnder = Boolean(expanded);
 			refresh(group);
 			return { handled: true };
@@ -763,14 +1062,19 @@ export default async function (pi: ExtensionAPI) {
 			if (isPartial) return empty();
 			if (context.isError) return errorText(theme, resultText(result as Result), expanded);
 			const args = context.args as any;
-			const lines = diffOf(result, args);
-			const changed = ([["+", "toolDiffAdded"], ["-", "toolDiffRemoved"]] as const).map(([sign, color]) => [lines.filter((l) => l.startsWith(sign)).length, sign, color] as const);
-			(context as any).state.changes = changed.filter(([n]) => n).map(([n, sign, color]) => theme.fg(color, sign + n)).join(" ");
-			const shown = expanded ? lines : lines.slice(0, DIFF_PREVIEW_LINES);
-			const more = lines.length - shown.length;
-			const footer = more > 0 ? theme.fg("dim", `    … +${more} lines (${keyText("app.tools.expand")} expand)`) : undefined;
+			const all = diffOf(result, args);
+			const path = String(args?.path ?? "");
+			const { state } = context as any;
+			const { lines, rows } = expanded ? { lines: all, rows: undefined } : isNew ? { lines: all, rows: previewOfFile(all, path) } : (state.preview ??= previewOfEdit(all, path, linesOf(resolve(context.cwd ?? cwd, path))));
+			state.changes = ([["+", "toolDiffAdded"], ["-", "toolDiffRemoved"]] as const)
+				.map(([sign, color]) => [all.filter((l) => l.startsWith(sign)).length, sign, color] as const)
+				.filter(([n]) => n)
+				.map(([n, sign, color]) => theme.fg(color, sign + n))
+				.join(" ");
+			// Only highlights a long new file as far as it shows
+			const last = Math.max(0, ...(rows ?? []).filter((row: number | string) => typeof row === "number"));
 			const box = new Container();
-			box.addChild(new DiffView(shown, theme, footer, String(args?.path ?? ""), isNew));
+			box.addChild(new DiffView(rows ? lines.slice(0, last + 1) : lines, theme, path, isNew, rows, expanded));
 			return box;
 		},
 	});
@@ -781,7 +1085,7 @@ export default async function (pi: ExtensionAPI) {
 		grep: groupedTool("grep"),
 		find: groupedTool("find"),
 		ls: groupedTool("ls"),
-		edit: fileTool("Editing", "Edited", (result) => String(result.details?.diff ?? "").split("\n").filter(Boolean)),
+		edit: fileTool("Editing", "Edited", (result) => withNewNumbers(String(result.details?.diff ?? "").split("\n").filter(Boolean))),
 		write: fileTool("Writing", "Wrote", (_result, args) => {
 			const lines = String(args?.content ?? "").replace(/\n$/, "").split("\n");
 			const width = String(lines.length).length;
