@@ -1,6 +1,6 @@
 # pi-extensions
 
-Minimal extensions that make [Pi](https://pi.dev) more beautiful and more useful. Most are under 400 lines with no dependencies, and each one can be installed on its own to fit your workflow. All of them are part of my daily setup.
+Minimal extensions that make [Pi](https://pi.dev) more beautiful and more useful. Most are under 400 lines with no dependencies, and each one works on its own, so you can pick the ones that fit your workflow. They're all part of my daily setup.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Pringled/pi-extensions/main/assets/images/pi-extensions-dark.gif">
