@@ -689,13 +689,15 @@ export default function (pi: ExtensionAPI) {
 				job.ended = Date.now();
 				job.reporting = true;
 				job.host.changed();
+				const isKilled = job.status === "killed";
 				out.end(() => {
 					job.reporting = false;
 					job.host.report(job, `Background job finished: ${summary(job)}\nLast lines:\n${tail(log, TAIL_LINES)}`, {
-						headline: `${id} ${job.status === "exited" ? `exited ${job.exitCode}` : job.status} · ${elapsed(job)}`,
-						last: tail(log, 1),
-						error: job.status !== "exited" || job.exitCode !== 0,
-						name: jobName(job),
+						headline: `${id} ${job.status === "exited" ? `exited ${job.exitCode}` : isKilled ? "stopped" : job.status} · ${elapsed(job)}`,
+						last: isKilled ? "" : tail(log, 1),
+						// Stopped on purpose, so it's no failure, and it has no exit code to share a row with other jobs
+						error: !isKilled && (job.status !== "exited" || job.exitCode !== 0),
+						name: isKilled ? undefined : jobName(job),
 					});
 				});
 			});

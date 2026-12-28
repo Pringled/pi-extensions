@@ -19,7 +19,7 @@ When Pi made something to look at, a line under its reply says what. Click it, p
 - Press `space` to preview an image, Markdown or CSV file. Image previews need a terminal such as Ghostty or Kitty.
 - With [pi-context-bar](../pi-context-bar), the number of files is at the end of its line when there's room. Click it to open the list.
 
-Files that were already in git aren't listed, and neither are caches, test output, Markdown drafts in a temporary folder or Markdown that changes while Pi isn't running a command.
+Files that were already in git aren't listed, and neither are caches, test output, Markdown drafts in a temporary folder or Markdown that changes while no command or background job runs.
 
 ## License
 

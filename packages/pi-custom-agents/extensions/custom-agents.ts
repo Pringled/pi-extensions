@@ -139,7 +139,7 @@ const branchOf = (...names: string[]) => `agent/${names.filter(Boolean).join("-"
 const QUIET_MS = 3 * 60_000;
 const elapsed = (run: Run) => {
 	const s = Math.round((Date.now() - run.started) / 1000);
-	return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+	return s < 60 ? `${s}s` : `${Math.floor(s / 60)}m${s % 60}s`;
 };
 const timing = (run: Run) => {
 	const quiet = Date.now() - run.heard;

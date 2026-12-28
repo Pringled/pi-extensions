@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { fauxAssistantMessage, fauxToolCall, plain, shortenTimers, startPi, until } from "../../../test/harness.mts";
+import { fauxAssistantMessage, fauxToolCall, plain, shortenTimers, startPi, theme, until } from "../../../test/harness.mts";
 import { bgRun, extensions, last, text } from "./helpers.mts";
 
 test("a bg_run command that starts with sleep is refused, since Pi is woken when jobs exit", async () => {
@@ -117,5 +117,8 @@ test("/bg scrolls output, kills a running job on double-tap x or /bg kill, and r
 	await pi.command("/bg kill 3");
 	assert.equal(pi.ui.notes.at(-1)?.message, "Stopping bg3");
 	await until(() => pi.ui.widget("background-jobs")?.length === 0);
+	// Stopped on purpose, so not a failure
+	const stopped = await until(() => pi.session.messages.find((m: any) => m.customType === "background-job" && m.details.headline?.startsWith("bg3")));
+	assert.match(plain(pi.session.extensionRunner.getMessageRenderer("background-job")!(stopped as any, { expanded: false } as any, theme)!.render(80)).at(-1)!, /^  Background bg3 stopped · \ds$/);
 	await pi.dispose();
 });

@@ -83,13 +83,29 @@ test("files made by Pi, commands and background jobs are listed, and the project
 	assert.equal(rows().filter((row) => /plots\/\d+\.png/.test(row)).length, 10);
 	const others = rows().filter((row) => !row.includes(".png"));
 	assert.equal(others.length, 3);
-	assert.match(others.join("\n"), /late\.csv +table .* made in the meantime/);
+	assert.match(others.join("\n"), /late\.csv +table .* just now$/m);
 	assert.match(others.join("\n"), /readme-loss\.svg +image .* \$ echo a > plots\/loss\.svg/);
 	assert.match(others.join("\n"), /report\.html +page .* written by Pi/);
 	for (let width = 12; width < 160; width++) {
 		for (const line of component.render(width)) assert.ok(visibleWidth(line) <= width, `${width}: ${line}`);
 		assert.match(plain(component.render(width))[0], /^╭.*╮$/);
 	}
+	await pi.dispose();
+});
+
+test("Markdown that a background job writes is listed, but not what's written while nothing runs", async (t) => {
+	const running = Symbol.for("pi-background.running");
+	t.after(() => delete (globalThis as any)[running]);
+	const pi = await startPi({ extensions, replies: [bash("true"), ...["Started, it writes report.md", "It's done", "hi"].map((text) => fauxAssistantMessage(text))] });
+	(globalThis as any)[running] = () => 1;
+	await pi.session.prompt("start a job");
+	writeFileSync(join(pi.cwd, "report.md"), "# Report");
+	writeFileSync(join(pi.cwd, "notes.md"), "# Mine");
+	(globalThis as any)[running] = () => 0;
+	await pi.session.prompt("the job is done");
+	writeFileSync(join(pi.cwd, "mine.md"), "# Mine");
+	await pi.session.prompt("hi");
+	assert.match((await open(pi)).rows().join("\n"), /^▸ ● report\.md .* made while a job ran$/);
 	await pi.dispose();
 });
 
@@ -120,7 +136,7 @@ test("commands that run at the same time get their own files", async () => {
 	const list = (await open(pi)).rows().join("\n");
 	assert.match(list, /slow\.svg .*\$ sleep 0\.3/);
 	// Nothing says which command made this one
-	assert.match(list, /unnamed\.svg .* made in the meantime/);
+	assert.match(list, /unnamed\.svg .* just now$/m);
 	await pi.dispose();
 });
 

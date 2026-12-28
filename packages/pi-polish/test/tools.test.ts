@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
-import { writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
-import { basename, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { test } from "node:test";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { fauxAssistantMessage, fauxToolCall, plain, shortenTimers, startPi, theme, until } from "../../../test/harness.mts";
@@ -210,7 +210,51 @@ test("an edit shows each place it changed under the function it's in, and says w
 	// Or what's in it
 	assert.deepEqual(shows("write", ["import os", "", "class A:", "    def b(self):", ...body, "    def c(self):"]).slice(1), ["3 + class A:", "4 +     def b(self):", "14 +     def c(self):", "⋯ 11 more lines"]);
 	assert.deepEqual(shows("write", ["# A", "```sh", "# run", "```", ...body, "## B"], false, "a.md").slice(1), ["1 + # A", "14 + ## B", "⋯ 12 more lines"]);
+	assert.deepEqual(shows("write", ["<!doctype html>", "<head>", "<title>A</title>", ...body, "<h1>B</h1>"], false, "a.html").slice(1), ["3 + <title>A</title>", "13 + <h1>B</h1>", "⋯ 11 more lines"]);
+	assert.deepEqual(shows("write", ["class A {", "  on<K extends keyof B>(key: K): this {", ...body], false, "a.ts").slice(1, 3), ["1 + class A {", "2 +   on<K extends keyof B>(key: K): this {"]);
 	assert.deepEqual(shows("write", ["", "type git", "", ...body]).slice(1, 3), ["2 + type git", "4 + 1 x1"]);
+	await pi.dispose();
+});
+
+test("a file that's written over shows what changed, or what's in it when little is left of the old one", async () => {
+	const old = ["import os", "", "def load(path):", "    rows = []", "    return rows", "", "def save(path):", "    pass"];
+	const write = (path: string, lines: string[]) => fauxAssistantMessage(fauxToolCall("write", { path, content: lines.join("\n") }, { id: `${path}-${lines.length}` }));
+	const other = Array.from({ length: 12 }, (_, i) => [`def f${i}():`, `    return ${i}`]).flat();
+	const pi = await startPi({ extensions, replies: [write("a.py", old), write("a.py", old.map((line, i) => (i === 4 ? "    return rows or []" : line))), write("a.py", other), fauxAssistantMessage("ok")] });
+	await pi.session.prompt("go");
+	const shown = pi.session.messages.filter((m: any) => m.role === "toolResult").map((result: any) => {
+		const args = (pi.session.messages.flatMap((m: any) => (m.role === "assistant" ? m.content : [])).find((c: any) => c.id === result.toolCallId) as any).arguments;
+		const context = { toolCallId: result.toolCallId, args, expanded: false, isError: false, isPartial: false, executionStarted: true, cwd: pi.cwd, state: {}, invalidate() {} } as any;
+		const renderers = pi.runner.resolveToolRenderers("write", () => undefined)!;
+		const header = renderers.renderCall!(args, theme, context);
+		const body = renderers.renderResult!(result, { expanded: false, isPartial: false }, theme, context).render(80);
+		return [...plain(header.render(80)), ...plain(body)].map((line) => line.trim());
+	});
+	assert.deepEqual(shown[0].slice(0, 2), ["Wrote a.py  +8", "1 + import os"]);
+	assert.deepEqual(shown[1], ["Rewrote a.py  +1 -1", "3   def load(path):", "4       rows = []", "5 -     return rows", "5 +     return rows or []"]);
+	assert.deepEqual([shown[2][0], shown[2][1], shown[2].at(-1)], ["Rewrote a.py  +24 -8", "1 + def f0():", "⋯ 18 more lines"]);
+	// What a file with secrets held before stays out of the session
+	for (const [path, isKept] of [[".npmrc", false], ["home/.docker/config.json", false], ["auth.json", false], ["author.json", true]] as const) {
+		mkdirSync(dirname(join(pi.cwd, path)), { recursive: true });
+		writeFileSync(join(pi.cwd, path), "token=old");
+		pi.faux.setResponses([write(path, ["token=new"]), fauxAssistantMessage("ok")]);
+		await pi.session.prompt("go");
+		assert.equal(JSON.stringify(pi.session.messages.filter((m: any) => m.role === "toolResult").at(-1)).includes("old"), isKept, path);
+	}
+	await pi.dispose();
+});
+
+test("code after a docstring that a diff leaves out is colored as code", async () => {
+	const pi = await startPi({ extensions, mode: "print" });
+	const colored = (diff: string) => {
+		const context = { toolCallId: "e", args: { path: "a.py" }, expanded: true, isError: false, isPartial: false, executionStarted: true, cwd: pi.cwd, state: {}, invalidate() {} } as any;
+		const lines = pi.runner.resolveToolRenderers("edit", () => undefined)!.renderResult!({ content: [], details: { diff } } as any, { expanded: true, isPartial: false }, theme, context).render(60);
+		return lines.find((line) => line.includes("return"))!.match(/\x1b\[[\d;]*m(?=return)/)![0];
+	};
+	const code = colored(" 8     return 1\n+9 x = 1");
+	assert.equal(colored(' 6     Ends here.\n 7     """\n 8     return 1\n+9 x = 1'), code);
+	assert.equal(colored(' 2     """Starts here.\n   ...\n 8     return 1\n+9 x = 1'), code);
+	assert.equal(colored(' 1 """\n 2 About.\n 3 """\n 8     return 1\n+9 x = 1'), code);
 	await pi.dispose();
 });
 

@@ -3,7 +3,8 @@ import { mkdirSync, readFileSync, renameSync, rmdirSync, rmSync, statSync, write
 import { basename, dirname, join, resolve } from "node:path";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import { normalizeContext } from "@earendil-works/pi-ai";
-import { type ExtensionAPI, getAgentDir } from "@earendil-works/pi-coding-agent";
+import { type ExtensionAPI, type ExtensionContext, getAgentDir } from "@earendil-works/pi-coding-agent";
+import { truncateToWidth } from "@earendil-works/pi-tui";
 
 // The newest lines: a save moves its line to the end, so these are the memories in use. ~35 tokens a line
 const INDEX_LINES = 200;
@@ -138,6 +139,15 @@ export default function (pi: ExtensionAPI) {
 	pi.on("session_shutdown", async () => {
 		if (pending) await Promise.race([pending, new Promise((r) => setTimeout(r, 10_000).unref())]);
 	});
+	// Part of the conversation, so it scrolls along with it. The model doesn't see it
+	pi.registerEntryRenderer<string>("remembered", (entry, _options, theme) => ({
+		invalidate() {},
+		render: (width: number) => [truncateToWidth(`  ${theme.fg("toolTitle", "Remembered")}  ${theme.fg("muted", (entry.data ?? "").replace(/\s+/g, " "))}`, width)],
+	}));
+	const remembered = (ctx: ExtensionContext, what: string) => {
+		if (ctx.mode === "tui") pi.appendEntry("remembered", what);
+		else if (ctx.hasUI) ctx.ui.notify(`Remembered: ${what}`, "info");
+	};
 	// The index Pi sees stays the same until the session starts over or compacts: a changed system prompt would make the
 	// provider re-read the whole conversation uncached. A memory saved in the meantime came from this session anyway
 	// A compaction in the middle of a run keeps it: the run's prompt can't change, and the next run would miss the cache again
@@ -173,7 +183,7 @@ export default function (pi: ExtensionAPI) {
 		if (dirname(resolve(ctx.cwd, path)) !== memoryDir(ctx.cwd)) return;
 		// The first sentence, after any frontmatter Pi put on top
 		const first = content.replace(/^\s*---\n[\s\S]*?\n---\n/, "").trim().split(/\n|(?<=[.!?])\s/)[0];
-		if (first) ctx.ui.notify(`Remembered: ${first}`, "info");
+		if (first) remembered(ctx, first);
 	});
 
 	pi.on("agent_end", async (event, ctx) => {
@@ -204,7 +214,7 @@ export default function (pi: ExtensionAPI) {
 				const saved = memories.filter((memory) => save(dir, memory));
 				// A memory just saved under that name is the merged one, not one to drop
 				const dropped = (Array.isArray(found.forget) ? found.forget : []).filter((name: unknown) => !saved.some((m) => fileOf(m.name) === fileOf(name)) && forget(dir, name));
-				if (saved.length && ctx.hasUI) ctx.ui.notify(`Remembered: ${saved.map((m) => m.title || m.hook).join(", ")}`, "info");
+				if (saved.length) remembered(ctx, saved.map((m) => m.title || m.hook).join(", "));
 				if (dropped.length && ctx.hasUI) ctx.ui.notify(`Forgot: ${dropped.join(", ")}`, "info");
 			} catch {
 				// Memory is optional, so a failed check stays quiet
