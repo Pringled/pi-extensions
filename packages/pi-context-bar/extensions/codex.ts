@@ -12,7 +12,7 @@ export function formatWindow(window: Window): [used: string, reset: string] {
 	const label = hours % 24 === 0 ? `${hours / 24}d` : `${hours}h`;
 	const minutes = Math.max(0, Math.ceil((window.reset_at * 1000 - Date.now()) / 60_000));
 	const days = Math.floor(minutes / 1440);
-	const remaining = days ? `${days}d ${Math.floor((minutes % 1440) / 60)}h` : `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
+	const remaining = days ? `${days}d${Math.floor((minutes % 1440) / 60)}h` : `${Math.floor(minutes / 60)}h${minutes % 60}m`;
 	return [`${label} ${percent(window.used_percent)}`, `reset ${remaining}`];
 }
 

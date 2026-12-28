@@ -6,7 +6,9 @@ import { fmtTokens, showContext } from "./context-card.ts";
 const BAR_WIDTH = 16;
 const MIN_BAR_WIDTH = 5;
 // What goes first when the window is too narrow for everything. The model and the context percentage always stay
-const DROPS = ["resets", "label", "weekly", "tokens", "bar", "usage", "thinking", "branch", "provider"] as const;
+const DROPS = ["long branch", "label", "weekly reset", "items", "reset", "weekly", "tokens", "bar", "usage", "thinking", "branch", "near reset", "provider"] as const;
+/** Both ends of a long branch name, since the start says what kind it is and the end tells it from similar ones. */
+const shorten = (branch: string) => (branch.length > 16 ? `${branch.slice(0, 7)}…${branch.slice(-8)}` : branch);
 
 /** The unused part of a bar, in the theme's border color, or a quieter one where that's so light that the bar looks full. */
 function track(theme: any, text: string): string {
@@ -73,7 +75,6 @@ export default function (pi: ExtensionAPI) {
 					};
 
 					const branch = footerData.getGitBranch();
-					const branchSeg = theme.fg("mdLink", branch ? `⎇ ${branch}` : "no git");
 					// The thinking level only means something for models that can think
 					const thinking = ctx.model?.reasoning ? pi.getThinkingLevel() : undefined;
 					const codex = ctx.model?.provider === "openai-codex";
@@ -90,42 +91,40 @@ export default function (pi: ExtensionAPI) {
 					const line = (dropped: number, barSize: number) => {
 						const has = (part: (typeof DROPS)[number]) => DROPS.indexOf(part) >= dropped;
 						const context = [
-							has("bar") && (has("label") ? theme.fg("muted", "Context ") : "") + bar(barSize),
+							has("bar") ? (has("label") ? theme.fg("muted", "Context ") : "") + bar(barSize) : theme.fg("muted", "ctx"),
 							has("tokens") && theme.fg(unknown ? "muted" : "mdCode", `${unknown ? "?" : fmtTokens(used)}/${fmtTokens(contextWindow)}`),
 							unknown ? !has("tokens") && theme.fg("muted", "?") : theme.fg(barColor, has("tokens") ? `(${percent(pctUsed)})` : percent(pctUsed)),
 						];
-						// A limit that is nearly reached always stays
-						const limits = (usage ?? []).filter((window, i) => window.used_percent >= 80 || has(i ? "weekly" : "usage"));
+						// A limit that is nearly reached always stays, and its reset almost always
+						const limits = (usage ?? []).map((window, i) => ({ window, near: window.used_percent >= 80, i })).filter(({ near, i }) => near || has(i ? "weekly" : "usage"));
 						const spent = codex
 							? usage?.length
-								? limits.map((window) => {
+								? limits.map(({ window, near, i }) => {
 										const [used, reset] = formatWindow(window);
-										return theme.fg(window.used_percent >= 95 ? "error" : window.used_percent >= 80 ? "warning" : "success", used) + (has("resets") ? theme.fg("muted", ` · ${reset}`) : "");
+										return theme.fg(window.used_percent >= 95 ? "error" : window.used_percent >= 80 ? "warning" : "success", used) + (has(near ? "near reset" : i ? "weekly reset" : "reset") ? theme.fg("muted", ` ${reset}`) : "");
 									})
 								: [has("usage") && theme.fg("dim", "Codex usage unavailable")]
 							: [!free && has("usage") && theme.fg("success", `$${cost.toFixed(3)}`)];
 						const model = theme.fg("mdCode", `${has("provider") ? `${ctx.model?.provider ?? "?"}/` : ""}${ctx.model?.id ?? "none"}`) + (thinking && has("thinking") ? theme.fg("muted", ` · ${thinking}`) : "");
+						const branchSeg = theme.fg("mdLink", branch ? `⎇ ${has("long branch") ? branch : shorten(branch)}` : "no git");
 						const before = [model, has("branch") && branchSeg, ""].filter((part) => part !== false).join(sep);
 						const shown = context.filter(Boolean).join(" ");
 						from = visibleWidth(before);
 						to = from + visibleWidth(shown);
-						return before + [shown, ...spent].filter(Boolean).join(sep);
+						let out = before + [shown, ...spent].filter(Boolean).join(sep);
+						clicks = [];
+						for (const { text, open } of has("items") ? items.values() : []) {
+							const start = visibleWidth(out + sep);
+							out += sep + theme.fg("muted", text);
+							clicks.push({ from: start, to: start + visibleWidth(text), open });
+						}
+						return out;
 					};
 					// The bar shrinks before anything is left out
 					let dropped = 0;
 					while (dropped < DROPS.length && visibleWidth(line(dropped, MIN_BAR_WIDTH)) > width) dropped++;
 					const spare = Math.max(0, width - visibleWidth(line(dropped, MIN_BAR_WIDTH)));
-					// The first to go when there's no room for everything
-					const extra = [...items.values()];
-					const room = extra.reduce((sum, { text }) => sum + visibleWidth(sep + text), 0);
-					const fits = !dropped && room <= spare;
-					let out = line(dropped, Math.min(BAR_WIDTH, MIN_BAR_WIDTH + spare - (fits ? room : 0)));
-					clicks = [];
-					for (const { text, open } of fits ? extra : []) {
-						const start = visibleWidth(out + sep);
-						out += sep + theme.fg("muted", text);
-						clicks.push({ from: start, to: start + visibleWidth(text), open });
-					}
+					let out = line(dropped, Math.min(BAR_WIDTH, MIN_BAR_WIDTH + spare));
 					// Statuses only show when they fit whole
 					for (const status of statuses) {
 						if (visibleWidth(out + sep + status) > width) break;
