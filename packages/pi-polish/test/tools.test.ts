@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
-import { writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
-import { basename, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { test } from "node:test";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { fauxAssistantMessage, fauxToolCall, plain, shortenTimers, startPi, theme, until } from "../../../test/harness.mts";
@@ -233,6 +233,14 @@ test("a file that's written over shows what changed, or what's in it when little
 	assert.deepEqual(shown[0].slice(0, 2), ["Wrote a.py  +8", "1 + import os"]);
 	assert.deepEqual(shown[1], ["Rewrote a.py  +1 -1", "3   def load(path):", "4       rows = []", "5 -     return rows", "5 +     return rows or []"]);
 	assert.deepEqual([shown[2][0], shown[2][1], shown[2].at(-1)], ["Rewrote a.py  +24 -8", "1 + def f0():", "⋯ 18 more lines"]);
+	// What a file with secrets held before stays out of the session
+	for (const [path, isKept] of [[".npmrc", false], ["home/.docker/config.json", false], ["auth.json", false], ["author.json", true]] as const) {
+		mkdirSync(dirname(join(pi.cwd, path)), { recursive: true });
+		writeFileSync(join(pi.cwd, path), "token=old");
+		pi.faux.setResponses([write(path, ["token=new"]), fauxAssistantMessage("ok")]);
+		await pi.session.prompt("go");
+		assert.equal(JSON.stringify(pi.session.messages.filter((m: any) => m.role === "toolResult").at(-1)).includes("old"), isKept, path);
+	}
 	await pi.dispose();
 });
 
