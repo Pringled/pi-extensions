@@ -24,7 +24,7 @@ root=$(cd "$root" && pwd -P)
 (cd packages/pi-polish && npm install --omit=peer --no-audit --no-fund --silent)
 cp -R packages "$root/packages"
 export PI_PREFIX="${PI_PREFIX:-}"
-export PI_FLAGS="--no-session --no-extensions -e $root/packages/pi-ember -e $root/packages/pi-polish -e $root/packages/pi-background -e $root/packages/pi-model-pick -e $root/packages/pi-context-bar -e $root/packages/pi-checkpoints -e $root/packages/pi-next-prompt -e $root/packages/pi-away -e $root/packages/pi-heads-up -e $root/packages/pi-custom-agents -e $root/packages/pi-web-lookup -e $root/packages/pi-tasklist -e $root/packages/pi-goal-loop -e $root/packages/pi-memo -e $root/packages/pi-compress -e $root/packages/pi-artifacts"
+export PI_FLAGS="--no-session --no-extensions -e $root/packages/pi-ember -e $root/packages/pi-polish -e $root/packages/pi-background -e $root/packages/pi-model-pick -e $root/packages/pi-context-bar -e $root/packages/pi-checkpoints -e $root/packages/pi-next-prompt -e $root/packages/pi-away -e $root/packages/pi-heads-up -e $root/packages/pi-custom-agents -e $root/packages/pi-web-lookup -e $root/packages/pi-tasklist -e $root/packages/pi-goal-loop -e $root/packages/pi-memo -e $root/packages/pi-compress -e $root/packages/pi-outputs"
 # VHS can't click, so the custom-agents demo runs pi through click.py, which clicks text the tape names
 export CLICK="uv run -q --with pyte python $PWD/scripts/demo/click.py"
 
@@ -64,8 +64,8 @@ EOF
     cp -R scripts/demo/classifier "$home/classifier"
     git -C "$home/classifier" init -q && git -C "$home/classifier" add . && git -C "$home/classifier" -c user.name=demo -c user.email=demo@example.com commit -qm "Add classifier"
   fi
-  # So do the compress and artifacts demos, with a sweep that prints a lot
-  if [[ "$demo" = compress || "$demo" = artifacts ]]; then
+  # So do the compress and outputs demos, with a sweep that prints a lot
+  if [[ "$demo" = compress || "$demo" = outputs ]]; then
     cp -R scripts/demo/sweep "$home/sweep"
     git -C "$home/sweep" init -q && git -C "$home/sweep" add . && git -C "$home/sweep" -c user.name=demo -c user.email=demo@example.com commit -qm "Add sweep"
   fi
@@ -73,9 +73,9 @@ EOF
   git -C "$home/stats" add .
   git -C "$home/stats" -c user.name=demo -c user.email=demo@example.com commit -qm "Add stats helpers and training script"
   sed "s/-dark\./-$theme./g" "scripts/demo/$demo.tape" > "$root/$theme-$demo.tape"
-  # The artifacts demo leaves out remarks about the files that Pi makes
+  # The outputs demo leaves out remarks about the files that Pi makes
   flags="$PI_FLAGS"
-  [ "$demo" = artifacts ] && flags=$(sed -E 's# -e [^ ]*/pi-(memo|heads-up)( |$)#\2#g' <<< "$PI_FLAGS")
+  [ "$demo" = outputs ] && flags=$(sed -E 's# -e [^ ]*/pi-(memo|heads-up)( |$)#\2#g' <<< "$PI_FLAGS")
   PI_FLAGS="$flags" DEMO_HOME="$home" vhs "$root/$theme-$demo.tape" >/dev/null &
   pids+=($!)
 done; done

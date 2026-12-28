@@ -82,9 +82,11 @@ export class FakeUI {
 	}
 	custom(factory: any) {
 		return new Promise((resolve) => {
+			// One can open on top of another
+			const below = this.open;
 			const done = (value?: unknown) => {
 				this.open?.component.dispose?.();
-				this.open = undefined;
+				this.open = below;
 				resolve(value);
 			};
 			this.open = { component: factory(this.tui, theme, undefined, done), done };

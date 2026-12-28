@@ -6,9 +6,9 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { visibleWidth } from "@earendil-works/pi-tui";
 import { madeSince, written } from "../extensions/files.ts";
-import { fauxAssistantMessage, fauxToolCall, plain, startPi, until } from "../../../test/harness.mts";
+import { fauxAssistantMessage, fauxToolCall, plain, startPi, theme, until } from "../../../test/harness.mts";
 
-const extensions = ["packages/pi-artifacts/extensions/artifacts.ts"];
+const extensions = ["packages/pi-outputs/extensions/artifacts.ts"];
 const call = (name: string, args: Parameters<typeof fauxToolCall>[1]) => fauxAssistantMessage(fauxToolCall(name, args), { stopReason: "toolUse" });
 const bash = (command: string) => call("bash", { command });
 const write = (path: string, content: string) => call("write", { path, content });
@@ -17,7 +17,9 @@ const write = (path: string, content: string) => call("write", { path, content }
 async function open(pi: Awaited<ReturnType<typeof startPi>>) {
 	await new Promise((resolve) => setTimeout(resolve));
 	void pi.command("/artifacts");
-	const { component } = await until(() => pi.ui.open);
+	await until(() => pi.ui.open);
+	// The list, or the preview on top of it
+	const component = { render: (width: number) => pi.ui.open!.component.render(width), handleInput: (data: string) => pi.ui.open!.component.handleInput(data) };
 	const rows = () => plain(component.render(140)).slice(2, -2).map((line) => line.slice(2, -2).trim());
 	return { component, rows };
 }
@@ -52,6 +54,15 @@ test("files made by Pi, commands and background jobs are listed, and the project
 	await new Promise((resolve) => setTimeout(resolve, 1100));
 	await pi.session.prompt("go on");
 	assert.equal(readFileSync(join(pi.cwd, "notes.md"), "utf8"), "new");
+	// Each run that made something leaves a line in the conversation, and a click on it opens the list
+	const made: any[] = pi.session.sessionManager.getBranch().filter((entry: any) => entry.customType === "artifacts-made");
+	const lines = made.map((entry) => pi.session.extensionRunner.getEntryRenderer("artifacts-made")!(entry, { expanded: false } as any, theme) as any);
+	assert.deepEqual(plain(lines[0].render(80)), ["  Artifacts  loss.svg, report.html · alt+a"]);
+	assert.match(plain(lines[1].render(80))[0], /^ {2}Artifacts {2}30\.png, .* and \d+ more · alt\+a$/);
+	assert.match(plain(lines[1].render(30))[0], /^ {2}Artifacts {2}\d+ files · alt\+a$/);
+	lines[0].handleMouse({ type: "click", button: "left" });
+	await until(() => pi.ui.open);
+	pi.ui.open!.component.handleInput("\x1b");
 	const { rows, component } = await open(pi);
 	assert.equal(rows().filter((row) => /plots\/\d+\.png/.test(row)).length, 10);
 	const others = rows().filter((row) => !row.includes(".png"));
@@ -109,7 +120,7 @@ test("a preview shows a table or text, also when the file goes away while the li
 	const previews: Record<string, string> = {};
 	for (const name of names) {
 		previews[name] = rows().join("\n");
-		assert.ok(rows().length <= 20, previews[name]);
+		assert.equal(component.render(100).length, 40, previews[name]);
 		component.handleInput("\x1b[C");
 	}
 	// The names of the columns stay when the table scrolls
@@ -150,7 +161,8 @@ test("enter opens Markdown and tables in Pi, where they scroll, and Markdown dra
 	for (let i = 0; i < 50; i++) component.handleInput("\x1b[6~");
 	assert.equal(rows().at(-1), "line 100");
 	assert.equal(rows().length, height);
-	assert.match(plain(component.render(100)).at(-1)!, /-199 of 199 lines ─╯$/);
+	assert.equal(component.render(100).length, 40);
+	assert.match(plain(component.render(100)).at(-1)!, / 100% ─╯$/);
 	// Back at once from the very end
 	component.handleInput("\x1b[A");
 	assert.equal(rows().at(-1), "");

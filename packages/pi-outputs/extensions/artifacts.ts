@@ -6,10 +6,11 @@ import { type Found, kindOf, look, madeSince, mark, realFolder, untracked, writt
 
 type Artifact = Found & { from: string };
 /** The lines of a preview. An image is drawn as one block, so it has no frame at the sides. The head of a table stays when it scrolls. */
-type Preview = ((width: number) => readonly string[]) & { image?: boolean; head?: number };
+type Preview = ((width: number) => readonly string[]) & { image?: boolean; head?: number; part?: string };
 type Run = { since: number; until: number };
 
 const ENTRY = "artifacts";
+const MADE = "artifacts-made";
 // A script that writes more files than this at once makes data, so only its newest ones are listed
 const MAX_AT_ONCE = 10;
 const MAX_CELL = 30;
@@ -47,8 +48,8 @@ function mainCommand(command: string): string {
 	return (rest || whole).split("\n")[0];
 }
 
-/** The first rows of a CSV file as a Markdown table, with the columns that fit and what is left out. */
-function table(csv: string, separator: string, width: number, cut: boolean): { text: string; note: string } {
+/** The first rows of a CSV file as a Markdown table, with the columns that fit, what is left out and how many rows that leaves when not all. */
+function table(csv: string, separator: string, width: number, cut: boolean): { rows: number; text: string; note: string } {
 	const rows: string[][] = [];
 	// A cell in quotes can hold separators and line breaks
 	const cells = separator === "," ? /(,|\r?\n)(?:"((?:[^"]|"")*)"|([^,\r\n]*))/g : /(\t|\r?\n)(?:"((?:[^"]|"")*)"|([^\t\r\n]*))/g;
@@ -66,7 +67,7 @@ function table(csv: string, separator: string, width: number, cut: boolean): { t
 	}
 	const line = (cells: string[]) => `| ${cells.join(" | ")} |`;
 	const text = rows.map((row) => line(Array.from({ length: shown }, (_, i) => stripTerminalSequences(row[i] ?? "").replace(/[\\`*_[\]<>|~]/g, "\\$&"))));
-	return { text: [text[0], line(Array(shown).fill("---")), ...text.slice(1)].join("\n"), note: [(more || cut) && `First ${rows.length - 1} rows`, columns > shown && `${columns - shown} more ${columns - shown === 1 ? "column" : "columns"}`].filter(Boolean).join(" · ") };
+	return { rows: more || cut ? rows.length - 1 : 0, text: [text[0], line(Array(shown).fill("---")), ...text.slice(1)].join("\n"), note: [(more || cut) && `First ${rows.length - 1} rows`, columns > shown && `${columns - shown} more ${columns - shown === 1 ? "column" : "columns"}`].filter(Boolean).join(" · ") };
 }
 
 export default function (pi: ExtensionAPI) {
@@ -81,10 +82,13 @@ export default function (pi: ExtensionAPI) {
 	// Background jobs go on after their command returns, so the next look starts from the last one
 	let lookedAt = Date.now();
 	let shown = false;
+	// What this run made
+	const fresh = new Set<string>();
 
 	const add = (files: Found[], from: string) => {
 		const newest = files.sort((a, b) => b.at - a.at).slice(0, MAX_AT_ONCE).map((file) => ({ ...file, from }));
 		const paths = new Set(newest.map((file) => file.path));
+		for (const path of paths) fresh.add(path);
 		artifacts = [...newest, ...artifacts.filter((file) => !paths.has(file.path))].sort((a, b) => b.at - a.at);
 	};
 	/** Adds what a command made since it started, and what others, such as background jobs, made since the last look. */
@@ -149,10 +153,45 @@ export default function (pi: ExtensionAPI) {
 			await lookAround(ctx, input.command, event.content.map((part) => (part.type === "text" ? part.text : "")).join("\n"), run);
 		}
 	});
-	pi.on("agent_end", (_event, ctx) => lookAround(ctx));
+	pi.on("agent_start", async () => fresh.clear());
+	pi.on("agent_end", async (_event, ctx) => {
+		await lookAround(ctx);
+		const names = artifacts.filter((file) => fresh.has(file.path)).map((file) => oneLine(basename(file.path)));
+		if (ctx.mode === "tui" && names.length) pi.appendEntry(MADE, names);
+	});
+	// Part of the conversation, so it scrolls along with it. The model doesn't see it
+	let open = () => {};
+	pi.on("session_start", async (_event, ctx) => {
+		open = () => void showCard(ctx);
+	});
+	pi.registerEntryRenderer<string[]>(MADE, (entry, _options, theme) => ({
+		invalidate() {},
+		handleMouse(event: TuiMouseEvent) {
+			if (event.type !== "click" || event.button !== "left") return undefined;
+			open();
+			return { handled: true };
+		},
+		render(width: number) {
+			const names = entry.data ?? [];
+			const line = (shown: number) => {
+				const more = names.length - shown;
+				const list = !shown ? `${names.length} files` : names.slice(0, shown).join(", ") + (more ? ` and ${more} more` : "");
+				return `  ${theme.fg("toolTitle", "Artifacts")}  ${theme.fg("muted", list)}${theme.fg("dim", " · alt+a")}`;
+			};
+			let shown = Math.min(names.length, 5);
+			while (shown && visibleWidth(line(shown)) > width) shown--;
+			return [truncateToWidth(line(shown), width, "…")];
+		},
+	}));
 
+	// With pi-context-bar, the count is on its line too
+	const showCount = () => {
+		const count = artifacts.length;
+		(globalThis as any)[Symbol.for("pi-context-bar.item")]?.("artifacts", count ? `${count} ${count === 1 ? "artifact" : "artifacts"}` : undefined, () => open());
+	};
 	const save = () => {
 		refresh();
+		showCount();
 		pi.appendEntry(ENTRY, artifacts);
 	};
 	const restore = async (_event: unknown, ctx: ExtensionContext) => {
@@ -161,6 +200,7 @@ export default function (pi: ExtensionAPI) {
 		lookedAt = Date.now();
 		for (const entry of ctx.sessionManager.getBranch()) if (entry.type === "custom" && entry.customType === ENTRY) artifacts = (entry.data as Artifact[] | undefined) ?? [];
 		refresh();
+		if (ctx.mode === "tui") showCount();
 	};
 	pi.on("session_start", restore);
 	pi.on("session_tree", restore);
@@ -177,7 +217,8 @@ export default function (pi: ExtensionAPI) {
 		try {
 			const mime = MIME[extname(file.path).toLowerCase()];
 			if (mime) {
-				if (!getCapabilities().images) return note("Can't show images here. Enter to open.");
+				// The other kind of image, for iTerm2, gets lost in a card on top of the conversation
+				if (getCapabilities().images !== "kitty") return note("Can't show images here. Enter to open.");
 				const data = readFileSync(file.path).toString("base64");
 				if (!getImageDimensions(data, mime)) return note("Couldn't read this image.");
 				const image = new Image(data, mime, { fallbackColor: (text) => theme.fg("muted", text) }, { maxHeightCells: rows, maxWidthCells: 100, filename: basename(file.path) });
@@ -191,8 +232,9 @@ export default function (pi: ExtensionAPI) {
 			const content = cut ? whole.slice(0, Math.max(whole.lastIndexOf("\n", MAX_CHARS), 0) || MAX_CHARS) : whole;
 			const markdown = (text: string, width: number) => new Markdown(text, 1, 0, getMarkdownTheme()).render(width);
 			if (/\.md$/i.test(file.path)) return (width) => [...markdown(content, width), ...(cut ? ["", ...note("Only the start is shown. Enter to open.")(width)] : [])];
-			const draw = (width: number) => {
-				const { text, note: rest } = table(content, /\.tsv$/i.test(file.path) ? "\t" : ",", width - 4, cut);
+			const draw: Preview = (width) => {
+				const { rows, text, note: rest } = table(content, /\.tsv$/i.test(file.path) ? "\t" : ",", width - 4, cut);
+				draw.part = rows ? `first ${rows} rows · ` : "";
 				return [...markdown(text, width), ...(rest ? note(rest)(width) : [])];
 			};
 			// Its top border, the names of the columns and the line below
@@ -209,21 +251,25 @@ export default function (pi: ExtensionAPI) {
 			// A job can finish its files after Pi stopped
 			await lookAround(ctx);
 			refresh();
+			showCount();
 			// The list can change while it's open
 			const files = artifacts;
 			if (!files.length) return ctx.ui.notify("No plots, pages or reports yet.", "info");
 			await ctx.ui.custom<void>((tui, theme, _kb, done) => {
 				let at = 0;
 				let top = 0;
+				// The preview covers the terminal, so there is room to read
 				let previewed: Preview | undefined;
+				let back: (() => void) | undefined;
 				let previewRows = 0;
 				let scroll = 0;
 				let drawn: { width: number; lines: readonly string[] } | undefined;
 				// Without empty lines where the terminal is low
 				const gap = () => (tui.terminal.rows < 20 ? [] : [""]);
 				const page = () => Math.max(3, Math.floor(tui.terminal.rows * 0.6) - 4);
+				const room = () => Math.max(3, tui.terminal.rows - 2 - 2 * gap().length);
 				const load = () => {
-					previewRows = page();
+					previewRows = room();
 					previewed = preview(files[at], theme, previewRows);
 					drawn = undefined;
 				};
@@ -237,46 +283,91 @@ export default function (pi: ExtensionAPI) {
 					scroll = Math.max(0, scroll + delta);
 					tui.requestRender();
 				};
-				const showPreview = () => {
-					scroll = 0;
-					load();
-					tui.requestRender();
+				const frame = (text: string) => theme.fg("border", text);
+				// The first title and hint that fit, so the corners always do
+				const title = (width: number, options: [string, string][]) => {
+					const [head, hint] = options.find(([head, hint]) => visibleWidth(head + hint) < width - 4) ?? ["", ""];
+					return truncateToWidth(frame("╭─") + head + frame("─".repeat(Math.max(1, width - 4 - visibleWidth(head + hint)))) + theme.fg("dim", hint) + frame("─╮"), width);
 				};
-				// What can be read here opens here first, and the rest in its app
-				const openHere = () => (!previewed && isReadable(files[at]) ? showPreview() : openFile(files[at], ctx));
-				return {
+				const framed = (width: number) => (line: string) => frame("│ ") + truncateToWidth(line, width - 4, "…") + "\x1b[0m" + " ".repeat(Math.max(0, width - 4 - visibleWidth(line))) + frame(" │");
+				const foot = (width: number) => frame(`╰${"─".repeat(Math.max(0, width - 2))}╯`);
+				const reader = {
 					invalidate() {
 						drawn = undefined;
 					},
-					handleInput: (data: string) => {
-						if (matchesKey(data, Key.alt("a"))) return done();
-						if (matchesKey(data, Key.escape) || matchesKey(data, Key.ctrl("c")) || data === "q") {
-							if (!previewed) return done();
-							previewed = undefined;
-							return tui.requestRender();
-						}
+					dispose() {
+						previewed = back = undefined;
+					},
+					handleInput(data: string) {
+						if (matchesKey(data, Key.alt("a"))) return back?.(), done();
+						if (matchesKey(data, Key.escape) || matchesKey(data, Key.ctrl("c")) || data === "q") return back?.();
 						if (matchesKey(data, Key.left)) return move(-1);
 						if (matchesKey(data, Key.right)) return move(1);
-						const step = previewed ? scrollBy : move;
-						if (matchesKey(data, Key.up)) return step(-1);
-						if (matchesKey(data, Key.down)) return step(1);
-						if (matchesKey(data, Key.pageUp)) return step(-page());
-						if (matchesKey(data, Key.pageDown)) return step(page());
+						if (matchesKey(data, Key.up)) return scrollBy(-1);
+						if (matchesKey(data, Key.down)) return scrollBy(1);
+						if (matchesKey(data, Key.pageUp)) return scrollBy(-previewRows + 4);
+						if (matchesKey(data, Key.pageDown) || matchesKey(data, Key.space)) return scrollBy(previewRows - 4);
+						if (matchesKey(data, Key.home)) return scrollBy(-Infinity);
+						if (matchesKey(data, Key.end)) return scrollBy(drawn?.lines.length ?? 0);
+						if (matchesKey(data, Key.enter)) return openFile(files[at], ctx);
+					},
+					handleMouse(event: TuiMouseEvent) {
+						if (event.type === "wheel" && event.wheelDelta) scrollBy(3 * Math.sign(event.wheelDelta));
+						else if (event.type === "click" && event.button === "left" && event.y === 0) back?.();
+						else return undefined;
+						return { handled: true };
+					},
+					render(width: number) {
+						if (!previewed || previewRows !== room()) load();
+						const { image, head = 0 } = previewed!;
+						const file = files[at];
+						const name = ` ${theme.fg(COLORS[kindOf(file.path)] ?? "muted", "●")} ${theme.bold(theme.fg("toolTitle", truncateToWidth(oneLine(basename(file.path)), Math.max(1, width - 10), "…")))} `;
+						const count = theme.fg("muted", ` ${at + 1} of ${files.length} `);
+						const inner = image ? width : width - 4;
+						if (drawn?.width !== inner) drawn = { width: inner, lines: previewed!(inner) };
+						const all = drawn.lines;
+						const scrolls = !image && all.length > previewRows;
+						scroll = scrolls ? Math.min(scroll, all.length - previewRows) : 0;
+						const stays = previewRows < 8 ? 0 : head;
+						const part = scrolls ? [...all.slice(0, stays), ...all.slice(scroll + stays, scroll + previewRows)] : all;
+						const lines = [...gap(), ...part, ...Array<string>(Math.max(0, previewRows - part.length)).fill(""), ...gap()];
+						const place = ` ${previewed!.part ?? ""}${Math.round((scroll / Math.max(1, all.length - previewRows)) * 100)}% `;
+						return [
+							title(width, [[name + count, ` ${scrolls ? "↑↓ scroll · " : ""}← → browse · enter open in app · esc back `], [name + count, " ← → browse · enter open in app · esc back "], [name + count, " esc back "], [name, " esc back "], [name, ""]]),
+							...(image ? lines : lines.map(framed(width))),
+							scrolls && place.length < width - 4 ? frame(`╰${"─".repeat(width - 3 - place.length)}`) + theme.fg("dim", place) + frame("─╯") : foot(width),
+						];
+					},
+				};
+				const showPreview = () => {
+					scroll = 0;
+					load();
+					void ctx.ui.custom<void>((_tui, _theme, _kb, close) => {
+						back = () => close();
+						return reader;
+					}, { overlay: true, overlayOptions: { row: 0, col: 0, width: "100%", maxHeight: "100%" } });
+				};
+				// What can be read here opens here first, and the rest in its app
+				const openHere = () => (isReadable(files[at]) ? showPreview() : openFile(files[at], ctx));
+				return {
+					invalidate() {},
+					handleInput: (data: string) => {
+						if (matchesKey(data, Key.alt("a")) || matchesKey(data, Key.escape) || matchesKey(data, Key.ctrl("c")) || data === "q") return done();
+						if (matchesKey(data, Key.up) || matchesKey(data, Key.left)) return move(-1);
+						if (matchesKey(data, Key.down) || matchesKey(data, Key.right)) return move(1);
+						if (matchesKey(data, Key.pageUp)) return move(-page());
+						if (matchesKey(data, Key.pageDown)) return move(page());
 						if (matchesKey(data, Key.enter)) return openHere();
-						if (matchesKey(data, Key.space)) {
-							if (!previewed) return showPreview();
-							previewed = undefined;
-							tui.requestRender();
-						}
+						if (matchesKey(data, Key.space)) return showPreview();
 					},
 					// A click on a file opens it, and one on the title closes the card
 					handleMouse: (event: TuiMouseEvent) => {
-						if (event.type === "wheel" && event.wheelDelta) return (previewed ? scrollBy : move)(Math.sign(event.wheelDelta)), { handled: true };
+						if (event.type === "wheel" && event.wheelDelta) return move(Math.sign(event.wheelDelta)), { handled: true };
 						if (event.type !== "click" || event.button !== "left") return undefined;
 						const first = 1 + gap().length;
 						const row = top + event.y - first;
 						if (event.y === 0) done();
-						else if (!previewed && event.y >= first && event.y < first + page() && files[row]) {
+						else if (event.y >= first && event.y < first + page() && files[row]) {
 							at = row;
 							openHere();
 							tui.requestRender();
@@ -285,31 +376,7 @@ export default function (pi: ExtensionAPI) {
 					},
 					render(width: number) {
 						const inner = width - 4;
-						const frame = (text: string) => theme.fg("border", text);
-						// The first title and hint that fit, so the corners always do
-						const title = (options: [string, string][]) => {
-							const [head, hint] = options.find(([head, hint]) => visibleWidth(head + hint) < width - 4) ?? ["", ""];
-							return truncateToWidth(frame("╭─") + head + frame("─".repeat(Math.max(1, width - 4 - visibleWidth(head + hint)))) + theme.fg("dim", hint) + frame("─╮"), width);
-						};
-						const row = (line: string) => frame("│ ") + truncateToWidth(line, inner, "…") + "\x1b[0m" + " ".repeat(Math.max(0, inner - visibleWidth(line))) + frame(" │");
-						const foot = frame(`╰${"─".repeat(Math.max(0, width - 2))}╯`);
-						const file = files[at];
-						if (previewed) {
-							if (previewRows !== page()) load();
-							const name = ` ${theme.fg(COLORS[kindOf(file.path)] ?? "muted", "●")} ${theme.bold(theme.fg("toolTitle", truncateToWidth(oneLine(basename(file.path)), Math.max(1, width - 10), "…")))} `;
-							const count = theme.fg("muted", ` ${at + 1} of ${files.length} `);
-							const room = previewed.image ? width : inner;
-							if (drawn?.width !== room) drawn = { width: room, lines: previewed(room) };
-							const all = drawn.lines;
-							const scrolls = !previewed.image && all.length > previewRows;
-							scroll = scrolls ? Math.min(scroll, all.length - previewRows) : 0;
-							const head = previewRows < 8 ? 0 : (previewed.head ?? 0);
-							const part = scrolls ? [...all.slice(0, head), ...all.slice(scroll + head, scroll + previewRows)] : all;
-							const lines = previewed.image ? [...gap(), ...part, ...gap()] : [...gap(), ...part, ...gap()].map(row);
-							const place = ` ${scroll + 1}-${scroll + previewRows} of ${all.length} lines `;
-							const end = scrolls && place.length < width - 4 ? frame(`╰${"─".repeat(width - 3 - place.length)}`) + theme.fg("dim", place) + frame("─╯") : foot;
-							return [title([[name + count, ` ${scrolls ? "↑↓ scroll · " : ""}← → browse · enter open · esc back `], [name + count, " ← → browse · enter open · esc back "], [name + count, " esc back "], [name, " esc back "], [name, ""]]), ...lines, end];
-						}
+						const row = framed(width);
 						top = Math.max(0, Math.min(at, Math.max(top, at - page() + 1)));
 						const name = (artifact: Artifact) => {
 							const path = relative(realFolder(ctx.cwd), artifact.path).replaceAll("\\", "/");
@@ -338,7 +405,7 @@ export default function (pi: ExtensionAPI) {
 						const heading = ` ${theme.bold(theme.fg("toolTitle", "Artifacts"))} `;
 						const count = theme.fg("muted", ` ${files.length} in this session `);
 						const keys = "enter open · space preview";
-						return [title([[heading + count, ` ${keys} · esc close `], [heading, ` ${keys} `], [heading, " esc close "], [heading, ""]]), ...gap().map(row), ...rows, ...gap().map(row), foot];
+						return [title(width, [[heading + count, ` ${keys} · esc close `], [heading, ` ${keys} `], [heading, " esc close "], [heading, ""]]), ...gap().map(row), ...rows, ...gap().map(row), foot(width)];
 					},
 				};
 			});

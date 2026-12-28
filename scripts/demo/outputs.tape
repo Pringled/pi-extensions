@@ -1,4 +1,4 @@
-Output "assets/images/pi-artifacts-dark.gif"
+Output "assets/images/pi-outputs-dark.gif"
 
 Source "scripts/demo/style-dark.tape"
 Set Height 760
@@ -9,10 +9,10 @@ Enter
 Sleep 4s
 Show
 
-Type "Write plot.py, which saves the results of sweep.py to results.csv and then plots the loss per learning rate in loss.png. Run it, then write report.md with the 3 best runs. Answer in one short sentence."
+Type@15ms "Write plot.py, which saves the results of sweep.py to results.csv and then plots the loss per learning rate in loss.png. Run it, then write report.md with the 3 best runs. Answer in one short sentence."
 Sleep 500ms
 Enter
-Wait+Screen@180s /\d+s · \d+:\d+ [AP]M/
+Wait+Screen@180s /Artifacts  /
 Sleep 2500ms
 
 Type "/artifacts"
