@@ -433,7 +433,13 @@ test("a reload stops running agents without an error, and they can go on after i
 	// A hook of the repo that fails doesn't keep the work from being saved
 	writeFileSync(join(pi.cwd, ".git", "hooks", "prepare-commit-msg"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
 	await pi.command("/agent slow");
-	await until(() => git("worktree", "list").split("\n").length === 2);
+	await until(() => {
+		try {
+			return git("worktree", "list").split("\n").length === 2;
+		} catch {
+			return false; // git can fail while the worktree is still being made
+		}
+	});
 	await new Promise((resolve) => setTimeout(resolve, 250));
 	await pi.session.reload();
 	assert.equal(git("worktree", "list").split("\n").length, 1);
