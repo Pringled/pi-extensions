@@ -1,6 +1,6 @@
 import { AssistantMessageComponent, CustomEditor, type ExtensionAPI, UserMessageComponent } from "@earendil-works/pi-coding-agent";
-import { currentTheme, drawInput, shimmer, spread, strong } from "./look.ts";
-import { Loader, Markdown, MouseRegion, Spacer, Text, truncateToWidth } from "@earendil-works/pi-tui";
+import { currentTheme, drawInput, shimmer, strong } from "./look.ts";
+import { Container, Loader, Markdown, MouseRegion, Spacer, Text, truncateToWidth } from "@earendil-works/pi-tui";
 
 const PROMPT = "❯";
 const REPLY = "●";
@@ -160,11 +160,14 @@ export default function (pi: ExtensionAPI) {
 	pi.on("tool_execution_end", async () => {
 		phase = "Thinking";
 	});
-	// How long a run took and when it ended, under Pi's reply. The model doesn't see it
-	pi.registerEntryRenderer<string>("run-time", (entry, _options, theme) => ({
-		invalidate() {},
-		render: (width: number) => [spread("", theme.fg("dim", entry.data ?? ""), width)],
-	}));
+	// How long a run took and when it ended, under Pi's reply. The model doesn't see it. Runs under 30 seconds only show
+	// it with ctrl+o
+	pi.registerEntryRenderer<string>("run-time", function (this: any, entry, { expanded }, theme) {
+		const time = entry.data ?? "";
+		// Pi calls this on its own row, which would still draw a blank line above an empty text
+		if (this) this.render = !expanded && /^[12]?\ds/.test(time) ? () => [] : Container.prototype.render;
+		return new Text(theme.fg("dim", `Worked for ${time}`), 2, 0);
+	});
 	pi.on("agent_end", async (event, ctx) => {
 		clearInterval(timer);
 		timer = undefined;

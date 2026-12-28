@@ -27,5 +27,5 @@ Ctrl+G
 Type "● review"
 Ctrl+G
 Wait+Screen@120s /review  done in/
-Wait+Screen@120s /\d+s · \d+:\d+ [AP]M/
+Wait+Screen@120s /●[^…❯]*\n\s*─{40}/
 Sleep 6s

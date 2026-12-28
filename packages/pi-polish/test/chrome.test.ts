@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { AssistantMessageComponent, UserMessageComponent } from "@earendil-works/pi-coding-agent";
 import { fauxAssistantMessage, plain, startPi, theme } from "../../../test/harness.mts";
+// Pi doesn't export the row that it draws an extension's entry in
+import { CustomEntryComponent } from "../../../node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/components/custom-entry.js";
 import { fade, shimmer } from "../extensions/look.ts";
 
 const extensions = ["look.ts", "chrome.ts", "markdown.ts"].map((file) => `packages/pi-polish/extensions/${file}`);
@@ -32,8 +34,14 @@ test("each run leaves a line under the reply that says how long it took, except 
 	const times = branch.filter((entry) => entry.customType === "run-time");
 	assert.equal(times.length, 2);
 	assert.equal(branch.at(-1), times[1]);
-	const [line] = plain(pi.session.extensionRunner.getEntryRenderer("run-time")!(times[0], { expanded: false } as any, theme)!.render(40));
-	assert.match(line, /^ +\ds · \d{1,2}:\d{2}/);
+	// Short runs take no lines, not even Pi's blank one, until ctrl+o
+	const row = (data: string) => new CustomEntryComponent({ ...times[0], data }, pi.session.extensionRunner.getEntryRenderer("run-time")!);
+	const short = row(times[0].data);
+	assert.deepEqual(short.render(40), []);
+	short.setExpanded(true);
+	assert.match(plain(short.render(40)).join("\n"), /^\n {2}Worked for \ds · \d{1,2}:\d{2}/);
+	short.setExpanded(false);
+	assert.deepEqual(["29s · 9:15 AM", "30s · 9:15 AM", "1m 2s · 9:15 AM"].map((time) => row(time).render(40).length), [0, 2, 2]);
 	await pi.dispose();
 });
 

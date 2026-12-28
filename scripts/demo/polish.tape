@@ -13,5 +13,5 @@ Sleep 1s
 Type@20ms "test_stats.py fails. Read stats.py and test_stats.py, run python3 -m unittest, fix the bug and run the tests again."
 Sleep 500ms
 Enter
-Wait+Screen@120s /(?s)pass.*\d+s · \d+:\d+ [AP]M/
+Wait+Screen@120s /●[^❯]*pass[^…❯]*\n\s*─{40}/
 Sleep 6s
