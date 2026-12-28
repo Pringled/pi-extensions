@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { AssistantMessageComponent, UserMessageComponent } from "@earendil-works/pi-coding-agent";
-import { fauxAssistantMessage, plain, startPi } from "../../../test/harness.mts";
+import { fauxAssistantMessage, plain, startPi, theme } from "../../../test/harness.mts";
+// Pi doesn't export the row that it draws an extension's entry in
+import { CustomEntryComponent } from "../../../node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/components/custom-entry.js";
 import { fade, shimmer } from "../extensions/look.ts";
 
 const extensions = ["look.ts", "chrome.ts", "markdown.ts"].map((file) => `packages/pi-polish/extensions/${file}`);
@@ -23,13 +25,23 @@ test("messages, replies and the input get their markers", async () => {
 	await pi.dispose();
 });
 
-test("after a run, a line says how long it took, until the next run starts", async () => {
-	const pi = await startPi({ extensions, replies: [fauxAssistantMessage("hi"), fauxAssistantMessage("again")] });
-	await pi.session.prompt("hello");
+test("each run leaves a line under the reply that says how long it took, except when the request failed", async () => {
+	const failed = fauxAssistantMessage("", { stopReason: "error", errorMessage: "bad request" });
+	const pi = await startPi({ extensions, replies: [fauxAssistantMessage("hi"), failed, fauxAssistantMessage("again")] });
+	for (const prompt of ["hello", "fail", "again"]) await pi.session.prompt(prompt);
 	assert.equal(pi.ui.working, undefined);
-	assert.match(pi.ui.widget("pi-polish-turn")![0], /^ +\ds · \d{1,2}:\d{2}/);
-	await pi.session.prompt("again");
-	assert.equal(pi.ui.widget("pi-polish-turn")!.length, 2);
+	const branch: any[] = pi.session.sessionManager.getBranch();
+	const times = branch.filter((entry) => entry.customType === "run-time");
+	assert.equal(times.length, 2);
+	assert.equal(branch.at(-1), times[1]);
+	// Short runs take no lines, not even Pi's blank one, until ctrl+o
+	const row = (data: string) => new CustomEntryComponent({ ...times[0], data }, pi.session.extensionRunner.getEntryRenderer("run-time")!);
+	const short = row(times[0].data);
+	assert.deepEqual(short.render(40), []);
+	short.setExpanded(true);
+	assert.match(plain(short.render(40)).join("\n"), /^\n {2}Worked for \ds · \d{1,2}:\d{2}/);
+	short.setExpanded(false);
+	assert.deepEqual(["29s · 9:15 AM", "30s · 9:15 AM", "1m 2s · 9:15 AM"].map((time) => row(time).render(40).length), [0, 2, 2]);
 	await pi.dispose();
 });
 

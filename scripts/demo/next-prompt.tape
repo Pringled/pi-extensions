@@ -19,5 +19,5 @@ Sleep 3s
 Tab
 Sleep 2s
 Enter
-Wait+Screen@120s /(?s)pass.*\d+s · \d+:\d+ [AP]M/
+Wait+Screen@120s /●[^❯]*pass[^…❯]*\n\s*─{40}/
 Sleep 5s

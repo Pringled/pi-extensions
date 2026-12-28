@@ -24,6 +24,10 @@ In a narrow window the bar shrinks first, and then the least important details g
 
 It replaces Pi's default footer.
 
+## What fills the context
+
+Click the context bar or run `/context` to see how much goes to commands, files, instructions and the rest. Click a row, or press `enter` on it, for its biggest items. The split is an estimate.
+
 ## License
 
 MIT

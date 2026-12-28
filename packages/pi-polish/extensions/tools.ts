@@ -196,7 +196,7 @@ function groupHead(group: Group, theme: any): string {
 	return failMark(theme, failed) + theme.fg("toolTitle", `${summary(group, running)}${running ? "…" : ""}`) + failNote(theme, failed);
 }
 
-/** How long a group took, at the end of its line. Unknown for calls from before Pi started. */
+/** How long a group took, at the end of its line while it runs or is open. Unknown for calls from before Pi started. */
 const took = (group: Group, theme: any) => ((group.ended || group.members.some((m) => !m.done)) && seconds(group) ? theme.fg("dim", `${seconds(group)}s`) : "");
 
 function expandedBody(theme: any, text: string): string {
@@ -702,7 +702,7 @@ export default async function (pi: ExtensionAPI) {
 		}
 		// Always the summary, even for one call ("Ran 1 shell command"), like Claude Code; a click or ctrl+o shows each one
 		const text = summary(group, false);
-		return clickable(group, { invalidate() {}, render: (width) => [spread(failMark(theme, failed) + theme.fg("dim", text) + failNote(theme, failed), took(group, theme), width)] }, context.expanded);
+		return clickable(group, { invalidate() {}, render: (width) => [spread(failMark(theme, failed) + theme.fg("dim", text) + failNote(theme, failed), "", width)] }, context.expanded);
 	};
 
 	/** Whether a group shows as a tree: ctrl+o's state, unless a click changed it since ctrl+o was last toggled. */

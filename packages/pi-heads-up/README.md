@@ -13,13 +13,13 @@ pi install npm:pi-heads-up
 
 ## Usage
 
-When there's something worth knowing, a note shows above the input:
+When there's something worth knowing, a note shows under Pi's reply:
 
 ```
   Heads-up  The rename removed spread() outright with no alias, so any code outside this folder that imports spread will break.
 ```
 
-Quick questions don't get a second look, only tasks where Pi used a few tools. The note clears when you send your next message.
+Quick questions don't get a second look, only tasks where Pi used a few tools.
 
 To have Pi act on the note itself, for example during a long run you're not watching, set this in Pi's `settings.json`. Pi gets the note as a message instead, and its answer to it gets no second look.
 

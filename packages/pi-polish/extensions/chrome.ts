@@ -1,19 +1,6 @@
 import { AssistantMessageComponent, CustomEditor, type ExtensionAPI, UserMessageComponent } from "@earendil-works/pi-coding-agent";
-import { currentTheme, drawInput, shimmer, spread, strong } from "./look.ts";
-import { Loader, Markdown, MouseRegion, Spacer, Text, truncateToWidth } from "@earendil-works/pi-tui";
-
-// Pi puts a line at the bottom of the stack above the input each time it's set, so setting one sets the lines that
-// belong below it again. The same order in every pi-extensions extension that shows a line, so each still works alone
-const WIDGET_ORDER = ["pi-polish-turn", "heads-up", "recap", "feedback", "subagents", "background-jobs", "goal", "tasklist"];
-type Widget = (tui: any, theme: any) => any;
-function setWidgetInOrder(ui: { setWidget(key: string, content: any): void }, key: string, widget: Widget | undefined) {
-	// Kept on Pi's ui object, which /reload and session switches replace, so lines from before them aren't set again
-	const shown: Map<string, Widget> = ((ui as any)[Symbol.for("pi-extensions.widgets")] ??= new Map());
-	if (widget) shown.set(key, widget);
-	else shown.delete(key);
-	ui.setWidget(key, widget);
-	for (const below of WIDGET_ORDER.slice(WIDGET_ORDER.indexOf(key) + 1)) if (shown.has(below)) ui.setWidget(below, shown.get(below));
-}
+import { currentTheme, drawInput, shimmer, strong } from "./look.ts";
+import { Container, Loader, Markdown, MouseRegion, Spacer, Text, truncateToWidth } from "@earendil-works/pi-tui";
 
 const PROMPT = "❯";
 const REPLY = "●";
@@ -143,7 +130,6 @@ export default function (pi: ExtensionAPI) {
 	const toolPhase = (name: string) => (Object.hasOwn(PHASES, name) ? PHASES[name] : undefined) ?? (name.startsWith("mcp__") ? "Calling" : `Running ${name}`);
 	pi.on("agent_start", async (_event, ctx) => {
 		if (!ctx.hasUI) return;
-		showTurn(undefined);
 		started = Date.now();
 		tokens = 0;
 		streamed = 0;
@@ -174,34 +160,29 @@ export default function (pi: ExtensionAPI) {
 	pi.on("tool_execution_end", async () => {
 		phase = "Thinking";
 	});
-	pi.on("agent_end", async (_event, ctx) => {
+	// How long a run took and when it ended, under Pi's reply. The model doesn't see it. Runs under 30 seconds only show
+	// it with ctrl+o
+	pi.registerEntryRenderer<string>("run-time", function (this: any, entry, { expanded }, theme) {
+		const time = entry.data ?? "";
+		// Pi calls this on its own row, which would still draw a blank line above an empty text
+		if (this) this.render = !expanded && /^[12]?\ds/.test(time) ? () => [] : Container.prototype.render;
+		return new Text(theme.fg("dim", `Worked for ${time}`), 2, 0);
+	});
+	pi.on("agent_end", async (event, ctx) => {
 		clearInterval(timer);
 		timer = undefined;
 		if (!ctx.hasUI) return;
 		ctx.ui.setWorkingMessage();
-		// How long the turn took and when it ended, until the next one starts
+		// Pi may try again after an error, and each try would leave a line
+		const last = event.messages.at(-1);
+		if (ctx.mode !== "tui" || (last?.role === "assistant" && last.stopReason === "error")) return;
 		const secs = Math.round((Date.now() - started) / 1000);
 		const took = secs < 60 ? `${secs}s` : `${Math.floor(secs / 60)}m ${secs % 60}s`;
 		const done = new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
-		showTurn(`${took} · ${done}`);
+		pi.appendEntry("run-time", `${took} · ${done}`);
 	});
-	// A jump in the session tree leaves the turn behind, so its summary goes too
-	pi.on("session_tree", async () => showTurn(undefined));
-	// Set once and updated in place: setting a widget again moves it below the ones other extensions added since,
-	// while the turn line belongs at the top, where the working line was
-	let turnLine: string | undefined;
-	let redrawTurn = () => {};
-	const showTurn = (line: string | undefined) => {
-		turnLine = line;
-		redrawTurn();
-	};
 	pi.on("session_start", async (_event, ctx) => {
 		if (!ctx.hasUI) return;
-		turnLine = undefined;
-		setWidgetInOrder(ctx.ui, "pi-polish-turn", (tui, theme) => {
-			redrawTurn = () => tui.requestRender();
-			return { invalidate() {}, render: (width: number) => (turnLine ? [spread("", theme.fg("dim", turnLine), width), ""] : []) };
-		});
 		// ❯ before the input: two columns of editor padding, with the marker drawn into the first content line
 		const previous = ctx.ui.getEditorComponent();
 		ctx.ui.setEditorComponent((tui, theme, keybindings) => {

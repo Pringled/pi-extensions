@@ -1,15 +1,31 @@
 Output "assets/images/pi-context-bar-dark.gif"
 
 Source "scripts/demo/style-dark.tape"
-Set Height 400
+Set Height 860
 
+# click.py lets the tape click: ctrl+g, some text and ctrl+g again clicks that text on screen
 Hide
-Type "cd $DEMO_HOME/stats && clear && exec $PI_PREFIX env HOME=$DEMO_HOME pi $PI_FLAGS 2>/dev/null"
+Type "cd $DEMO_HOME/stats && clear && exec $CLICK $PI_PREFIX env HOME=$DEMO_HOME pi ${PI_FLAGS/--no-session/} --session $DEMO_HOME/session.jsonl 2>/dev/null"
 Enter
-Sleep 4s
+Sleep 6s
 Show
 
-Type "Say hi in five words."
-Enter
-Wait+Screen@90s /\d+s · \d+:\d+ [AP]M/
-Sleep 5s
+Sleep 2500ms
+Hide
+Ctrl+G
+Type@1ms "Context"
+Ctrl+G
+Show
+Sleep 3500ms
+Hide
+Ctrl+G
+Type@1ms "Commands"
+Ctrl+G
+Show
+Sleep 3500ms
+Hide
+Ctrl+G
+Type@1ms "Files read"
+Ctrl+G
+Show
+Sleep 6s

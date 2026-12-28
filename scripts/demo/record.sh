@@ -69,6 +69,8 @@ EOF
     cp -R scripts/demo/sweep "$home/sweep"
     git -C "$home/sweep" init -q && git -C "$home/sweep" add . && git -C "$home/sweep" -c user.name=demo -c user.email=demo@example.com commit -qm "Add sweep"
   fi
+  # The context-bar demo opens a long session, since a new one has little to show
+  [ "$demo" = context-bar ] && node scripts/demo/long-session.mjs "$home/stats" "$provider" "$demo_model" > "$home/session.jsonl"
   git -C "$home/stats" init -q
   git -C "$home/stats" add .
   git -C "$home/stats" -c user.name=demo -c user.email=demo@example.com commit -qm "Add stats helpers and training script"

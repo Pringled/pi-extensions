@@ -31,5 +31,5 @@ Type "Tasks  "
 Ctrl+G
 Sleep 5s
 Escape
-Wait+Screen@240s /\d+s · \d+:\d+ [AP]M/
+Wait+Screen@240s /●[^…❯]*\n\s*─{40}/
 Sleep 6s
