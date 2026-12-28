@@ -61,13 +61,15 @@ const KEEP_SHARE = 0.05;
 
 export default function (pi: ExtensionAPI) {
 	// The messages Pi last sent and those added since, so the summary request starts with the same prefix and reads it
-	// from the prompt cache instead of processing the whole conversation again
-	let sent: { model: string; messages: AgentMessage[] } | undefined;
+	// from the prompt cache instead of processing the whole conversation again. They're out of date once there's a context
+	// edit after `edit`, the latest one they have, since what it took out must not be sent again
+	let sent: { model: string; messages: AgentMessage[]; edit?: string } | undefined;
 	// A summary written in the background once the context nears the threshold, so the compaction needn't wait for one.
 	// It covers the conversation up to `upTo`, and what came after is kept as it is
 	let early: { model: string; upTo: AgentMessage; controller: AbortController; reply: Promise<Reply | undefined> } | undefined;
 
 	const modelKey = (ctx: any) => `${ctx.model?.provider}/${ctx.model?.id}`;
+	const lastEdit = (ctx: any): string | undefined => (ctx.sessionManager.getBranch() as any[]).filter((e) => e.type === "context_edit").at(-1)?.id;
 	const reset = async () => {
 		sent = undefined;
 		early?.controller.abort();
@@ -78,7 +80,7 @@ export default function (pi: ExtensionAPI) {
 	pi.on("session_compact", reset);
 
 	pi.on("context_with_system", async (event, ctx) => {
-		sent = ctx.model ? { model: modelKey(ctx), messages: [...event.messages] } : undefined;
+		sent = ctx.model ? { model: modelKey(ctx), messages: [...event.messages], edit: lastEdit(ctx) } : undefined;
 	});
 	pi.on("message_end", async (event) => {
 		sent?.messages.push(event.message);
@@ -204,9 +206,9 @@ export default function (pi: ExtensionAPI) {
 	}
 
 	// A turn ends with every tool call answered, so the conversation so far is a place Pi can cut
-	pi.on("turn_end", async (_event, ctx) => {
+	const summarizeEarly = async (ctx: any) => {
 		const settings = pi.getSettings().compaction;
-		if (early || !sent || !ctx.model || settings?.enabled === false) return;
+		if (early || !sent || sent.edit !== lastEdit(ctx) || !ctx.model || settings?.enabled === false) return;
 		// Started as far before Pi's threshold as Pi keeps recent messages, so the compaction keeps about as much as Pi's own.
 		// Pi's estimate counts the tool results this turn added, as its own check does, so a big one starts it a turn sooner
 		const tokens = ctx.getContextUsage()?.tokens;
@@ -221,7 +223,13 @@ export default function (pi: ExtensionAPI) {
 		reply.then((r) => {
 			if (!r && early === started) early = undefined;
 		});
+	};
+	// Pi applies the context edits of a turn after every turn_end handler has run, so it waits for what comes next: another
+	// turn or the end of the run
+	pi.on("turn_start", async (event, ctx) => {
+		if (event.turnIndex > 0) await summarizeEarly(ctx);
 	});
+	pi.on("agent_end", async (_event, ctx) => summarizeEarly(ctx));
 
 	// The summary written early, if it's still for this model, and the first message after the part it covers
 	async function fromEarly(event: any, ctx: any) {
@@ -231,6 +239,9 @@ export default function (pi: ExtensionAPI) {
 		const branch: any[] = ctx.sessionManager.getBranch();
 		const at = branch.findIndex((e) => e.type === "message" && e.message.role === upTo.role && e.message.timestamp === upTo.timestamp);
 		if (at < 0) return;
+		// It still has what a later context edit took out of the part it covers
+		const covered = new Set(branch.slice(0, at + 1).map((e) => e.id));
+		if (branch.slice(at + 1).some((e) => e.type === "context_edit" && covered.has(e.targetId))) return;
 		const after = branch.slice(at + 1).filter((e) => e.type === "message" || e.type === "custom_message");
 		// With nothing after it, it covers all of the conversation, as a summary written now would, so Pi's own cut applies
 		const kept = after.length ? after.find((e) => e.type === "custom_message" || e.message.role !== "toolResult")?.id : event.preparation.firstKeptEntryId;
@@ -243,7 +254,7 @@ export default function (pi: ExtensionAPI) {
 
 	async function fromCache(event: any, ctx: any) {
 		// After an overflow the conversation no longer fits, so only Pi's own way of summarizing works
-		if (!sent || event.reason === "overflow" || sent.model !== modelKey(ctx)) return;
+		if (!sent || event.reason === "overflow" || sent.model !== modelKey(ctx) || sent.edit !== lastEdit(ctx)) return;
 		const reply = await summarize(ctx, sent.messages, event.customInstructions ?? "", event.signal);
 		if (reply) return compaction(reply, event.preparation.firstKeptEntryId, event.preparation);
 	}

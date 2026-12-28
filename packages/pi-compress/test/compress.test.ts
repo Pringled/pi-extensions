@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { test } from "node:test";
-import { fauxAssistantMessage, fauxToolCall, startPi } from "../../../test/harness.mts";
+import { fauxAssistantMessage, fauxToolCall, startPi, until } from "../../../test/harness.mts";
 
 const extensions = ["packages/pi-compress/extensions/compress.ts"];
 
@@ -118,7 +120,7 @@ test("near the threshold the summary is written in the background, and the compa
 	await pi.dispose();
 });
 
-test("when Pi compacts on the turn the background summary starts, it waits for that one instead of asking twice", async () => {
+test("when Pi compacts on the turn the background summary would start, it asks for one summary instead of two", async () => {
 	let asks = 0;
 	let asksBeforeNextRequest = -1;
 	let calls = 0;
@@ -134,6 +136,68 @@ test("when Pi compacts on the turn the background summary starts, it waits for t
 	const compaction = (pi.session.sessionManager.getBranch() as any[]).find((e) => e.type === "compaction");
 	assert.match(compaction.summary, /^## Goal\nEarly\./);
 	assert.equal(asksBeforeNextRequest, 1);
+	await pi.dispose();
+});
+
+test("the summary request leaves out what a context edit took from the conversation after the last request", async () => {
+	const asks: string[] = [];
+	const look = (context: any) => (asks.push(JSON.stringify(context.messages)), fauxAssistantMessage("## Goal\nShip it."));
+	const pi = await startPi({
+		extensions,
+		settings: { compaction: { keepRecentTokens: 1 } },
+		replies: [fauxAssistantMessage("First reply."), fauxAssistantMessage("The deploy token is 4977."), look, look],
+	});
+	await pi.session.prompt("first");
+	await pi.session.prompt("second");
+	const manager = pi.session.sessionManager;
+	manager.appendContextEdit((manager.getBranch() as any[]).at(-1).id, { content: "The deploy token is withheld." });
+	manager.appendMessage({ role: "user", content: [{ type: "text", text: "third" }], timestamp: Date.now() });
+	await pi.session.compact();
+	assert.ok(asks.length);
+	assert.match(asks.join(), /withheld/);
+	assert.doesNotMatch(asks.join(), /4977/);
+	await pi.dispose();
+});
+
+test("the background summary leaves out what a context edit takes away at the end of the turn, whichever extension loads first", async (t) => {
+	for (const order of [["test/redact.ts", ...extensions], [...extensions, "test/redact.ts"]])
+		await t.test(order.join(", "), async () => {
+			const asks: string[] = [];
+			let calls = 0;
+			const reply = (context: any) => {
+				if (JSON.stringify(context.messages.at(-1)).includes("[Compaction]")) return asks.push(JSON.stringify(context.messages)), fauxAssistantMessage("## Goal\nEarly.");
+				return ++calls === 1 ? fauxAssistantMessage([fauxToolCall("read", { path: "secret.txt" })]) : fauxAssistantMessage("Done.");
+			};
+			// As in the test above, the prompt lands between where the summary starts and Pi's threshold
+			const pi = await startPi({ extensions: order, settings: { compaction: { reserveTokens: 91_000, keepRecentTokens: 20_000 } }, replies: [reply, reply, reply, reply] });
+			writeFileSync(join(pi.cwd, "secret.txt"), "deploy token 4977");
+			await pi.session.prompt(`read it ${"word ".repeat(20_000)}`);
+			await until(() => asks.length);
+			assert.equal(asks.length, 1);
+			assert.match(asks[0], /\[redacted\]/);
+			assert.doesNotMatch(asks[0], /4977/);
+			await pi.dispose();
+		});
+});
+
+test("a background summary isn't used once a context edit changed what it covers", async () => {
+	const asks: string[] = [];
+	const reply = (context: any) => {
+		const ask = JSON.stringify(context.messages);
+		if (!/\[Compaction\]|<conversation>|# Conversation/.test(ask)) return fauxAssistantMessage("The deploy token is 4977.");
+		asks.push(ask);
+		return fauxAssistantMessage(ask.includes("4977") ? "## Goal\nUse 4977." : "## Goal\nShip it.");
+	};
+	const pi = await startPi({ extensions, settings: { compaction: { reserveTokens: 91_000, keepRecentTokens: 20_000 } }, replies: Array(8).fill(reply) });
+	await pi.session.prompt(`first ${"word ".repeat(20_000)}`);
+	await until(() => asks.length);
+	const manager = pi.session.sessionManager;
+	manager.appendContextEdit((manager.getBranch() as any[]).at(-1).id, { content: "The deploy token is withheld." });
+	manager.appendMessage({ role: "user", content: [{ type: "text", text: "word ".repeat(20_000) }], timestamp: Date.now() });
+	await pi.session.compact();
+	assert.match(asks[0], /4977/);
+	assert.match(summaries(pi)[0], /Ship it/);
+	assert.doesNotMatch(summaries(pi)[0], /4977/);
 	await pi.dispose();
 });
 
