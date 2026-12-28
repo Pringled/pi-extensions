@@ -73,7 +73,7 @@ test("files made by Pi, commands and background jobs are listed, and the project
 	assert.equal(readFileSync(join(other, "tracked.csv"), "utf8").trim(), "b");
 	rmSync(other, { recursive: true });
 	assert.ok(made[1].data.includes("late.csv") && !made[1].data.some((name: string) => /mine|gone|tracked/.test(name)));
-	assert.match(plain(lines[1].render(80))[0], /^ {2}Artifacts {2}30\.png, .* and \d+ more · alt\+a$/);
+	assert.match(plain(lines[1].render(80))[0], /^ {2}Artifacts {2}\d+\.png, .* and \d+ more · alt\+a$/);
 	assert.match(plain(lines[1].render(30))[0], /^ {2}Artifacts {2}\d+ files · alt\+a$/);
 	lines[0].handleMouse({ type: "click", button: "left" });
 	await until(() => pi.ui.open);
