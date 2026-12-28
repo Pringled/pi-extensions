@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { AssistantMessageComponent, UserMessageComponent } from "@earendil-works/pi-coding-agent";
-import { fauxAssistantMessage, plain, startPi } from "../../../test/harness.mts";
+import { fauxAssistantMessage, plain, startPi, theme } from "../../../test/harness.mts";
 import { fade, shimmer } from "../extensions/look.ts";
 
 const extensions = ["look.ts", "chrome.ts", "markdown.ts"].map((file) => `packages/pi-polish/extensions/${file}`);
@@ -23,13 +23,17 @@ test("messages, replies and the input get their markers", async () => {
 	await pi.dispose();
 });
 
-test("after a run, a line says how long it took, until the next run starts", async () => {
-	const pi = await startPi({ extensions, replies: [fauxAssistantMessage("hi"), fauxAssistantMessage("again")] });
-	await pi.session.prompt("hello");
+test("each run leaves a line under the reply that says how long it took, except when the request failed", async () => {
+	const failed = fauxAssistantMessage("", { stopReason: "error", errorMessage: "bad request" });
+	const pi = await startPi({ extensions, replies: [fauxAssistantMessage("hi"), failed, fauxAssistantMessage("again")] });
+	for (const prompt of ["hello", "fail", "again"]) await pi.session.prompt(prompt);
 	assert.equal(pi.ui.working, undefined);
-	assert.match(pi.ui.widget("pi-polish-turn")![0], /^ +\ds · \d{1,2}:\d{2}/);
-	await pi.session.prompt("again");
-	assert.equal(pi.ui.widget("pi-polish-turn")!.length, 2);
+	const branch: any[] = pi.session.sessionManager.getBranch();
+	const times = branch.filter((entry) => entry.customType === "run-time");
+	assert.equal(times.length, 2);
+	assert.equal(branch.at(-1), times[1]);
+	const [line] = plain(pi.session.extensionRunner.getEntryRenderer("run-time")!(times[0], { expanded: false } as any, theme)!.render(40));
+	assert.match(line, /^ +\ds · \d{1,2}:\d{2}/);
 	await pi.dispose();
 });
 
