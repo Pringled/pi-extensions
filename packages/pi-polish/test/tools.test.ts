@@ -108,7 +108,7 @@ test("an edit shows what changed as a diff under the row", async () => {
 	const lines = plain(raw);
 	assert.deepEqual(plain(header.render(80)), ["  Edited app.py  +1 -1"]);
 	// Pi's mark for skipped lines isn't colored as code, unlike a line of code that is the same three dots
-	const skipped = renderers.renderResult!({ content: [], details: { diff: "+1 x\n 2 ...\n   ..." } } as any, { expanded: false, isPartial: false }, theme, { ...context, state: {} } as any).render(80);
+	const skipped = renderers.renderResult!({ content: [], details: { diff: "+1 x\n 2 ...\n   ..." } } as any, { expanded: true, isPartial: false }, theme, { ...context, state: {} } as any).render(80);
 	assert.deepEqual(skipped.slice(1).map((line) => line.includes("\x1b[38;2;")), [true, false]);
 	// A new file is plain code: its lines have no background
 	const written = pi.runner.resolveToolRenderers("write", () => undefined)!.renderResult!({ content: [] } as any, { expanded: false, isPartial: false }, theme, { ...context, args: { path: "new.py", content: "x = 1\n" }, state: {} } as any).render(80);
@@ -127,6 +127,26 @@ test("an edit shows what changed as a diff under the row", async () => {
 	const marked = [...slice[0].matchAll(/(\x1b\[48;[\d;]*m)(.*?)(?=\x1b\[48;)/g)].filter(([, bg]) => bg !== band);
 	assert.deepEqual(plain(marked.map(([, , text]) => text)), ["[1:]"]);
 	assert.deepEqual(lines.map((line) => line.trim()), ["1 - print('hello')", "1 + print('bye')", "2   print('done')"]);
+	await pi.dispose();
+});
+
+test("a long edit shows only what changed and a new file its first function, until they're opened", async () => {
+	const pi = await startPi({ extensions, mode: "print" });
+	const numbered = (from: number, to: number, sign: string) => Array.from({ length: to - from + 1 }, (_, i) => `${sign}${String(from + i).padStart(2)} x${from + i}`);
+	const shows = (tool: string, lines: string[], expanded = false) => {
+		const [args, details] = tool === "write" ? [{ path: "a.py", content: lines.join("\n") }, {}] : [{ path: "a.py" }, { diff: lines.join("\n") }];
+		const context = { toolCallId: "e1", args, expanded, isError: false, isPartial: false, executionStarted: true, state: {}, invalidate() {} };
+		return plain(pi.runner.resolveToolRenderers(tool, () => undefined)!.renderResult!({ content: [], details } as any, { expanded, isPartial: false }, theme, context as any).render(80)).map((line) => line.trim());
+	};
+	const places = [" 1 a", "+ 2 b", " 3 c", " 4 d", "   ...", "20 e".padStart(5), "-21 f", "+21 g", " 22".padEnd(5)];
+
+	assert.deepEqual(shows("edit", [" 1 a", " 2 b", "- 3 c", "+ 3 d", " 4 e", " 5 f"]), ["2   b", "3 - c", "3 + d", "4   e"]);
+	assert.deepEqual(shows("edit", places), ["1   a", "2 + b", "3   c", "⋯", "20   e", "21 - f", "21 + g"]);
+	assert.deepEqual(shows("edit", [...places, "   ...", "+40 h", "+41 ", " 42 i"]), ["2 + b", "21 - f", "21 + g", "40 + h"]);
+	assert.deepEqual(shows("edit", [" 1 a", ...numbered(2, 13, "+")]), ["2 + x2", "3 + x3", "4 + x4", "5 + x5", "⋯ 4 more lines", "10 + x10", "11 + x11", "12 + x12", "13 + x13"]);
+	assert.equal(shows("edit", numbered(2, 30, "+"), true).length, 29);
+	assert.deepEqual(shows("write", ["import os", "", "def run():", "    go()", "", "run()"]), ["3 + def run():", "4 +     go()", "5 +", "⋯ 3 more lines"]);
+	assert.deepEqual(shows("write", ["", "a", "b", "c", "d"]), ["2 + a", "3 + b", "4 + c", "⋯ 2 more lines"]);
 	await pi.dispose();
 });
 

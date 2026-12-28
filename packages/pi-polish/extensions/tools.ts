@@ -55,7 +55,8 @@ const FILE_TOOL_GUIDELINES: Record<string, string[]> = {
 	],
 };
 
-const DIFF_PREVIEW_LINES = 16;
+const MAX_DIFF_ROWS = 9;
+const DECLARATION = /^\s*(?:(?:export|default|async|public|pub) )*(?:def|class|function|func|fn|interface|struct|enum|type|impl)\s/;
 const BG_RESET = "\x1b[49m";
 
 type Kind = "bash" | "read" | "search" | "list" | "tools" | "mcp" | "code" | "fetch" | "start" | "status" | "kill";
@@ -429,6 +430,30 @@ function withBackground(line: string, spans: Span[], on: string, off: string): s
 	return inside ? out + off : out;
 }
 
+/** The code of a diff line, without its sign and number. */
+const codeOf = (line: string) => /^[+\- ]\s*\d*\s(.*)$/.exec(line)?.[1] ?? line.slice(1);
+
+/** What to show of a diff until it's opened: indexes of its lines, and "⋯" notes for what is left out. */
+function previewOf(lines: string[], isNew: boolean): Array<number | string> {
+	const all = lines.map((_, i) => i);
+	const hasCode = (i: number) => codeOf(lines[i]).trim() !== "";
+	if (isNew) {
+		if (lines.length <= 4) return all;
+		const declared = lines.findIndex((line) => DECLARATION.test(codeOf(line)));
+		const start = Math.min(declared >= 0 ? declared : Math.max(0, all.findIndex(hasCode)), lines.length - 3);
+		return [...all.slice(start, start + 3), `⋯ ${lines.length - 3} more lines`];
+	}
+	const isChange = (i: number) => /^[+-]/.test(lines[i] ?? "");
+	const near = all.filter((i) => isChange(i) || ((isChange(i - 1) || isChange(i + 1)) && hasCode(i)));
+	const withContext = near.flatMap((i, k) => (k > 0 && i - near[k - 1] > 1 ? ["⋯", i] : [i]));
+	if (withContext.length <= MAX_DIFF_ROWS) return withContext;
+	// Too long: only what changed, and of that the start and the end
+	const changes = all.filter((i) => isChange(i) && hasCode(i));
+	if (changes.length <= MAX_DIFF_ROWS) return changes.length ? changes : withContext.slice(0, MAX_DIFF_ROWS);
+	const half = (MAX_DIFF_ROWS - 1) / 2;
+	return [...changes.slice(0, half), `⋯ ${changes.length - 2 * half} more lines`, ...changes.slice(-half)];
+}
+
 class DiffView implements Component {
 	private highlighted: string[];
 	private bands: ReturnType<typeof diffBands>;
@@ -437,15 +462,15 @@ class DiffView implements Component {
 	constructor(
 		private lines: string[],
 		private theme: any,
-		private footer?: string,
 		path = "",
 		// Every line of a new file is added, so only the numbers and signs say so and the code stays easy to read
 		private isNew = false,
+		private rows: Array<number | string> = lines.map((_, i) => i),
 	) {
 		const palette = paletteFor(theme);
 		const bands = (this.bands = diffBands(theme));
 		// Highlight each side of the diff as one snippet so multi-line strings and docstrings color correctly
-		const bodies = lines.map((line) => (/^[+\- ]\s*\d*\s(.*)$/.exec(line)?.[1] ?? line.slice(1)).replace(/\t/g, "    "));
+		const bodies = lines.map((line) => codeOf(line).replace(/\t/g, "    "));
 		const lang = getLanguageFromPath(path);
 		const side = (skip: string) => {
 			const index = lines.flatMap((line, i) => (line[0] === skip ? [] : [i]));
@@ -481,7 +506,10 @@ class DiffView implements Component {
 		if (this.cachedRender?.width === width) return this.cachedRender.lines;
 
 		const { addedBg, removedBg } = this.bands;
-		const out = this.lines.map((line, i) => {
+		const out = this.rows.map((i) => {
+			// Under the signs, so its text lines up with the code
+			if (typeof i === "string") return truncateToWidth(this.theme.fg("dim", `    ${" ".repeat(/^.(\s*\d*)/.exec(this.lines[0])![1].length)} ${i}`), width);
+			const line = this.lines[i];
 			const sign = line[0];
 			const num = /^[+\- ](\s*\d*)\s/.exec(line)?.[1] ?? "";
 			const gutterText = `    ${num} ${sign === " " ? " " : sign} `;
@@ -495,7 +523,6 @@ class DiffView implements Component {
 			// Highlighter resets would end the band early, so restore the background after each one
 			return `${bg}${text.replace(/\x1b\[0?m/g, (m) => m + bg)}${pad}${BG_RESET}`;
 		});
-		if (this.footer) out.push(truncateToWidth(this.footer, width));
 		this.cachedRender = { width, lines: out };
 		return out;
 	}
@@ -522,7 +549,7 @@ export default async function (pi: ExtensionAPI) {
 	// Tells pi-background that its ctrl+b hint goes under the running command's row, drawn below
 	(globalThis as any)[Symbol.for("pi-polish.showsMoveHint")] = true;
 	// Lets pi-checkpoints draw its diffs the way edits look here
-	(globalThis as any)[Symbol.for("pi-polish.diff")] = (lines: string[], theme: any, path: string, isNew: boolean) => new DiffView(lines, theme, undefined, path, isNew);
+	(globalThis as any)[Symbol.for("pi-polish.diff")] = (lines: string[], theme: any, path: string, isNew: boolean) => new DiffView(lines, theme, path, isNew);
 	const cwd = process.cwd();
 	const groupOf = new Map<string, Group>();
 	const rowInvalidate = new Map<string, () => void>();
@@ -783,11 +810,11 @@ export default async function (pi: ExtensionAPI) {
 			const lines = diffOf(result, args);
 			const changed = ([["+", "toolDiffAdded"], ["-", "toolDiffRemoved"]] as const).map(([sign, color]) => [lines.filter((l) => l.startsWith(sign)).length, sign, color] as const);
 			(context as any).state.changes = changed.filter(([n]) => n).map(([n, sign, color]) => theme.fg(color, sign + n)).join(" ");
-			const shown = expanded ? lines : lines.slice(0, DIFF_PREVIEW_LINES);
-			const more = lines.length - shown.length;
-			const footer = more > 0 ? theme.fg("dim", `    … +${more} lines (${keyText("app.tools.expand")} expand)`) : undefined;
+			const rows = expanded ? undefined : previewOf(lines, isNew);
+			// Only highlights a long new file as far as it shows
+			const last = Math.max(0, ...(rows ?? []).filter((row) => typeof row === "number"));
 			const box = new Container();
-			box.addChild(new DiffView(shown, theme, footer, String(args?.path ?? ""), isNew));
+			box.addChild(new DiffView(rows ? lines.slice(0, last + 1) : lines, theme, String(args?.path ?? ""), isNew, rows));
 			return box;
 		},
 	});
