@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { AssistantMessageComponent, UserMessageComponent } from "@earendil-works/pi-coding-agent";
+import { Text } from "@earendil-works/pi-tui";
 import { fauxAssistantMessage, plain, startPi, theme } from "../../../test/harness.mts";
 // Pi doesn't export the row that it draws an extension's entry in
 import { CustomEntryComponent } from "../../../node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/components/custom-entry.js";
@@ -42,6 +43,15 @@ test("each run leaves a line under the reply that says how long it took, except 
 	assert.match(plain(short.render(40)).join("\n"), /^\n {2}Worked for \ds · \d{1,2}:\d{2}/);
 	short.setExpanded(false);
 	assert.deepEqual(["29s · 9:15 AM", "30s · 9:15 AM", "1m 2s · 9:15 AM"].map((time) => row(time).render(40).length), [0, 2, 2]);
+	// What other extensions add under a reply joins that line, or takes the empty line itself when the time is hidden
+	const note = () => new CustomEntryComponent({ ...times[0], customType: "note" }, () => new Text("note", 0, 0));
+	for (const [time, blank] of [["30s", 0], ["5s", 1]] as const) {
+		await pi.session.prompt("hi");
+		row(`${time} · 9:15 AM`);
+		assert.deepEqual([note(), note()].map((line) => line.render(40).length), [1 + blank, 1]);
+	}
+	new UserMessageComponent("next");
+	assert.equal(note().render(40).length, 2);
 	await pi.dispose();
 });
 

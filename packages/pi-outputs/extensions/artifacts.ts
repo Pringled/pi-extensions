@@ -81,6 +81,8 @@ export default function (pi: ExtensionAPI) {
 	const seen = new Map<string, string>();
 	// Background jobs go on after their command returns, so the next look starts from the last one
 	let lookedAt = Date.now();
+	const jobsRun = () => ((globalThis as any)[Symbol.for("pi-background.running")]?.() ?? 0) > 0;
+	let jobsRan = false;
 	let shown = false;
 	let closeCard: (() => void) | undefined;
 	// What this run made
@@ -105,8 +107,10 @@ export default function (pi: ExtensionAPI) {
 		);
 		lookedAt = Math.min(Date.now(), others);
 		for (const file of found) seen.set(file.path, mark(file));
-		// Markdown that no command made is mostly the user's own, such as notes saved between two questions
-		const files = await untracked(pi, found.filter((file) => kindOf(file.path) !== "text" || gone.has(mark(file)) || (command && file.at >= run.since - 1000)));
+		const byJob = jobsRan || jobsRun();
+		jobsRan = jobsRun();
+		// Markdown that no command or job made is mostly the user's own, such as notes saved between two questions
+		const files = await untracked(pi, found.filter((file) => kindOf(file.path) !== "text" || byJob || gone.has(mark(file)) || (command && file.at >= run.since - 1000)));
 		if (!files.length) return;
 		const moved = files.filter((file) => gone.has(mark(file)));
 		for (const file of moved) add([file], gone.get(mark(file))!);
@@ -114,7 +118,7 @@ export default function (pi: ExtensionAPI) {
 		// Of commands that ran at the same time, the only one running when the file was made is the one that made it
 		const unclear = (file: Found) => !named(file) && ended.some((other) => other !== run && file.at >= other.since - MARGIN && file.at <= other.until + MARGIN);
 		const byCommand = made.filter((file) => command && file.at >= run.since - 1000 && !unclear(file));
-		add(made.filter((file) => !byCommand.includes(file)), "made in the meantime");
+		add(made.filter((file) => !byCommand.includes(file)), byJob ? "made by a background job" : "");
 		add(byCommand, `$ ${mainCommand(command)}`);
 		save();
 	};

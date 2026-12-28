@@ -16,7 +16,7 @@ pi install npm:pi-memo
 When Pi saves something, a short note shows:
 
 ```
-Remembered: Run Python with uv run
+Remembered  Run Python with uv run
 ```
 
 Most turns save nothing. Pi saves corrections, preferences about how you like to work, lasting facts about the project, and gotchas it had to work around (a build that needs an env var, a script that isn't executable). It leaves out details that only matter for the task you're on.

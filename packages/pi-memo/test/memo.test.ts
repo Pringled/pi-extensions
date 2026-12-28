@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { fauxAssistantMessage, fauxToolCall, startPi, until } from "../../../test/harness.mts";
+import { fauxAssistantMessage, fauxToolCall, plain, startPi, theme, until } from "../../../test/harness.mts";
 import { memoryDir } from "../extensions/memo.ts";
 
 const extensions = ["packages/pi-memo/extensions/memo.ts"];
@@ -132,6 +132,8 @@ test("a memory Pi writes itself when asked to remember gets the same note, witho
 		fauxAssistantMessage('{"memories": []}'),
 	]);
 	await pi.session.prompt("remember to run Python with uv run");
-	assert.deepEqual(pi.ui.notes.map((note) => note.message), ["Remembered: Run Python through uv run, never bare python."]);
+	const entries: any[] = pi.session.sessionManager.getBranch().filter((entry: any) => entry.customType === "remembered");
+	const row = pi.session.extensionRunner.getEntryRenderer("remembered")!(entries[0], { expanded: false } as any, theme)!;
+	assert.deepEqual([entries.length, plain(row.render(80))], [1, ["  Remembered  Run Python through uv run, never bare python."]]);
 	await pi.dispose();
 });

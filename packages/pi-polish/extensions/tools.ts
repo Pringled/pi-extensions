@@ -8,6 +8,7 @@ import {
 	Theme,
 	type ExtensionAPI,
 	type ToolRenderers,
+	generateDiffString,
 } from "@earendil-works/pi-coding-agent";
 import { backgroundAnsi, colorToOklch, type Component, Container, MouseRegion, oklchColor, sliceByColumn, stripTerminalSequences, Text, truncateToWidth, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 import { shortCommand } from "./command.ts";
@@ -67,7 +68,10 @@ const HEADING = /^#{1,6} /;
 const CLOSING = /^\s*[)\]}]/;
 const MODIFIERS = String.raw`(?:(?:export|default|async|abstract|final|static|public|private|protected|pub(?:\(\w+\))?|unsafe) )*`;
 // The last part is a method in JavaScript and alike, or a test
-const DECLARATION = new RegExp(String.raw`^\s*${MODIFIERS}(?:(?:def|class|function|func|fn|interface|struct|enum|impl|trait|record)\b[^:]|type \w+.* (?:=|struct|interface)|const \w+ = (?:async )?(?:function\b|\(.*=>|\w+ =>))|^\s*${MODIFIERS}(?!(?:if|for|while|switch|catch|with|return)\b)(?:[gs]et )?[\w$#]+\(.*\{$`);
+const DECLARATION = new RegExp(String.raw`^\s*${MODIFIERS}(?:(?:def|class|function|func|fn|interface|struct|enum|impl|trait|record)\b[^:]|type \w+.* (?:=|struct|interface)|const \w+ = (?:async )?(?:function\b|\(.*=>|\w+ =>))|^\s*${MODIFIERS}(?!(?:if|for|while|switch|catch|with|return)\b)(?:[gs]et )?[\w$#]+(?:<[^()]*>)?\(.*\{$`);
+const HTML_PART = /<(?:title|h[1-3]|form|table)\b/i;
+// Pi's diff takes seconds on longer files that changed completely
+const MAX_REWRITE_LINES = 3000;
 const BG_RESET = "\x1b[49m";
 
 type Kind = "bash" | "read" | "search" | "list" | "tools" | "mcp" | "code" | "fetch" | "start" | "status" | "kill";
@@ -477,7 +481,7 @@ function previewOfFile(lines: string[], path: string): Array<number | string> {
 	if (lines.length <= MAX_FILE_ROWS) return all;
 	const more = (rows: number[]) => [...rows, `⋯ ${lines.length - rows.length} more lines`];
 	const codes = lines.map(codeOf);
-	const names = isMarkdown(path) ? withoutCodeBlocks(codes).flatMap((code, i) => (HEADING.test(code) ? [i] : [])) : all.filter((i) => DECLARATION.test(codes[i]));
+	const names = isMarkdown(path) ? withoutCodeBlocks(codes).flatMap((code, i) => (HEADING.test(code) ? [i] : [])) : all.filter((i) => DECLARATION.test(codes[i]) || (/\.html?$/i.test(path) && HTML_PART.test(codes[i])));
 	if (names.length > 1) return more(names.slice(0, MAX_FILE_NAMES));
 	const code = all.filter((i) => hasCode(lines[i]));
 	const start = Math.max(0, code.indexOf(names[0]));
@@ -576,7 +580,7 @@ function previewOfEdit(diff: string[], path: string, file: string[] | undefined)
 			landmarks[landmarks.length - 1] = lines.push(` ${String(scope).padStart(width)} ${current![scope - 1]}`) - 1;
 			continue;
 		}
-		const before = above.filter((i) => diff[i][0] === " " && (hasCode(diff[i]) || indent === 0)).at(-1);
+		const before = above.filter((i) => diff[i][0] === " " && (hasCode(diff[i]) || indent === 0) && !CLOSING.test(codeOf(diff[i]))).at(-1);
 		const landmark = isNewScope && near !== undefined && diff[near][0] === " " ? near : before;
 		copyTo(first);
 		if (landmark !== undefined && hasCode(diff[landmark])) landmarks[landmarks.length - 1] = at[landmark];
@@ -703,18 +707,29 @@ class DiffView implements Component {
 	) {
 		const palette = paletteFor(theme);
 		const bands = (this.bands = diffBands(theme));
-		// Highlight each side of the diff as one snippet so multi-line strings and docstrings color correctly
+		// Highlight each side of a place as one snippet so multi-line strings and docstrings color correctly
 		const bodies = lines.map((line) => codeOf(line).replace(/\t/g, "    "));
 		const lang = getLanguageFromPath(path);
+		const places: number[][] = [[]];
+		lines.forEach((line, i) => (/^\s+\.\.\.$/.test(line) ? places.push([]) : places.at(-1)!.push(i)));
 		const side = (skip: string) => {
-			const index = lines.flatMap((line, i) => (line[0] === skip ? [] : [i]));
-			const code = index.map((i) => bodies[i]).join("\n");
-			const highlighted = shikiLines(code, path, palette) ?? (lang ? highlightCode(code, lang) : []);
-			return highlighted.length === index.length ? new Map(index.map((i, k) => [i, highlighted[k]])) : undefined;
+			const colored = new Map<number, string>();
+			for (const place of places) {
+				const index = place.filter((i) => lines[i][0] !== skip);
+				const code = index.map((i) => bodies[i]).join("\n");
+				// A docstring that ends here began in the lines above, which the diff leaves out
+				const quotes = lang === "python" ? (code.match(/"""|'''/g) ?? []) : [];
+				const [above, below] = quotes.length % 2 ? code.split(quotes[0], 2) : [];
+				const endsHere = below !== undefined && /^[ \t]*(\n|$)/.test(below) && !/[:=(,]\s*$/.test(above) && !/^.\s*1 /.test(lines[index[0]]);
+				const start = endsHere ? `${quotes[0]}\n` : "";
+				const highlighted = (shikiLines(start + code, path, palette) ?? (lang ? highlightCode(start + code, lang) : [])).slice(start ? 1 : 0);
+				if (highlighted.length === index.length) index.forEach((i, k) => colored.set(i, highlighted[k]));
+			}
+			return colored;
 		};
 		const [before, after] = [side("+"), side("-")];
 		// Pi's "..." for skipped lines is the only line without a number
-		this.highlighted = bodies.map((b, i) => (/^\s+\.\.\.$/.test(lines[i]) ? theme.fg("dim", b) : ((lines[i][0] === "-" ? before : after)?.get(i) ?? theme.fg("toolTitle", b))));
+		this.highlighted = bodies.map((b, i) => (/^\s+\.\.\.$/.test(lines[i]) ? theme.fg("dim", b) : ((lines[i][0] === "-" ? before : after).get(i) ?? theme.fg("toolTitle", b))));
 
 		const shown = new Set(rows);
 		for (let i = 0; i < lines.length; ) {
@@ -788,10 +803,13 @@ class DiffView implements Component {
 }
 
 
-function errorText(theme: any, text: string, expanded: boolean): Text {
+function errorText(theme: any, text: string, expanded: boolean): Component {
 	const lines = text.trim().split("\n");
-	const body = expanded ? lines.join("\n    ") : lines[0] + (lines.length > 1 ? theme.fg("dim", `  (${keyText("app.tools.expand")} details)`) : "");
-	return new Text(theme.fg("error", `  └ ${body}`), 0, 0);
+	const body = expanded ? lines.join("\n") : lines[0] + (lines.length > 1 ? theme.fg("dim", `  (${keyText("app.tools.expand")} details)`) : "");
+	return {
+		invalidate() {},
+		render: (width: number) => wrapTextWithAnsi(theme.fg("error", body), Math.max(10, width - 4)).map((line, i) => (i === 0 ? theme.fg("error", "  └ ") : "    ") + line),
+	};
 }
 
 function empty() {
@@ -1046,13 +1064,36 @@ export default async function (pi: ExtensionAPI) {
 		},
 	});
 
+	const editLines = (result: any) => withNewNumbers(String(result.details?.diff ?? "").split("\n").filter(Boolean));
+	// Pi's write tool doesn't say what it replaced, so the old text is read before it runs and the diff kept with the result
+	const replaced = new Map<string, string>();
+	const oldText = (path: string) => {
+		try {
+			return readFileSync(path, "utf8").replace(/\r\n/g, "\n");
+		} catch {
+			return undefined;
+		}
+	};
+	pi.on("agent_start", async () => replaced.clear());
+	pi.on("tool_call", async (event, ctx) => {
+		const { path, content } = event.input as { path?: string; content?: string };
+		if (event.toolName !== "write" || !path || typeof content !== "string") return;
+		const old = oldText(resolve(ctx.cwd, path));
+		if (old && Math.max(old.split("\n").length, content.split("\n").length) <= MAX_REWRITE_LINES) replaced.set(event.toolCallId, old);
+	});
+	pi.on("tool_result", async (event) => {
+		const old = replaced.get(event.toolCallId);
+		if (old === undefined || event.isError || event.details) return;
+		return { details: { diff: generateDiffString(old, String(event.input.content).replace(/\r\n/g, "\n")).diff } };
+	});
+
 	const fileTool = (active: string, done: string, diffOf: (result: any, args: any) => string[], isNew = false): ToolRenderers => ({
 		renderShell: "self",
 		renderCall(args: any, theme, context) {
 			// The numbers come from the result, which is drawn after this but before it renders
 			const { state } = context as any;
 			return { invalidate() {}, render(width) {
-				const [head, tail] = [`${failMark(theme, context.isError)}${theme.fg("dim", state.changes === undefined ? active : done)} `, `  ${state.changes ?? ""}`];
+				const [head, tail] = [`${failMark(theme, context.isError)}${theme.fg("dim", state.changes === undefined ? active : state.isRewrite ? "Rewrote" : done)} `, `  ${state.changes ?? ""}`];
 				return [truncateToWidth(head + fileName(theme, shortPath(args?.path, cwd), width - visibleWidth(head + tail)) + tail, width)];
 			} };
 		},
@@ -1062,10 +1103,15 @@ export default async function (pi: ExtensionAPI) {
 			if (isPartial) return empty();
 			if (context.isError) return errorText(theme, resultText(result as Result), expanded);
 			const args = context.args as any;
-			const all = diffOf(result, args);
-			const path = String(args?.path ?? "");
 			const { state } = context as any;
-			const { lines, rows } = expanded ? { lines: all, rows: undefined } : isNew ? { lines: all, rows: previewOfFile(all, path) } : (state.preview ??= previewOfEdit(all, path, linesOf(resolve(context.cwd ?? cwd, path))));
+			// A file that was written over shows what changed, or what's in it now if little is left of the old one
+			state.isRewrite = isNew && typeof (result as any).details?.diff === "string";
+			const file = diffOf(result, args);
+			const all = state.isRewrite ? editLines(result) : file;
+			const kept = file.length - all.filter((line) => line[0] === "+").length;
+			const asFile = isNew && (!state.isRewrite || (!expanded && kept < file.length / 4));
+			const path = String(args?.path ?? "");
+			const { lines, rows } = expanded ? { lines: all, rows: undefined } : asFile ? { lines: file, rows: previewOfFile(file, path) } : (state.preview ??= previewOfEdit(all, path, linesOf(resolve(context.cwd ?? cwd, path))));
 			state.changes = ([["+", "toolDiffAdded"], ["-", "toolDiffRemoved"]] as const)
 				.map(([sign, color]) => [all.filter((l) => l.startsWith(sign)).length, sign, color] as const)
 				.filter(([n]) => n)
@@ -1074,7 +1120,7 @@ export default async function (pi: ExtensionAPI) {
 			// Only highlights a long new file as far as it shows
 			const last = Math.max(0, ...(rows ?? []).filter((row: number | string) => typeof row === "number"));
 			const box = new Container();
-			box.addChild(new DiffView(rows ? lines.slice(0, last + 1) : lines, theme, path, isNew, rows, expanded));
+			box.addChild(new DiffView(rows ? lines.slice(0, last + 1) : lines, theme, path, asFile, rows, expanded));
 			return box;
 		},
 	});
@@ -1085,7 +1131,7 @@ export default async function (pi: ExtensionAPI) {
 		grep: groupedTool("grep"),
 		find: groupedTool("find"),
 		ls: groupedTool("ls"),
-		edit: fileTool("Editing", "Edited", (result) => withNewNumbers(String(result.details?.diff ?? "").split("\n").filter(Boolean))),
+		edit: fileTool("Editing", "Edited", editLines),
 		write: fileTool("Writing", "Wrote", (_result, args) => {
 			const lines = String(args?.content ?? "").replace(/\n$/, "").split("\n");
 			const width = String(lines.length).length;

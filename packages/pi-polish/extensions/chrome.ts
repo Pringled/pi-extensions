@@ -36,6 +36,27 @@ function patchOnce(proto: any, method: string, wrap: (original: (...args: any[])
 	proto[method] = replacement;
 }
 
+// The lines that extensions add under the last reply, starting with how long it took. Shared, since a patch outlives /reload
+const underReply: { rows?: any[] } = ((globalThis as any)[Symbol.for("pi-polish.underReply")] ??= {});
+
+/** Draws the lines under a reply as one block, without the empty line that Pi puts above each. */
+function joinRows(first: any) {
+	if (first.above) return;
+	first.above = [];
+	underReply.rows = [first];
+	patchOnce(Object.getPrototypeOf(first), "rebuild", (original) =>
+		function (this: any) {
+			original.call(this);
+			if (!this.hasContent()) return;
+			if (!this.above) {
+				this.above = [...(underReply.rows ?? [])];
+				underReply.rows?.push(this);
+			}
+			if (this.above.some((row: any) => !row.isHidden)) this.children.shift();
+		},
+	);
+}
+
 export default function (pi: ExtensionAPI) {
 	try {
 		patchOnce(AssistantMessageComponent.prototype, "updateContent", (original) =>
@@ -43,6 +64,7 @@ export default function (pi: ExtensionAPI) {
 				// Two columns of padding so reply text lines up behind the ● marker, like tool rows
 				this.outputPad = Math.max(this.outputPad ?? 1, 2);
 				original.call(this, message, ...rest);
+				underReply.rows = undefined;
 				// Hidden thinking draws nothing instead of a "Thinking..." line plus spacers. Its rows stay in place,
 				// so extensions that read pi's layout, like pi-stereo-view, still match it
 				// A block collapsed by clicking it while thinking is shown keeps its line, so it can be clicked open again
@@ -72,6 +94,7 @@ export default function (pi: ExtensionAPI) {
 		patchOnce(UserMessageComponent.prototype, "rebuild", (original) =>
 			function (this: any) {
 				this.outputPad = Math.max(this.outputPad ?? 1, 2);
+				underReply.rows = undefined;
 				return original.call(this);
 			},
 		);
@@ -140,12 +163,20 @@ export default function (pi: ExtensionAPI) {
 		clearInterval(timer);
 		timer = setInterval(() => show(ctx), 1000);
 	});
+	const sizeOf = (value: unknown): number =>
+		typeof value === "string" ? value.length : value && typeof value === "object" ? Object.values(value).reduce((n: number, v) => n + sizeOf(v), 0) : 0;
 	pi.on("message_update", async (event, ctx) => {
 		if (!ctx.hasUI || event.message.role !== "assistant") return;
 		const parts = (event.message as any).content ?? [];
 		const last = parts[parts.length - 1];
-		phase = last?.type === "text" ? "Responding" : last?.type === "toolCall" ? "Preparing a tool call" : "Thinking";
-		streamed = parts.reduce((n: number, c: any) => n + (c.text?.length ?? c.thinking?.length ?? 0), 0);
+		// A long file takes a while to come in, before the tool itself starts
+		const isFile = last?.name === "write" || last?.name === "edit";
+		phase = last?.type === "text" ? "Responding" : last?.type === "toolCall" ? (isFile ? PHASES[last.name] : "Preparing a tool call") : "Thinking";
+		streamed = parts.reduce((n: number, c: any) => n + sizeOf(c.text ?? c.thinking ?? c.arguments), 0);
+		if (shown !== phase) show(ctx);
+	});
+	pi.on("message_start", async () => {
+		underReply.rows = undefined;
 	});
 	pi.on("message_end", async (event) => {
 		if (event.message.role !== "assistant") return;
@@ -165,7 +196,11 @@ export default function (pi: ExtensionAPI) {
 	pi.registerEntryRenderer<string>("run-time", function (this: any, entry, { expanded }, theme) {
 		const time = entry.data ?? "";
 		// Pi calls this on its own row, which would still draw a blank line above an empty text
-		if (this) this.render = !expanded && /^[12]?\ds/.test(time) ? () => [] : Container.prototype.render;
+		if (this) {
+			this.isHidden = !expanded && /^[12]?\ds/.test(time);
+			this.render = this.isHidden ? () => [] : Container.prototype.render;
+			joinRows(this);
+		}
 		return new Text(theme.fg("dim", `Worked for ${time}`), 2, 0);
 	});
 	pi.on("agent_end", async (event, ctx) => {
