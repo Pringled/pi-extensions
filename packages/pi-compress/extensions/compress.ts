@@ -1,5 +1,5 @@
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
-import { normalizeContext } from "@earendil-works/pi-ai";
+import { type Message, normalizeContext } from "@earendil-works/pi-ai";
 import { compact, convertToLlm, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { loadShimmer } from "./shimmer.ts";
@@ -169,13 +169,26 @@ export default function (pi: ExtensionAPI) {
 		return [...lines].join("\n");
 	};
 
+	// With the images.blockImages setting on, Pi puts this text in place of the images in its requests, so doing the same
+	// sends none and still reads the conversation from the prompt cache
+	const NO_IMAGE = "Image reading is disabled.";
+	const blockImages = (messages: Message[]) => {
+		if (!pi.getSettings().images?.blockImages) return messages;
+		return messages.map((m) => {
+			if ((m.role !== "user" && m.role !== "toolResult") || typeof m.content === "string" || !m.content.some((part) => part.type === "image")) return m;
+			const content = m.content.map((part) => (part.type === "image" ? { type: "text" as const, text: NO_IMAGE } : part));
+			const repeats = (i: number) => [content[i], content[i - 1]].every((part) => part?.type === "text" && part.text === NO_IMAGE);
+			return { ...m, content: content.filter((_, i) => !repeats(i)) };
+		});
+	};
+
 	async function summarize(ctx: any, messages: AgentMessage[], instructions: string, signal?: AbortSignal): Promise<Reply | undefined> {
 		const earlier = earlierSummary(ctx);
 		const kept = fits(ctx, earlier) ? earlier : undefined;
 		const ask: AgentMessage = { role: "user", content: [{ type: "text", text: `${kept ? ASK_NEW : earlier ? ASK_REWRITE(rules(earlier)) : ASK_ALL}\n${instructions}` }], timestamp: Date.now() };
 		const level = pi.getThinkingLevel();
 		const reply = await ctx.modelRegistry
-			.streamSimple(ctx.model, normalizeContext({ messages: convertToLlm([...messages, ask]) }), {
+			.streamSimple(ctx.model, normalizeContext({ messages: blockImages(convertToLlm([...messages, ask])) }), {
 				// The session's thinking level, because changing it would miss the prompt cache
 				reasoning: ctx.model.reasoning && level !== "off" ? level : undefined,
 				sessionId: ctx.sessionManager.getSessionId(),

@@ -97,6 +97,28 @@ test("without a request to reuse, it summarizes the way Pi does, with the extra 
 	await pi.dispose();
 });
 
+test("the summary request leaves out images when Pi's settings block them", async (t) => {
+	for (const blockImages of [true, false])
+		await t.test(`blockImages: ${blockImages}`, async () => {
+			const seen: any[][] = [];
+			const look = (text: string) => (context: any) => (seen.push(context.messages), fauxAssistantMessage(text));
+			const pi = await startPi({
+				extensions,
+				settings: { images: { blockImages }, compaction: { keepRecentTokens: 1 } },
+				replies: [fauxAssistantMessage("First reply."), look("Second reply."), look("## Goal\nShip it.")],
+			});
+			const image = { type: "image" as const, data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", mimeType: "image/png" };
+			await pi.session.prompt("first", { images: [image, image] });
+			await pi.session.prompt("second");
+			await pi.session.compact();
+			assert.match(JSON.stringify(seen[1].at(-1)), /\[Compaction\]/);
+			// Pi's own request has a placeholder in its place, and the same prefix keeps the prompt cache
+			assert.deepEqual(seen[1].slice(0, -2), seen[0]);
+			assert.equal(JSON.stringify(seen[1]).includes(image.data), !blockImages);
+			await pi.dispose();
+		});
+});
+
 test("near the threshold the summary is written in the background, and the compaction keeps what came after it", async () => {
 	const asks: any[][] = [];
 	let calls = 0;
