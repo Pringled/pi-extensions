@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { AssistantMessageComponent, CompactionSummaryMessageComponent, ToolExecutionComponent, UserMessageComponent } from "@earendil-works/pi-coding-agent";
-import { Text, TruncatedText } from "@earendil-works/pi-tui";
+import { Text, TruncatedText, TuiAltScreen } from "@earendil-works/pi-tui";
 import { fauxAssistantMessage, plain, startPi, theme } from "../../../test/harness.mts";
 // Pi doesn't export the row that it draws an extension's entry in
 import { CustomEntryComponent } from "../../../node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/components/custom-entry.js";
@@ -34,6 +34,23 @@ test("messages, replies and the input get their markers", async () => {
 	assert.match(plain(compaction.render(60)).join("\n"), /\[compaction\][^]*All of it/);
 	assert.deepEqual(plain(new TruncatedText("Steering: also this", 1, 0).render(30)), ["  Steering: also this"]);
 	assert.deepEqual(plain(pi.ui.editor({}, {}, {}).render(12)), ["────────────", "❯ hi", ""]);
+	await pi.dispose();
+});
+
+test("scrolled up, the way back to the end sits in the line above the input, or where Pi puts it without one", async () => {
+	const pi = await startPi({ extensions, editor });
+	const scrollView = { followEnd: true, isFollowingEnd: false };
+	const rect = { x: 0, y: 0, width: 50, height: 1 };
+	const layout = { primaryScrollView: scrollView, root: { scrollView, rect, clip: rect, children: [] } };
+	const draw = (screen: string[]) => {
+		const tui: any = { scrollToEndIndicator: () => "PI" };
+		return [plain((TuiAltScreen.prototype as any).compositeScrollToEndIndicator.call(tui, screen, layout, 50)), tui.scrollToEndIndicatorRect];
+	};
+	const [lines, at] = draw(["text", "─".repeat(50), "❯ hi"]);
+	assert.deepEqual([lines[0], lines[2]], ["text", "❯ hi"]);
+	assert.match(lines[1], /^─+ ↓ Latest.* ──$/);
+	assert.equal(lines[1].slice(at.column, at.column + at.width), lines[1].match(/ ↓.* /)![0]);
+	assert.match(draw(["text", "❯ hi"])[0][0], /PI/);
 	await pi.dispose();
 });
 

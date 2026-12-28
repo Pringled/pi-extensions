@@ -1,6 +1,6 @@
 import { AssistantMessageComponent, CompactionSummaryMessageComponent, CustomEditor, type ExtensionAPI, keyText, ToolExecutionComponent, UserMessageComponent } from "@earendil-works/pi-coding-agent";
 import { currentTheme, drawInput, shimmer, strong } from "./look.ts";
-import { Container, Loader, Markdown, MouseRegion, Spacer, Text, TruncatedText, truncateToWidth } from "@earendil-works/pi-tui";
+import { compositeTuiLine, Container, Loader, Markdown, MouseRegion, Spacer, stripTerminalSequences, Text, TruncatedText, truncateToWidth, TuiAltScreen, visibleWidth } from "@earendil-works/pi-tui";
 
 const PROMPT = "❯";
 const REPLY = "●";
@@ -134,6 +134,24 @@ export default function (pi: ExtensionAPI) {
 			function (this: any, width: number) {
 				if (this.paddingX === 1 && /^(?:\x1b\[[\d;]*m)*(?:Steering: |Follow-up: |↳ .+ to edit all queued messages)/.test(this.text)) this.paddingX = 2;
 				return original.call(this, width);
+			},
+		);
+
+		// Scrolled up, the way back to the end sits in the line above the input, where it covers no text
+		patchOnce(TuiAltScreen.prototype, "compositeScrollToEndIndicator", (original) =>
+			function (this: any, screen: string[], layout: any, width: number) {
+				const pis = original.call(this, screen, layout, width);
+				const theme = currentTheme();
+				if (!theme || !this.scrollToEndIndicatorRect) return pis;
+				const key = keyText("tui.altScreen.bottom");
+				const label = ` ${theme.fg("accent", "↓")} ${theme.fg("muted", "Latest")}${key && theme.fg("dim", ` · ${key}`)} `;
+				const lines = screen.map((line) => stripTerminalSequences(line).trimEnd());
+				const row = lines.reduce((last, line, i) => (/^ *─{8,}$/.test(line) ? i : last), -1);
+				const column = (lines[row]?.length ?? 0) - visibleWidth(label) - 2;
+				if (column < 8) return pis;
+				// A click on it goes to the end, like on Pi's own
+				this.scrollToEndIndicatorRect = { row, column, width: visibleWidth(label) };
+				return screen.map((line, i) => (i === row ? compositeTuiLine(line, label, column, visibleWidth(label), width) : line));
 			},
 		);
 
