@@ -82,6 +82,7 @@ export default function (pi: ExtensionAPI) {
 	// Background jobs go on after their command returns, so the next look starts from the last one
 	let lookedAt = Date.now();
 	let shown = false;
+	let closeCard: (() => void) | undefined;
 	// What this run made
 	const fresh = new Set<string>();
 
@@ -248,6 +249,8 @@ export default function (pi: ExtensionAPI) {
 	};
 
 	const showCard = async (ctx: ExtensionContext) => {
+		// A second click on the line or the count closes the list
+		if (closeCard) return closeCard();
 		if (!ctx.hasUI || shown) return;
 		shown = true;
 		try {
@@ -259,6 +262,7 @@ export default function (pi: ExtensionAPI) {
 			const files = artifacts;
 			if (!files.length) return ctx.ui.notify("No plots, pages or reports yet.", "info");
 			await ctx.ui.custom<void>((tui, theme, _kb, done) => {
+				closeCard = () => done();
 				let at = 0;
 				let top = 0;
 				// The preview covers the terminal, so there is room to read
@@ -414,6 +418,7 @@ export default function (pi: ExtensionAPI) {
 			});
 		} finally {
 			shown = false;
+			closeCard = undefined;
 		}
 	};
 	const description = "Show the plots, pages and reports made in this session";
