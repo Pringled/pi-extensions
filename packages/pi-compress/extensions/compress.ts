@@ -93,7 +93,7 @@ export default function (pi: ExtensionAPI) {
 		const text = typeof c === "string" ? c : (c ?? []).map((p: any) => (p.type === "text" ? p.text : p.type === "toolCall" ? `${p.name} ${JSON.stringify(p.arguments)}` : "")).join("\n");
 		return `[${m.role === "toolResult" ? `${m.toolName} result` : m.role ?? m.customType}] ${text}`;
 	};
-	// Loaded on first use, and each entry's pieces encoded once, since entries never change
+	// Loaded on first use, and each entry's pieces encoded once, since only a context edit changes what an entry says
 	let shimmer: ReturnType<typeof loadShimmer> | undefined;
 	const encoded = new Map<string, { i: number; when: string; text: string; doc: ReturnType<ReturnType<typeof loadShimmer>["document"]> }[]>();
 	// Another session's pieces are never needed again
@@ -111,16 +111,21 @@ export default function (pi: ExtensionAPI) {
 			const end = kept ? branch.findIndex((e) => e.id === kept) : -1;
 			// Overlapping pieces of each entry, so the hit shows the part that matched
 			shimmer ??= loadShimmer(new URL("../shimmer/", import.meta.url));
+			// The latest context edit of each entry, so a hit has what Pi sends for it instead of what an extension took out
+			const edits = new Map(branch.filter((e) => e.type === "context_edit").map((e) => [e.targetId, e]));
 			const chunks = branch.slice(0, Math.max(end, 0)).flatMap((e, i) => {
-				let pieces = encoded.get(e.id);
+				const edit = edits.get(e.id);
+				const key = edit?.id ?? e.id;
+				let pieces = encoded.get(key);
 				if (!pieces) {
-					const text = entryText(e);
+					const left = edit?.replacement;
+					const text = left === null ? "" : entryText(e.type === "message" ? { ...e, message: { ...e.message, ...left } } : { ...e, ...left });
 					pieces = [];
 					for (let at = 0; at < text.length; at += CHUNK) {
 						const piece = (at ? "…" : "") + text.slice(at, at + CHUNK + 200);
 						pieces.push({ i, when: String(e.timestamp ?? "").slice(0, 16).replace("T", " "), text: piece, doc: shimmer!.document(piece) });
 					}
-					encoded.set(e.id, pieces);
+					encoded.set(key, pieces);
 				}
 				return pieces;
 			});

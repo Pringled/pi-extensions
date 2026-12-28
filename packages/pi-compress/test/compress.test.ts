@@ -159,6 +159,35 @@ test("once the earlier summary outgrows its share, it's written again, carrying 
 	await pi.dispose();
 });
 
+test("recall finds what a context edit left of an entry, also when the edit came after an earlier search", async () => {
+	const said = ["The deploy token is dropped-1.", "The deploy token is replaced-2.", "The deploy token is later-3."];
+	const reply = (context: any) => {
+		const last = context.messages.at(-1);
+		const text = JSON.stringify(last.content);
+		if (last.role === "toolResult") return fauxAssistantMessage("Found it.");
+		if (text.includes("search")) return fauxAssistantMessage([fauxToolCall("recall", { query: "deploy token" })]);
+		return fauxAssistantMessage(text.includes("prompt") ? (said.shift() ?? "Noted.") : "## Goal\nShip it.");
+	};
+	const pi = await startPi({ extensions, settings: { compaction: { keepRecentTokens: 1 } }, replies: Array(12).fill(reply) });
+	const manager = pi.session.sessionManager;
+	const messages = (role: string) => (manager.getBranch() as any[]).filter((e) => e.type === "message" && e.message.role === role);
+	for (const n of [1, 2, 3, 4]) await pi.session.prompt(`prompt ${n}`);
+	const [dropped, replaced, later] = messages("assistant").map((e) => e.id);
+	manager.appendContextEdit(dropped, null);
+	manager.appendContextEdit(replaced, { content: "The deploy token is withheld." });
+	await pi.session.compact();
+	await pi.session.prompt("search");
+	manager.appendContextEdit(later, null);
+	await pi.session.prompt("search again");
+	const [first, second] = messages("toolResult").map((e) => e.message.content[0].text);
+	assert.match(first, /withheld/);
+	assert.match(first, /later-3/);
+	assert.doesNotMatch(first, /dropped-1|replaced-2/);
+	assert.match(second, /withheld/);
+	assert.doesNotMatch(second, /later-3/);
+	await pi.dispose();
+});
+
 test("recall finds what was summarized away, and only that", async () => {
 	const pi = await startPi({
 		extensions,
