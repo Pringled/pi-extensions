@@ -26,6 +26,14 @@ pi install npm:pi-polish
 
 The code in edits uses VS Code's default colors. Pick another theme in `~/.pi/agent/settings.json`, for example `"polish": { "codeTheme": "nord" }`. You can use any of [Shiki's themes](https://shiki.style/themes), such as `dracula`, `catppuccin-mocha`, `gruvbox-dark-medium` or `tokyo-night`, or the path of a VS Code theme's `.json` file.
 
+The lines above and below the input can be changed too. `solid` is Pi's own line, so this brings back both:
+
+```json
+{ "polish": { "inputTop": "solid", "inputBottom": "solid" } }
+```
+
+Each can be `fade`, `solid` or `none`. By default the top one is `fade` and the bottom one is `none`.
+
 ## Compatibility
 
 The chat styling (the markers, the status line and markdown) uses Pi's internal UI, so a new Pi release can break that part until pi-polish is updated. Tested with Pi 1.8.

@@ -44,13 +44,15 @@ export function spread(left: string, right: string, width: number): string {
 	return right ? truncateToWidth(cut + " ".repeat(Math.max(0, width - visibleWidth(cut) - visibleWidth(right))) + right, width) : cut;
 }
 
-/** The lines Pi's editor draws, with one line above that fades out and the prompt. The number of lines stays the same, for clicks. */
-export function drawInput(lines: string[], theme: any, bash: boolean, prompt: string): string[] {
+/** How the line above or below the input looks: one that fades out, Pi's own or none. */
+export type InputLine = "fade" | "solid" | "none";
+
+/** The lines Pi's editor draws, with its own lines above and below and the prompt. The number of lines stays the same, for clicks. */
+export function drawInput(lines: string[], theme: any, bash: boolean, prompt: string, top: InputLine = "fade", bottomLine: InputLine = "none"): string[] {
 	let bottom = lines.length - 1;
 	while (bottom > 0 && !stripTerminalSequences(lines[bottom]).startsWith("─")) bottom--;
 	if (bottom < 1) return lines;
 	const from = bash ? "bashMode" : "accent";
-	const below = stripTerminalSequences(lines[bottom]);
 	// The line is so thin that it loses color on screen, so it starts a bit stronger than the accent color and ends in a grey
 	// close to the background
 	const light = theme.appearance === "light";
@@ -58,11 +60,17 @@ export function drawInput(lines: string[], theme: any, bash: boolean, prompt: st
 	const start = okhslColor(accent.h, Math.min(1, accent.s * 1.35), light ? Math.max(0, accent.l - 0.06) : Math.max(accent.l, Math.min(0.85, accent.l + 0.08)));
 	const border = colorToOkhsl(theme.colors.borderMuted);
 	const grey = okhslColor(border.h, border.s, light ? Math.max(border.l, 0.87) : Math.min(border.l, 0.3));
+	const draw = (line: string, look: InputLine) => {
+		if (look === "solid") return line;
+		const text = stripTerminalSequences(line);
+		if (look === "fade") return fade(theme, text, start, grey, 0.18, 0.7);
+		// Only kept when it says how many lines there are past it
+		return /[^─]/.test(text) ? theme.fg("borderMuted", text) : "";
+	};
 	return lines.map((line, i) => {
-		if (i === 0) return fade(theme, stripTerminalSequences(line), start, grey, 0.18, 0.7);
+		if (i === 0) return draw(line, top);
 		if (i === 1) return `${theme.fg(from, prompt)} ${line.slice(2)}`;
-		// Only kept when it says how many lines are below
-		return i === bottom ? (/[^─]/.test(below) ? theme.fg("borderMuted", below) : "") : line;
+		return i === bottom ? draw(line, bottomLine) : line;
 	});
 }
 

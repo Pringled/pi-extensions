@@ -37,6 +37,18 @@ test("messages, replies and the input get their markers", async () => {
 	await pi.dispose();
 });
 
+test("the lines above and below the input can fade, be Pi's own or go away", async () => {
+	const own = "─".repeat(12);
+	for (const [inputTop, inputBottom, expected, solid] of [["solid", "solid", [own, own], [true, true]], ["none", "fade", ["", own], [false, false]]] as const) {
+		const pi = await startPi({ extensions, editor, settings: { polish: { inputTop, inputBottom } } });
+		const lines: string[] = pi.ui.editor({}, {}, {}).render(12);
+		assert.deepEqual([plain(lines)[0], plain(lines)[2]], expected);
+		// Pi's own keeps its color
+		assert.deepEqual([lines[0], lines[2]].map((line) => line === own), solid);
+		await pi.dispose();
+	}
+});
+
 test("scrolled up, the way back to the end sits in the line above the input, or where Pi puts it without one", async () => {
 	const pi = await startPi({ extensions, editor });
 	const scrollView = { followEnd: true, isFollowingEnd: false };
@@ -46,7 +58,8 @@ test("scrolled up, the way back to the end sits in the line above the input, or 
 		const tui: any = { scrollToEndIndicator: () => "PI" };
 		return [plain((TuiAltScreen.prototype as any).compositeScrollToEndIndicator.call(tui, screen, layout, 50)), tui.scrollToEndIndicatorRect];
 	};
-	const [lines, at] = draw(["text", "─".repeat(50), "❯ hi"]);
+	const [lines, at] = draw(["text", "─".repeat(50), "❯ hi", "─".repeat(50)]);
+	assert.match(draw(["─".repeat(50), "❯ hi"])[0][0], /PI/);
 	assert.deepEqual([lines[0], lines[2]], ["text", "❯ hi"]);
 	assert.match(lines[1], /^─+ ↓ Jump to latest.* ─+$/);
 	assert.equal(lines[1].slice(at.column, at.column + at.width), lines[1].match(/ ↓.* /)![0]);
