@@ -14,7 +14,7 @@ pi install npm:pi-background
 ## Features
 
 - Long commands like downloads, builds, test suites and training runs run in the background, and Pi gets the exit code and the end of the output when they finish.
-- Running jobs show above the input, for example `train model  bg1 · epoch 3/10 loss 0.41  4m12s`, and several jobs fold into one line that a click unfolds. Click a job or run `/bg` to see and scroll its live output (double-tap `x` or run `/bg kill <id>` to stop a running job, `←` to go back to the job list). A job that has been silent for 10 minutes is flagged, so a stuck one stands out, and Pi is woken to check on it.
+- Running jobs show above the input, for example `train model  bg1 · epoch 3/10 loss 0.41  4m12s`, and several jobs fold into one line that a click unfolds. Click a job to see and scroll its live output, or run `/bg` for a list of all jobs with what each last printed. Double-tap `x` in either, or run `/bg kill <id>`, to stop a running job, and press `←` to go from a job to the list. A job that has been silent for 10 minutes is flagged, so a stuck one stands out, and Pi is woken to check on it.
 - A job that prints a counter, such as `encoded 300/2000`, `epoch 2/4 step 100/400` or `45%`, shows the time it has left at the pace it has kept so far (`· ~4m left`), once it has made enough progress to measure.
 - With Pi's `"terminal": { "showTerminalProgress": true }` setting, the terminal tab shows that progress as a bar while Pi waits for you, in terminals that support it such as Ghostty and Windows Terminal.
 - Pi can wait for a specific line, such as a dev server's `listening on`, without checking again and again.

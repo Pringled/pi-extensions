@@ -152,6 +152,30 @@ test("a template keeps the agent tool when Pi retries after an error", async () 
 const agent = (name: string, text: string) => {
 	writeFileSync(join(getAgentDir(), "agents", `${name}.md`), text);
 };
+test("a long report shows a line per point until a click or ctrl+o, and one that failed or waits stays whole", async () => {
+	const pi = await startPi({ extensions });
+	const text = `## Bugs\n\n- \`cart.py:88\`: ${"a coupon counts twice ".repeat(6)}\n- Short one\n  - with a detail\n\n\`\`\`py\n# not a heading\n\`\`\`\n\nSome text.\n\n## Design\n\n1. Rename it\n\n## Rest\n\n| a |\n| - |\n| b |`;
+	const show = (details: object, expanded = false) => {
+		const row: any = pi.runner.getMessageRenderer("subagent")!({ details: { id: "s1", label: "review", text, failed: false, time: "3s", ...details } } as any, { expanded } as any, theme);
+		return { row, lines: () => plain(row.render(60)) };
+	};
+	const { row, lines } = show({});
+	const short = lines();
+	assert.match(short[2], /^ {2}\S cart\.py:88: a coupon counts twice .* (a|coupon|counts|twice) …$/);
+	assert.deepEqual([short[1], ...short.slice(3, -1)].map((line) => line.replace(/^ *(##|[-•]) /, "").trim()), ["Bugs", "Short one …", "Some text.", "Design", "1. Rename it"]);
+	assert.match(short.at(-1)!, /^ {2}⋯ \d+ lines hidden$/);
+	const click = (y: number) => row.handleMouse({ type: "click", button: "left", x: 4, y });
+	click(3);
+	assert.match(lines().join("\n"), /with a detail[^]*Rest/);
+	// Only its first line folds it again, so text in it can be clicked
+	assert.equal(click(3), undefined);
+	click(0);
+	assert.deepEqual(lines(), short);
+	for (const details of [{ failed: true }, { saved: {} }, { text: "All good.\n\n- one\n- two" }]) assert.ok(!show(details).lines().join("\n").includes("hidden"));
+	assert.ok(!show({}, true).lines().join("\n").includes("hidden"));
+	await pi.dispose();
+});
+
 const run = async (line: string) => {
 	const pi = await startPi({ extensions });
 	const lines = new Set<string>();

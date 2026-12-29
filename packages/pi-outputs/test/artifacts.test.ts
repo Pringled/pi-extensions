@@ -40,7 +40,7 @@ test("files made by Pi, commands and background jobs are listed, and the project
 			bash("mv plots/loss.svg readme-loss.svg; for i in $(seq 1 30); do echo $i > plots/$i.png; done"),
 			bash(`ls; echo a > gone.csv; echo b > ../${sibling}/tracked.csv; echo b > nested/tracked.csv`),
 			bash("rm gone.csv"),
-			fauxAssistantMessage("done"),
+			fauxAssistantMessage("done, and late.csv is there too"),
 		],
 	});
 	mkdirSync(join(pi.cwd, "plots"));
@@ -61,8 +61,9 @@ test("files made by Pi, commands and background jobs are listed, and the project
 	await pi.session.prompt("go");
 	// The user's own
 	writeFileSync(join(pi.cwd, "mine.md"), "# Mine");
-	// As a background job would after Pi stopped, too long ago to be the next command's
+	// Made while nothing ran here, too long ago to be the next command's. Pi only names the first one
 	writeFileSync(join(pi.cwd, "late.csv"), "a,b");
+	writeFileSync(join(pi.cwd, "other-session.html"), "<p>");
 	await new Promise((resolve) => setTimeout(resolve, 1100));
 	await pi.session.prompt("go on");
 	assert.equal(readFileSync(join(pi.cwd, "notes.md"), "utf8"), "new");
@@ -72,7 +73,7 @@ test("files made by Pi, commands and background jobs are listed, and the project
 	assert.deepEqual(plain(lines[0].render(80)), ["  Artifacts   loss.svg, report.html · alt+a"]);
 	assert.equal(readFileSync(join(other, "tracked.csv"), "utf8").trim(), "b");
 	rmSync(other, { recursive: true });
-	assert.ok(made[1].data.includes("late.csv") && !made[1].data.some((name: string) => /mine|gone|tracked/.test(name)));
+	assert.ok(made[1].data.includes("late.csv") && !made[1].data.some((name: string) => /mine|gone|tracked|other/.test(name)));
 	assert.match(plain(lines[1].render(80))[0], /^ {2}Artifacts {3}\d+\.png, .* and \d+ more · alt\+a$/);
 	assert.match(plain(lines[1].render(30))[0], /^ {2}Artifacts {3}\d+ files · alt\+a$/);
 	lines[0].handleMouse({ type: "click", button: "left" });
