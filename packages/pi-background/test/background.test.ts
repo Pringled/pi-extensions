@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
+import { visibleWidth } from "@earendil-works/pi-tui";
 import { fauxAssistantMessage, fauxToolCall, plain, shortenTimers, startPi, theme, until } from "../../../test/harness.mts";
 import { bgRun, extensions, last, text } from "./helpers.mts";
 
@@ -67,7 +68,7 @@ test("/bg scrolls output, kills a running job on double-tap x or /bg kill, and r
 		fauxAssistantMessage("Done."),
 	]);
 	await pi.session.prompt("run jobs");
-	// bg1 has printed its 40 lines and exited, so its footer has no "x kill"
+	// bg1 has printed its 40 lines and exited, so its card has no "x stop"
 	// Several jobs share one line, which a click unfolds into a row per job and another click folds again
 	await until(() => pi.ui.widget("background-jobs")?.[0].trim() === "▸ 2 jobs");
 	const jobsLine = pi.ui.widgets.get("background-jobs");
@@ -82,35 +83,49 @@ test("/bg scrolls output, kills a running job on double-tap x or /bg kill, and r
 	// Open bg1 (40 lines) and test scrolling + back-to-list -> pick bg2 -> double-tap x to kill
 	const bgCommand = pi.command("/bg bg1");
 	let viewer = await until(() => pi.ui.open?.component);
+	const row = (i: number) => plain(viewer.render(100))[i].slice(1, -1).trim();
 	// The log file and the job's status can lag behind the jobs line
-	await until(() => / 21–40\/40 · ← list · esc close/.test(plain(viewer.render(100)).at(-2)!));
-	assert.equal(plain(viewer.render(100))[2], "   line 21");
+	await until(() => /^╭─ ● lines\.sh {2}bg1 {2}done · \d+s ─+ ↑↓ scroll · ← jobs · esc close ─╮$/.test(plain(viewer.render(100))[0]));
+	assert.match(plain(viewer.render(100)).at(-1)!, /^╰─+ 21–40 of 40 ─╯$/);
+	assert.equal(row(2), "$ ./scripts/lines.sh");
+	assert.equal(row(4), "line 21");
 
 	viewer.handleInput("\x1b[A"); // up
-	assert.equal(plain(viewer.render(100))[2], "   line 20");
+	assert.equal(row(4), "line 20");
 	viewer.handleInput("\x1b[H"); // home
-	assert.equal(plain(viewer.render(100))[2], "   line 1");
+	assert.equal(row(4), "line 1");
 	viewer.handleMouse({ type: "wheel", button: "none", x: 5, y: 5, wheelDelta: 5 });
-	assert.equal(plain(viewer.render(100))[2], "   line 6");
+	assert.equal(row(4), "line 6");
 	viewer.handleInput("\x1b[F"); // end
-	assert.equal(plain(viewer.render(100))[2], "   line 21");
+	assert.equal(row(4), "line 21");
 
-	// Left arrow goes back to the picker; pick bg2, then cancel on second return
-	pi.ui.answers.push((options: string[]) => options.find((o) => o.startsWith("bg2")), undefined);
+	// Left arrow goes back to the list, on the job it came from, where x twice stops a job and enter opens it
 	viewer.handleInput("\x1b[D");
-	await until(() => pi.ui.dialogs.length === 1);
-	viewer = await until(() => pi.ui.open?.component && plain(pi.ui.open.component.render(100))[1].includes("bg2 first wait") ? pi.ui.open.component : undefined);
-	assert.match(plain(viewer.render(100)).at(-2)!, /x kill · ← list · esc close/);
-
-	// Single x warns without killing; another key cancels; double-tap x kills bg2
+	const first = viewer;
+	viewer = await until(() => (pi.ui.open?.component !== first ? pi.ui.open?.component : undefined));
+	assert.match(plain(viewer.render(100))[0], /^╭─ Background jobs {2}2 running ─+ ↑↓ move · enter open · esc close ─╮$/);
+	assert.deepEqual([2, 3, 4].map((i) => row(i).replace(/ +\d+s$/, "")), ["● second wait  bg3  running  waiting", "● first wait   bg2  running  waiting", "▸ ● lines.sh     bg1  done     line 40"]);
+	viewer.handleInput("\x1b[A"); // up
 	viewer.handleInput("x");
-	assert.match(plain(viewer.render(100)).at(-2)!, /press x again to kill bg2/);
+	assert.match(plain(viewer.render(100))[0], /press x again to stop bg2/);
 	viewer.handleInput("j");
-	assert.match(plain(viewer.render(100)).at(-2)!, /x kill/);
+	assert.match(plain(viewer.render(100))[0], /x stop/);
+	for (let width = 12; width < 120; width++) for (const line of viewer.render(width)) assert.equal(visibleWidth(line), width);
+	viewer.handleMouse({ type: "click", button: "left", x: 5, y: 3 });
+	const list = viewer;
+	viewer = await until(() => (pi.ui.open?.component !== list ? pi.ui.open?.component : undefined));
+	assert.match(plain(viewer.render(100))[0], /● first wait {2}bg2 {2}running .* x stop · ← jobs · esc close/);
+
+	// Single x warns without stopping; another key cancels; double-tap x stops bg2
+	viewer.handleInput("x");
+	assert.match(plain(viewer.render(100))[0], /press x again to stop bg2/);
+	viewer.handleInput("j");
+	assert.match(plain(viewer.render(100))[0], /x stop/);
+	for (let width = 12; width < 120; width++) for (const line of viewer.render(width)) assert.equal(visibleWidth(line), width);
 	viewer.handleInput("x");
 	viewer.handleInput("x");
-	await until(() => plain(viewer.render(100))[1].includes("killed"));
-	viewer.handleInput("\x1b[D");
+	await until(() => plain(viewer.render(100))[0].includes("stopped"));
+	viewer.handleInput("q");
 	await bgCommand;
 
 	// /bg kill stops bg3 directly

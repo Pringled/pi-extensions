@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { createLocalBashOperations, type ExtensionAPI, type ExtensionContext, getAgentDir, getMarkdownTheme, parseFrontmatter, stripFrontmatter } from "@earendil-works/pi-coding-agent";
-import { Key, Markdown, matchesKey, type TuiMouseEvent, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
+import { Key, Markdown, matchesKey, stripTerminalSequences, type TuiMouseEvent, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
 import { nameList, parseSteps, type Progress, type Result, runSteps, type Step } from "./steps.ts";
 import { openWorktree, type SavedCopy } from "./worktree.ts";
@@ -27,6 +27,8 @@ const CHECK_TIMEOUT_S = 15 * 60;
 const FIXES = 3;
 // How long quitting waits for agents to stop and for their changes to be saved
 const STOP_MS = 10_000;
+// How many lines of a finished report show in the chat before a click or ctrl+o
+const FOLDED_LINES = 8;
 // Set for the agents themselves, which don't get to start others
 const INSIDE = "PI_CUSTOM_AGENTS_INSIDE";
 
@@ -153,6 +155,24 @@ const shortName = (label: string) => label.replace(/^agent /, "");
 function spread(theme: any, left: string, right: string, width: number): string {
 	const cut = truncateToWidth(left, Math.max(0, width - visibleWidth(right) - 2), theme.fg("dim", "…"));
 	return truncateToWidth(cut + " ".repeat(Math.max(1, width - visibleWidth(cut) - visibleWidth(right))) + right, width);
+}
+
+/** The first line of each heading, paragraph and top-level list item in a report, and whether there's more under it. */
+function pointsOf(text: string): { line: string; more: boolean }[] {
+	const points: { line: string; more: boolean }[] = [];
+	let fenced = false;
+	let open = false;
+	for (const line of text.split("\n")) {
+		const fence = /^\s*(```|~~~)/.test(line);
+		if (fence) fenced = !fenced;
+		// Code, tables and rules only show in the whole report
+		if (fence || fenced || !line.trim() || /^\s*(\||([-*_] ?){3,}$)/.test(line)) open = false;
+		else if (/^(#{1,6}|[-*+]|\d+[.)]) /.test(line) || (!open && !/^\s/.test(line))) {
+			points.push({ line, more: false });
+			open = !line.startsWith("#");
+		} else if (points.length) points.at(-1)!.more = true;
+	}
+	return points;
 }
 
 export default function (pi: ExtensionAPI) {
@@ -371,20 +391,61 @@ export default function (pi: ExtensionAPI) {
 		return copy ? { ...result, text: `${result.text}\n\n${(await copy.close(branchOf(agent ?? "", name, result.id.slice(0, 8)))).text}` } : result;
 	}
 
-	// A report as a row like pi-polish's tool rows, with the text under it as markdown
+	// Reports opened or closed with a click, until ctrl+o opens or closes them all
+	const clicked = new WeakMap<object, { open: boolean; under: boolean }>();
+	// A report as a row like pi-polish's tool rows, with the text under it as markdown. A long one shows a line for each point
 	pi.registerMessageRenderer("subagent", (message, { expanded }, theme) => {
 		const d = message.details as { id?: string; sessions?: { name?: string; id: string }[]; label: string; text: string; failed: boolean; time: string; saved?: Saved };
 		const paused = !!d.saved && !d.failed;
 		const text = new Markdown(d.text, 0, 0, getMarkdownTheme());
+		const isOpen = () => {
+			const click = clicked.get(d);
+			return click?.under === expanded ? click.open : expanded;
+		};
+		let cached: { width: number; lines: string[] | undefined } | undefined;
+		/** The folded report, or nothing when it's shown whole: a short one, or one that failed or waits for an answer. */
+		const folded = (width: number) => {
+			if (d.failed || paused) return undefined;
+			if (cached?.width === width) return cached.lines;
+			const whole = text.render(width);
+			const filled = (line: string) => stripTerminalSequences(line).trim();
+			const points = pointsOf(d.text).slice(0, FOLDED_LINES);
+			// A heading with nothing below it says little
+			while (points.at(-1)?.line.startsWith("#")) points.pop();
+			const hidden = whole.filter(filled).length - points.length;
+			const lines = points.map(({ line, more }) => {
+				const point = (new Markdown(line, 0, 0, getMarkdownTheme()).render(10_000).find(filled) ?? "").trimEnd();
+				if (visibleWidth(point) <= (more ? width - 2 : width)) return more ? `${point} …` : point;
+				// Cut between two words, unless that leaves little
+				const fits = stripTerminalSequences(truncateToWidth(point, width - 1, ""));
+				const end = visibleWidth(fits.slice(0, fits.lastIndexOf(" ")));
+				return `${truncateToWidth(point, end > width / 2 ? end : width - 2, "")} …`;
+			});
+			const fold = points.length > 0 && whole.length > FOLDED_LINES && hidden > 2;
+			cached = { width, lines: fold ? [...lines, theme.fg("dim", `⋯ ${hidden} lines hidden`)] : undefined };
+			return cached.lines;
+		};
+		let foldable = false;
 		return {
 			invalidate() {},
-			render: (width: number) => [
-				truncateToWidth(`${d.failed ? theme.fg("error", "● ") : "  "}${theme.fg("toolTitle", shortName(d.label))}  ${d.failed ? theme.bold(theme.fg("error", "failed")) : theme.fg(paused ? "warning" : "dim", paused ? "paused" : "done")}${theme.fg("dim", ` ${d.failed ? "after" : "in"} ${d.time}`)}`, width),
-				...text.render(Math.max(10, width - 2)).map((line) => "  " + line),
-				...(d.saved ? ["", truncateToWidth(theme.fg("muted", `  /agent --continue ${d.failed ? "tries again from the step that failed" : "goes on"}, with anything you want to say after it`), width)] : []),
-				// The commands that open its sessions, shown with ctrl+o. Reports from before agents had steps have one id
-				...(expanded ? (d.sessions ?? [{ id: d.id, name: undefined }]).map(({ name, id }) => theme.fg("dim", `  pi --session ${id}${name ? ` · ${name}` : ""}`)) : []),
-			],
+			// A click opens a folded report, and one on its first line folds it again
+			handleMouse(event: TuiMouseEvent) {
+				if (event.type !== "click" || event.button !== "left" || !foldable || (isOpen() && event.y !== 0)) return undefined;
+				clicked.set(d, { open: !isOpen(), under: expanded });
+				return { handled: true };
+			},
+			render(width: number) {
+				const inner = Math.max(10, width - 2);
+				const short = folded(inner);
+				foldable = short !== undefined;
+				return [
+					truncateToWidth(`${d.failed ? theme.fg("error", "● ") : "  "}${theme.fg("toolTitle", shortName(d.label))}  ${d.failed ? theme.bold(theme.fg("error", "failed")) : theme.fg(paused ? "warning" : "dim", paused ? "paused" : "done")}${theme.fg("dim", ` ${d.failed ? "after" : "in"} ${d.time}`)}`, width),
+					...(short && !isOpen() ? short : text.render(inner)).map((line) => "  " + line),
+					...(d.saved ? ["", truncateToWidth(theme.fg("muted", `  /agent --continue ${d.failed ? "tries again from the step that failed" : "goes on"}, with anything you want to say after it`), width)] : []),
+					// The commands that open its sessions, shown with ctrl+o. Reports from before agents had steps have one id
+					...(expanded ? (d.sessions ?? [{ id: d.id, name: undefined }]).map(({ name, id }) => theme.fg("dim", `  pi --session ${id}${name ? ` · ${name}` : ""}`)) : []),
+				];
+			},
 		};
 	});
 

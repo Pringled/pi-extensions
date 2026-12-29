@@ -18,7 +18,7 @@ pi install npm:pi-custom-agents
 - `/agent` on its own lists your agents.
 - `--model <model>` and `--fork` before the name or prompt override the agent's model and context for one run, for example `/agent --model github-copilot/claude-sonnet-5.5 review` or `/agent --fork try the other approach`. Pi matches model names loosely, so `--model sonnet:high` works too.
 
-Each running agent gets a line above the input; click it to see what the agent is doing, and click its title or press esc to close that again. When it's done, its report appears in the chat. Every agent's session is saved, so you can open it with `pi --session <id>` (the report says which) and carry on where it stopped.
+Each running agent gets a line above the input; click it to see what the agent is doing, and click its title or press esc to close that again. When it's done, its report appears in the chat. A long one shows the first line of each point; click it or press `ctrl+o` to read all of it. Every agent's session is saved, so you can open it with `pi --session <id>` (the report says which) and carry on where it stopped.
 
 Prompt templates can use agents too: in a run started by a command or template, Pi gets an `agent` tool, for example "use the agent tool with github-copilot/claude-sonnet-5.5 to look for bugs, then sum up its report". Pi waits for the report, so a template can stop and ask you something in between.
 

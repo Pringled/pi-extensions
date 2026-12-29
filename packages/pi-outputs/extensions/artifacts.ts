@@ -84,8 +84,9 @@ export default function (pi: ExtensionAPI) {
 	const jobsRun = () => ((globalThis as any)[Symbol.for("pi-background.running")]?.() ?? 0) > 0;
 	// When the first of the background jobs that run now, or that ran at the last look, started
 	let jobsSince = Infinity;
-	// Markdown from that time: the job's if Pi names it, or else it's mostly the user's own
-	const maybe = new Map<string, Found>();
+	// Files that only count if Pi names them: Markdown from that time, which is mostly the user's own, and what was made
+	// while nothing ran here, which is mostly another session's
+	const maybe = new Map<string, Artifact>();
 	// What Pi said since those jobs started, as it may name the file only then
 	let said = "";
 	let shown = false;
@@ -116,7 +117,7 @@ export default function (pi: ExtensionAPI) {
 		const jobsFrom = jobsSince;
 		if (!jobsRun()) jobsSince = Infinity;
 		const duringJob = (file: Found) => file.at >= jobsFrom;
-		for (const file of found) if (kindOf(file.path) === "text" && duringJob(file)) maybe.set(file.path, file);
+		for (const file of found) if (kindOf(file.path) === "text" && duringJob(file)) maybe.set(file.path, { ...file, from: "made while a job ran" });
 		// Markdown that no command made is mostly the user's own, such as notes saved between two questions
 		const files = await untracked(pi, found.filter((file) => kindOf(file.path) !== "text" || gone.has(mark(file)) || (command && file.at >= run.since - 1000)));
 		if (!files.length) return;
@@ -128,7 +129,10 @@ export default function (pi: ExtensionAPI) {
 		const byCommand = made.filter((file) => command && file.at >= run.since - 1000 && !unclear(file));
 		const rest = made.filter((file) => !byCommand.includes(file));
 		add(rest.filter(duringJob), "made while a job ran");
-		add(rest.filter((file) => !duringJob(file)), "");
+		const unknown = rest.filter((file) => !duringJob(file));
+		const duringCommand = (file: Found) => ended.some((other) => file.at >= other.since - 1000 && file.at <= other.until + MARGIN);
+		add(unknown.filter(duringCommand), "");
+		for (const file of unknown) if (!duringCommand(file)) maybe.set(file.path, { ...file, from: "" });
 		add(byCommand, `$ ${mainCommand(command)}`);
 		save();
 	};
@@ -174,10 +178,8 @@ export default function (pi: ExtensionAPI) {
 		await lookAround(ctx);
 		said += event.messages.flatMap((m) => (m.role === "assistant" ? m.content : [])).map((part) => (part.type === "text" ? part.text : "")).join("\n");
 		const named = await untracked(pi, [...maybe.values()].filter((file) => said.includes(basename(file.path)) && !artifacts.some((known) => known.path === file.path)));
-		if (named.length) {
-			add(named, "made while a job ran");
-			save();
-		}
+		for (const file of named) add([file], file.from);
+		if (named.length) save();
 		if (!jobsRun()) {
 			maybe.clear();
 			said = "";

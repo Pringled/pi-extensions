@@ -1,5 +1,5 @@
 import { closeSync, createWriteStream, fstatSync, mkdirSync, openSync, readSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
 	type BashOperations,
@@ -152,6 +152,31 @@ function elapsed(job: Job): string {
 
 function state(job: Job): string {
 	return job.status === "exited" ? `exit ${job.exitCode}` : job.status;
+}
+
+/** How a job ended, or that it hasn't, in a word for /bg. */
+function ending(job: Job): string {
+	return job.status === "running" ? "running" : job.status === "killed" ? "stopped" : job.status === "exited" && job.exitCode === 0 ? "done" : "failed";
+}
+
+function dot(theme: any, job: Job): string {
+	return theme.fg({ running: "accent", stopped: "muted", done: "success", failed: "error" }[ending(job)]!, "●");
+}
+
+/** A frame around lines, with the first of the heads (what's on the left and right of its top line) that fits. */
+function card(theme: any, width: number, heads: string[][], lines: string[], foot: string): string[] {
+	const frame = (text: string) => theme.fg("border", text);
+	const inner = Math.max(0, width - 4);
+	const [head, keys] = heads.find((sides) => visibleWidth(sides.join("")) < inner) ?? ["", ""];
+	const row = (line: string) => {
+		const text = truncateToWidth(line, inner, "…");
+		return frame("│ ") + text + " ".repeat(Math.max(0, inner - visibleWidth(text))) + frame(" │");
+	};
+	return [
+		frame("╭─") + head + frame("─".repeat(Math.max(1, inner - visibleWidth(head) - visibleWidth(keys)))) + keys + frame("─╮"),
+		...lines.map(row),
+		frame(`╰${"─".repeat(Math.max(0, width - 3 - foot.length))}`) + theme.fg("dim", foot) + frame("─╯"),
+	].map((line) => truncateToWidth(line, width));
 }
 
 function summary(job: Job): string {
@@ -935,6 +960,83 @@ export default function (pi: ExtensionAPI) {
 
 	const normalizeJobId = (raw: string) => raw.trim().toLowerCase().replace(/^(\d+)$/, "bg$1");
 
+	/** The list of jobs, which gives the one to show. */
+	const pickJob = (listed: Job[], last: Job | undefined, ctx: ExtensionContext) =>
+		ctx.ui.custom<Job | undefined>((tui, theme, _kb, done) => {
+			let at = Math.max(0, last ? listed.indexOf(last) : 0);
+			let top = 0;
+			let gap: string[] = [];
+			let confirmStop = false;
+			const page = () => Math.min(listed.length, Math.max(3, Math.floor(tui.terminal.rows / 2)));
+			const move = (to: number) => {
+				at = Math.max(0, Math.min(listed.length - 1, to));
+				tui.requestRender();
+			};
+			const timer = setInterval(() => tui.requestRender(), 1000);
+			return {
+				dispose: () => clearInterval(timer),
+				invalidate() {},
+				handleInput(data: string) {
+					const job = listed[at];
+					if (data === "x" && job.status === "running") {
+						if (confirmStop) job.controller.abort();
+						confirmStop = !confirmStop;
+						return tui.requestRender();
+					}
+					if (confirmStop) {
+						confirmStop = false;
+						return tui.requestRender();
+					}
+					if (matchesKey(data, Key.escape) || matchesKey(data, Key.ctrl("c")) || data === "q") return done(undefined);
+					if (matchesKey(data, Key.enter) || matchesKey(data, Key.space) || matchesKey(data, Key.right)) return done(job);
+					if (matchesKey(data, Key.up)) return move(at - 1);
+					if (matchesKey(data, Key.down)) return move(at + 1);
+				},
+				handleMouse(event: TuiMouseEvent) {
+					confirmStop = false;
+					if (event.type === "wheel" && event.wheelDelta) move(at + Math.sign(event.wheelDelta));
+					else if (event.type !== "click" || event.button !== "left") return undefined;
+					else if (event.y === 0) done(undefined);
+					else {
+						const row = event.y - 1 - gap.length;
+						if (row < 0 || row >= page()) return undefined;
+						done(listed[top + row]);
+					}
+					return { handled: true };
+				},
+				render(width: number) {
+					if (listed[at].status !== "running") confirmStop = false;
+					gap = tui.terminal.rows < 24 ? [] : [""];
+					const rows = page();
+					top = Math.max(at - rows + 1, Math.min(top, at));
+					const inner = width - 4;
+					const cut = (text: string, to: number) => stripTerminalSequences(truncateToWidth(text, Math.max(0, to), "…"));
+					const pad = (text: string, to: number) => text + " ".repeat(Math.max(0, to - visibleWidth(text)));
+					const names = Math.min(Math.max(...listed.map((job) => visibleWidth(jobName(job)))), Math.max(8, Math.floor(inner * 0.4)));
+					const ids = Math.max(...listed.map((job) => job.id.length));
+					const states = Math.max(...listed.map((job) => ending(job).length));
+					const lines = listed.slice(top, top + rows).map((job, i) => {
+						const selected = top + i === at;
+						const name = pad(cut(jobName(job), names), names);
+						const start = `${selected ? theme.fg("accent", "▸ ") : "  "}${dot(theme, job)} ${selected ? theme.bold(theme.fg("accent", name)) : theme.fg("toolTitle", name)}  ${theme.fg("dim", job.id.padEnd(ids))}  ${theme.fg(ending(job) === "failed" ? "error" : "muted", ending(job).padEnd(states))}`;
+						const eta = inner > 70 ? timeLeft([job]) : undefined;
+						const end = `${eta ? theme.fg("dim", `${eta}  `) : ""}${theme.fg("muted", elapsed(job))}`;
+						const room = inner - visibleWidth(start) - visibleWidth(end) - 4;
+						const line = pad(room > 12 && job.lastLine ? `${start}  ${theme.fg("muted", cut(job.lastLine, room))}` : start, inner - visibleWidth(end)) + end;
+						return selected ? theme.bg("selectedBg", line) : line;
+					});
+					const count = running().length;
+					const name = ` ${theme.bold(theme.fg("toolTitle", "Background jobs"))} `;
+					const total = count ? theme.fg("muted", ` ${count} running `) : "";
+					const keys = `enter open${listed[at].status === "running" ? " · x stop" : ""}`;
+					const heads = confirmStop
+						? [[name, theme.fg("warning", ` press x again to stop ${listed[at].id} `)], ["", theme.fg("warning", ` x again to stop ${listed[at].id} `)]]
+						: [[name + total, theme.fg("dim", ` ↑↓ move · ${keys} · esc close `)], [name + total, theme.fg("dim", ` ${keys} · esc close `)], [name + total, theme.fg("dim", ` ${keys} `)], [name, theme.fg("dim", ` ${keys} `)], [name, ""]];
+					return card(theme, width, heads, [...gap, ...lines, ...gap], rows < listed.length ? ` ${top + 1}–${top + rows} of ${listed.length} ` : "");
+				},
+			};
+		});
+
 	let viewerOpen = false;
 	const showJob = async (args: string, ctx: ExtensionContext) => {
 		if (!ctx.hasUI || viewerOpen) return;
@@ -951,6 +1053,7 @@ export default function (pi: ExtensionAPI) {
 		const wanted = trimmed ? normalizeJobId(trimmed) : "";
 		let job: Job | undefined = wanted ? jobs.get(wanted) : jobs.size === 1 ? [...jobs.values()][0] : undefined;
 		if (wanted && !job) return ctx.ui.notify(noJob(trimmed, "there's"), "warning");
+		let last: Job | undefined;
 		viewerOpen = true;
 		try {
 			while (true) {
@@ -958,18 +1061,13 @@ export default function (pi: ExtensionAPI) {
 					const all = [...jobs.values()].reverse();
 					// Running jobs first, then the latest finished ones
 					const listed = [...all.filter((other) => other.status === "running"), ...all.filter((other) => other.status !== "running").slice(0, MAX_LISTED_FINISHED)];
-					// Matched by position, since the elapsed time in a label changes while the list is open
-					// Ids and commands padded to one width, so the states and times line up
-					const idWidth = Math.max(...listed.map((other) => other.id.length));
-					const commandWidth = Math.max(...listed.map((other) => jobName(other).length));
-					const options = listed.map((other) => `${other.id.padEnd(idWidth)} ${jobName(other).padEnd(commandWidth)} · ${state(other)} · ${elapsed(other)}`);
-					job = listed[options.indexOf((await ctx.ui.select("Background jobs", options)) ?? "")];
+					job = await pickJob(listed, last, ctx);
 					if (!job) return;
 				}
+				last = job;
 				const shown = job;
 				viewing = shown;
 				redrawJobs();
-				const log = shown.log.replace(homedir(), "~");
 				const action = await ctx.ui.custom<"back" | "close">((tui, theme, _kb, done) => {
 					// null follows the bottom as new output arrives; a number pins the top visible line while scrolling
 					let scrollTop: number | null = null;
@@ -1017,49 +1115,46 @@ export default function (pi: ExtensionAPI) {
 								return tui.requestRender();
 							}
 						},
-						// Clicking the title row closes it again, like a click opened it from the jobs line
+						// Clicking its top line closes it again, like a click opened it from the jobs line
 						handleMouse: (event: TuiMouseEvent) => {
 							if (event.type === "wheel" && event.wheelDelta) {
 								scroll(event.wheelDelta);
 								return { handled: true };
 							}
-							if (event.type !== "click" || event.button !== "left" || event.y !== 1) return undefined;
+							if (event.type !== "click" || event.button !== "left" || event.y !== 0) return undefined;
 							done("close");
 							return { handled: true };
 						},
 						render(width: number) {
 							if (confirmKill && shown.status !== "running") confirmKill = false;
-							const color = shown.status === "running" ? "accent" : shown.status === "exited" && shown.exitCode === 0 ? "success" : "error";
-							const title = theme.fg(color, " ● ") + theme.fg("toolTitle", `${shown.id} ${jobName(shown)}`);
-							const status = theme.fg("muted", `${state(shown)} · ${elapsed(shown)} `);
-							const gap = Math.max(1, width - visibleWidth(title) - visibleWidth(status));
 							const lines = readLines();
 							const page = pageHeight();
 							const maxTop = Math.max(0, lines.length - page);
 							const top = scrollTop === null ? maxTop : Math.min(scrollTop, maxTop);
 							const slice = lines.slice(top, top + page);
-							const output = slice.length === 0 ? [theme.fg("dim", theme.italic("   no output yet"))] : slice.map((line) => `   ${cleanLine(line)}`);
-							const footer = confirmKill
-								? theme.fg("warning", ` press x again to kill ${shown.id}`)
-								: theme.fg(
-										"dim",
-										` ${[
-											maxTop > 0 ? `↑↓ ${top + 1}–${top + slice.length}/${lines.length}` : "",
-											shown.status === "running" ? "x kill" : "",
-											jobs.size > 1 ? "← list" : "",
-											"esc close",
-											log,
-										]
-											.filter(Boolean)
-											.join(" · ")}`,
-									);
-							return [
-								theme.fg("borderMuted", "─".repeat(width)),
-								title + " ".repeat(gap) + status,
-								...output,
-								footer,
-								theme.fg("borderMuted", "─".repeat(width)),
-							].map((line) => truncateToWidth(line, width));
+							const output = slice.length === 0 ? [theme.fg("dim", theme.italic("no output yet"))] : slice.map(cleanLine);
+							const title = (name: string) => ` ${dot(theme, shown)} ${theme.bold(theme.fg("toolTitle", name))} ${theme.fg("dim", ` ${shown.id} `)}`;
+							const how = ending(shown);
+							const status = (...more: (string | undefined)[]) => theme.fg("muted", ` ${[how === "failed" && shown.exitCode ? `failed · exit ${shown.exitCode}` : how, ...more].filter(Boolean).join(" · ")} `);
+							const name = title(jobName(shown));
+							const short = title(truncateToWidth(jobName(shown), 16, "…"));
+							const keys = [how === "running" && "x stop", jobs.size > 1 && "← jobs"].filter(Boolean).join(" · ");
+							const hint = (...parts: string[]) => theme.fg("dim", ` ${parts.filter(Boolean).join(" · ")} `);
+							const scrolls = maxTop > 0 ? "↑↓ scroll" : "";
+							const confirm = theme.fg("warning", ` press x again to stop ${shown.id} `);
+							const heads = confirmKill
+								? [[name, confirm], [short, confirm], ["", confirm]]
+								: [
+										[name + status(elapsed(shown), timeLeft([shown])), hint(scrolls, keys, "esc close")],
+										[name + status(elapsed(shown)), hint(keys, "esc close")],
+										[short + status(elapsed(shown)), hint(keys, "esc close")],
+										[short + status(), hint(keys, "esc")],
+										[short, hint(keys, "esc")],
+										[short, ""],
+									];
+							const gap = tui.terminal.rows < 24 ? [] : [""];
+							const command = theme.fg("muted", truncateToWidth(`$ ${shown.command.trim().replace(/\s*\n\s*/g, " ")}`, Math.max(1, width - 4), "…"));
+							return card(theme, width, heads, [...gap, command, ...gap, ...output, ...gap], maxTop > 0 ? ` ${top + 1}–${top + slice.length} of ${lines.length} ` : "");
 						},
 					};
 				});

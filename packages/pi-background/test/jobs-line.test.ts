@@ -77,13 +77,13 @@ test("clicking a job in the jobs line opens its output, and clicking the title c
 	pi.ui.widgets.get("background-jobs").handleMouse({ type: "click", button: "left", x: 2, y: 0 });
 	const viewer = await until(() => pi.ui.open?.component);
 	// The viewer reads the log file, which can lag behind the jobs line by a write
-	await until(() => plain(viewer.render(60))[2] === "   step 1");
-	assert.match(plain(viewer.render(60))[1], /^ ● bg1 job\.sh +running · \ds$/);
+	await until(() => plain(viewer.render(60))[4].startsWith("│ step 1 "));
+	assert.match(plain(viewer.render(60))[0], /^╭─ ● job\.sh {2}bg1 {2}running · \ds ─+ x stop · esc close ─╮$/);
 	// The jobs line leaves out the job while it's open
 	assert.deepEqual(pi.ui.widget("background-jobs"), []);
 
 	assert.equal(viewer.handleMouse({ type: "click", button: "left", x: 2, y: 2 }), undefined);
-	assert.deepEqual(viewer.handleMouse({ type: "click", button: "left", x: 2, y: 1 }), { handled: true });
+	assert.deepEqual(viewer.handleMouse({ type: "click", button: "left", x: 2, y: 0 }), { handled: true });
 	assert.equal(pi.ui.open, undefined);
 	await pi.dispose();
 });

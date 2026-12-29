@@ -120,7 +120,7 @@ function repository(folder: string): string | undefined {
 }
 
 /** Leaves out files that git tracks: a checkout or an edit changes those too, and they belong to the project. */
-export async function untracked(pi: ExtensionAPI, files: Found[]): Promise<Found[]> {
+export async function untracked<File extends Found>(pi: ExtensionAPI, files: File[]): Promise<File[]> {
 	const tracked = new Set<string>();
 	const tops = new Map(files.map((file) => [file, repository(dirname(file.path))]));
 	for (const top of new Set(tops.values())) {
