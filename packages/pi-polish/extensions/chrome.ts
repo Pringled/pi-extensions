@@ -1,5 +1,5 @@
 import { AssistantMessageComponent, CompactionSummaryMessageComponent, CustomEditor, type ExtensionAPI, keyText, ToolExecutionComponent, UserMessageComponent } from "@earendil-works/pi-coding-agent";
-import { currentTheme, drawInput, shimmer, strong } from "./look.ts";
+import { currentTheme, drawInput, type InputLine, shimmer, strong } from "./look.ts";
 import { compositeTuiLine, Container, Loader, Markdown, MouseRegion, Spacer, stripTerminalSequences, Text, TruncatedText, truncateToWidth, TuiAltScreen, visibleWidth } from "@earendil-works/pi-tui";
 
 const PROMPT = "❯";
@@ -145,7 +145,9 @@ export default function (pi: ExtensionAPI) {
 				if (!theme || !this.scrollToEndIndicatorRect) return pis;
 				const key = keyText("tui.altScreen.bottom");
 				const lines = screen.map((line) => stripTerminalSequences(line).trimEnd());
-				const row = lines.reduce((last, line, i) => (/^ *─{8,}$/.test(line) ? i : last), -1);
+				// Below the chat, which can have lines like it: the one above the input, or else a menu's or the one below the input
+				const rules = lines.flatMap((line, i) => (i > this.scrollToEndIndicatorRect.row && /^ *─{8,}$/.test(line) ? [i] : []));
+				const row = rules.find((i) => lines[i + 1]?.startsWith(PROMPT)) ?? rules.at(-1) ?? -1;
 				const room = (lines[row]?.length ?? 0) - 10;
 				const label = ["Jump to latest", "Latest"].map((text) => ` ${theme.fg("accent", "↓")} ${theme.fg("text", text)}${key && theme.fg("dim", ` · ${key}`)} `).find((text) => visibleWidth(text) <= room);
 				if (!label) return pis;
@@ -284,6 +286,7 @@ export default function (pi: ExtensionAPI) {
 	});
 	pi.on("session_start", async (_event, ctx) => {
 		if (!ctx.hasUI) return;
+		const { inputTop, inputBottom } = (pi.getSettings() as { polish?: { inputTop?: InputLine; inputBottom?: InputLine } }).polish ?? {};
 		// ❯ before the input: two columns of editor padding, with the marker drawn into the first content line
 		const previous = ctx.ui.getEditorComponent();
 		ctx.ui.setEditorComponent((tui, theme, keybindings) => {
@@ -293,7 +296,7 @@ export default function (pi: ExtensionAPI) {
 				// Set on every render because pi may apply its own editor padding setting after creation
 				editor.paddingX = 2;
 				const lines: string[] = render(width);
-				return drawInput(lines, ctx.ui.theme, String(editor.getText?.() ?? "").startsWith("!"), PROMPT);
+				return drawInput(lines, ctx.ui.theme, String(editor.getText?.() ?? "").startsWith("!"), PROMPT, inputTop, inputBottom);
 			};
 			return editor;
 		});
