@@ -1,3 +1,5 @@
+# The README's GIFs play the part between the prompt and Pi's reply at 2.5x, done after recording with C as the second the reply is done:
+# ffmpeg -i in.gif -filter_complex "setpts='if(lt(T,3),PTS,if(lt(T,C),3/TB+(PTS-3/TB)/2.5,PTS-(C-3)*0.6/TB))',fps=25,split[a][b];[a]palettegen[p];[b][p]paletteuse=dither=none" out.gif
 Output "assets/images/pi-background-dark.gif"
 
 Source "scripts/demo/style-dark.tape"
