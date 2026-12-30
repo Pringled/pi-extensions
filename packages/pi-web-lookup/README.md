@@ -13,17 +13,21 @@ pi install npm:pi-web-lookup
 
 ## Usage
 
-Give Pi a URL, or ask it to look something up, for example "what does GPT-5 cost per million tokens?", "find the paper that introduced LoRA" or "how do I configure hooks in Claude Code?". Pi fetches the pages and reads them.
+Give Pi a URL, or ask it to look something up, for example:
 
-- HTML becomes markdown with headings, lists, links, tables and code. Sites that serve markdown themselves (many docs sites do) send that instead.
-- Text and markdown come back as they are, JSON indented and a sitemap as a list of its pages. A file on GitHub comes back as its raw text.
-- A long page is cut, with the full text saved to a file Pi can read the rest from.
+- "what does GPT-5 cost per million tokens?"
+- "find the paper that introduced LoRA"
+- "how do I configure hooks in Claude Code?"
 
-## How it finds pages
+Web pages come back as markdown, and text, JSON and files on GitHub as they are. A long page is cut, with the full text saved to a file Pi can read the rest from.
 
-Most searches are for docs, pricing, papers and code on sites the model already knows. Many docs sites list their pages in `/llms.txt` or `/sitemap.xml`, so Pi fetches those first when it knows the site but not the page. Papers and facts come from Crossref, arXiv and Wikipedia, which need no key, and GitHub from the `gh` CLI, or its API when `gh` isn't installed.
+### What it can't do
 
-Unlike [pi-web-access](https://www.npmjs.com/package/pi-web-access) and other search extensions, this needs no API key (for example, for OpenAI, Brave, Exa or Tavily). You still need one of those for broad, open-ended questions (comparisons, news, blog posts), and sites that require JavaScript or a login won't work, but for day-to-day lookups this covers most of it.
+It covers most day-to-day lookups, but not broad, open-ended questions such as comparisons, news and blog posts. For those you need a search extension with an API key, such as [pi-web-access](https://www.npmjs.com/package/pi-web-access). Sites that require JavaScript or a login don't work either.
+
+## How it works
+
+Most searches are for docs, pricing, papers and code on sites the model already knows. When Pi knows the site but not the page, it looks at the site's own list of pages first (`/llms.txt` or `/sitemap.xml`). Papers and facts come from Crossref, arXiv and Wikipedia, and code from GitHub, none of which need a key.
 
 ## License
 

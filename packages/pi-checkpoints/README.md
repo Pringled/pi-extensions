@@ -13,16 +13,14 @@ pi install npm:pi-checkpoints
 
 ## Usage
 
-- `/tree` and pick an earlier message: Pi asks whether to restore the files it changed since then. Pick a later message again, even on a branch you left, and they come back, so this works as both undo and redo.
+- `/tree` and pick an earlier message: Pi asks whether to restore the files it changed since then. Pick a later message again and they come back, so this works as both undo and redo.
 - `/fork` from an earlier message does the same before it starts the new session.
-
-## How it works
-
-Before Pi first edits or writes a file in a run, the file's content is saved, and again once the run is done. Each saved version is kept once under `~/.pi/agent/checkpoints`, and the session keeps track of which files each run changed. Undoing a new file also removes the folders Pi made for it, as long as they're empty.
 
 Only changes made with Pi's `edit` and `write` tools are tracked; changes made by shell commands aren't.
 
-If you changed one of these files yourself after Pi edited it, by hand or with a shell command, the dialog marks it, because restoring would discard your change:
+### Files you changed yourself
+
+If you changed one of these files after Pi edited it, the dialog marks it, because restoring would discard your change:
 
 ```
 Restore 2 files?
@@ -32,6 +30,10 @@ Put these back to how they were at this point:
 ```
 
 Choose No to keep your files as they are; the conversation still moves to the point you picked.
+
+## How it works
+
+Before Pi first edits a file in a run, its content is saved, and again once the run is done. The saved versions are kept in `~/.pi/agent/checkpoints`.
 
 ## License
 

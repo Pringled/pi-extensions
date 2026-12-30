@@ -13,15 +13,17 @@ pi install npm:pi-tasklist
 
 ## Usage
 
-Give Pi a task with several parts, such as "add rate limiting, request logging and a health check endpoint", and it writes the list before it starts. Updates stay out of the chat (`ctrl+o` shows them).
+Give Pi a task with several parts, such as "add rate limiting, request logging and a health check endpoint", and it writes the list before it starts.
 
-- The list shows what's in progress and the next few items. Click `▾` to fold it into one line, the count to see what's done, and "N more" for the rest.
-- The list goes away once everything is done and Pi has replied, or when you move on to something else. While a goal is set, it stays as the record of what was tried.
-- Click `Tasks`, run `/tasks` or press `alt+t` for a card with the whole list, what each finished item showed (such as a score), and the goal if [pi-goal-loop](../pi-goal-loop) has one set. `esc` closes it.
+- The list shows what's in progress and the next few items. Click `▾` to fold it into one line.
+- Click `Tasks`, run `/tasks` or press `alt+t` for a card with the whole list and what each finished item showed, such as a score. `esc` closes it.
+- The list goes away once everything is done, or when you move on to something else.
 
-## How it keeps track
+With [pi-goal-loop](../pi-goal-loop), the card shows the goal too, and the list stays while the goal is set, as the record of what was tried.
 
-While items are open, Pi sees the current list on every request, with the results and a reminder to update it as soon as an item is done and before its final answer, so it doesn't lose its place after compaction. After the first list, Pi changes single items by number rather than sending the whole list again, so a long list stays cheap, and a list left untouched for two prompts is cleared. This keeps the list up to date in long sessions that compact often, and it keeps Pi focused on what's left to do.
+## How it works
+
+While items are open, Pi sees the current list on every request, with a reminder to update it as soon as an item is done. That's how it keeps its place after compaction. Pi changes single items rather than sending the whole list again, so a long list stays cheap.
 
 ## License
 

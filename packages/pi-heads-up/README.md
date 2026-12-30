@@ -21,15 +21,23 @@ When there's something worth knowing, a note shows under Pi's reply:
 
 Quick questions don't get a second look, only tasks where Pi used a few tools.
 
-To have Pi act on the note itself, for example during a long run you're not watching, set this in Pi's `settings.json`. Pi gets the note as a message instead, and its answer to it gets no second look.
+## Settings
+
+By default the note is only for you. To have Pi act on it, for example during a long run you're not watching, add this to `~/.pi/agent/settings.json`:
 
 ```json
-{ "headsUp": { "send": true } }
+{
+  "headsUp": {
+    "send": true
+  }
+}
 ```
+
+Pi then gets the note as a message. Its answer to it gets no second look.
 
 ## How it works
 
-The second look reuses Pi's model and prompt cache, so it's quick and cheap. It's told to leave out anything Pi's reply already says and anything minor.
+The second look reuses Pi's model and prompt cache, so it's quick and cheap. It leaves out anything minor and anything Pi's reply already says.
 
 ## License
 

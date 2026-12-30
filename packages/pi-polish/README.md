@@ -11,28 +11,61 @@ A calm, clean look for [Pi](https://pi.dev) that follows your theme: folded tool
 pi install npm:pi-polish
 ```
 
-## Features
+## What it changes
 
-- Shell commands, file reads, searches, web fetches, MCP calls and [pi-background](../pi-background) jobs in a row fold into one line, such as `Ran 3 shell commands, read 2 files, started 1 background job`. Click a row (or press `ctrl+o` for all of them) to see each command and its output.
-- Edits show as diffs in a green and red that suit your terminal's background, and new files as plain code, both with syntax highlighting. Each change is shown under the function it's in, and long ones are shortened; click one to see all of it.
-- A red dot marks tool calls that failed. Click `2 failed` to open only those.
-- A status line in your theme's accent color shows what Pi is doing, the time and the tokens so far, and after 30 seconds or more, a dim line says how long it worked and when it was done. `ctrl+o` shows the times of shorter runs and of tool calls too.
-- `❯` marks your messages and the input, and `●` marks Pi's replies.
-- Pi starts with a small header that shows the folder, Pi's version and the main keys.
-- Tables in Pi's replies get a muted rounded grid with numbers aligned right, and headings and code blocks lose their markdown symbols, so they're easier to read.
+**Tool calls**
+
+- Shell commands, file reads, searches, web fetches and MCP calls in a row fold into one line, such as `Ran 3 shell commands, read 2 files`. [pi-background](../pi-background) jobs fold in too.
+- Click a row to see each command and its output, or press `ctrl+o` to open everything.
+- A red dot marks calls that failed. Click `2 failed` to open only those.
+
+**Edits**
+
+- Edits show as diffs in a green and red that suit your terminal's background, and new files as plain code, both with syntax highlighting.
+- Each change is shown under the function it's in. Long ones are shortened; click one to see all of it.
 - Pi is asked to change files with its edit and write tools rather than `sed -i`, so changes show as diffs.
+
+**Replies**
+
+- `❯` marks your messages and the input, and `●` marks Pi's replies.
+- Tables get a muted rounded grid with numbers aligned right, and headings and code blocks lose their markdown symbols.
+
+**Status**
+
+- A line in your theme's accent color shows what Pi is doing, the time and the tokens so far.
+- After 30 seconds or more, a dim line says how long Pi worked and when it was done.
+- Pi starts with a small header that shows the folder, Pi's version and the main keys.
 
 ## Settings
 
-The code in edits uses VS Code's default colors. Pick another theme in `~/.pi/agent/settings.json`, for example `"polish": { "codeTheme": "nord" }`. You can use any of [Shiki's themes](https://shiki.style/themes), such as `dracula`, `catppuccin-mocha`, `gruvbox-dark-medium` or `tokyo-night`, or the path of a VS Code theme's `.json` file.
-
-The lines above and below the input can be changed too. `solid` is Pi's own line, so this brings back both:
+Settings go under `polish` in `~/.pi/agent/settings.json`. All of them are optional, and `/reload` applies a change. For example:
 
 ```json
-{ "polish": { "inputTop": "solid", "inputBottom": "solid" } }
+{
+  "polish": {
+    "inputTop": "solid",
+    "inputBottom": "solid",
+    "codeTheme": "nord"
+  }
+}
 ```
 
-Each can be `fade`, `solid` or `none`. By default the top one is `fade` and the bottom one is `none`.
+### Input lines
+
+`inputTop` and `inputBottom` set the lines above and below the input. Set both to `solid` to get Pi's own look back.
+
+| Value | What it shows |
+| --- | --- |
+| `fade` (default for `inputTop`) | A line in your theme's accent color that fades out |
+| `solid` | Pi's own line, in the color of the thinking level |
+| `none` (default for `inputBottom`) | No line |
+
+### Code theme
+
+`codeTheme` sets the colors of the code in edits and new files. The default is VS Code's dark or light theme, whichever suits your terminal. It can be:
+
+- one of [Shiki's themes](https://shiki.style/themes), such as `dracula`, `catppuccin-mocha`, `gruvbox-dark-medium` or `tokyo-night`
+- the path of a VS Code theme's `.json` file
 
 ## Compatibility
 
