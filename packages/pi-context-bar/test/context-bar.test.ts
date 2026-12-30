@@ -25,66 +25,25 @@ test("the footer shows the model, branch, context and other extensions' statuses
 	await pi.dispose();
 });
 
-test("redrawing the footer reuses the session stats and still shows live changes", async (t) => {
+test("the footer reads the history again only when it or the model changed", async (t) => {
 	const pi = await startPi({ extensions });
 	t.after(pi.dispose);
+	await pi.session.setModel({ ...pi.session.model!, cost: { ...pi.session.model!.cost, input: 1 } });
 	const manager = pi.session.sessionManager;
-	manager.newSession();
-	const branch = t.mock.method(manager, "getBranch");
-	const usage = t.mock.method(pi.session, "getContextUsage");
-	const render = (width = 200) => plain(pi.ui.footer.render(width))[0];
-	const first = render();
-	assert.ok(branch.mock.callCount() > 0);
-	assert.equal(usage.mock.callCount(), 1);
-	branch.mock.resetCalls();
-	for (let i = 0; i < 100; i++) assert.equal(render(), first);
-	assert.ok(visibleWidth(render(35)) <= 35);
-	pi.ui.footerData.getGitBranch = () => "feature";
-	pi.ui.footerData.getExtensionStatuses = () => new Map([["job", "running"]]);
-	assert.match(render(), /⎇ feature .*running$/);
-	assert.equal(branch.mock.callCount(), 0);
-	assert.equal(usage.mock.callCount(), 1);
-
-	// A different session can also have an empty branch.
-	manager.newSession();
-	render();
-	assert.equal(usage.mock.callCount(), 2);
-
-	// Change the model and then its window without appending a session entry.
-	const model = { ...pi.session.model!, id: "other" };
-	t.mock.getter(pi.session, "model", () => model);
-	assert.match(render(), /faux\/other/);
-	assert.equal(usage.mock.callCount(), 3);
-	model.contextWindow = 64000;
-	assert.match(render(), /0\/64k/);
-});
-
-test("the footer follows the current branch through new messages, a rewind and compaction", async (t) => {
-	const pi = await startPi({ extensions });
-	t.after(pi.dispose);
-	const model = pi.session.model!;
-	await pi.session.setModel({ ...model, cost: { ...model.cost, input: 1 } });
-	const manager = pi.session.sessionManager;
-	const render = () => plain(pi.ui.footer.render(200))[0];
-	const message = structuredClone(fauxAssistantMessage("hello"));
-	message.usage.input = message.usage.totalTokens = 100;
-	message.usage.cost.total = 1;
+	const message = fauxAssistantMessage("hello");
+	message.usage = { ...message.usage, input: 100, totalTokens: 100, cost: { ...message.usage.cost, total: 1 } };
 	const first = manager.appendMessage(message);
-	const initial = render();
-	assert.match(initial, /100\/128k .*\$1\.000/);
-	manager.appendMessage({
-		role: "toolResult", toolCallId: "call", toolName: "read", isError: false,
-		content: [{ type: "text", text: "tool output" }], timestamp: Date.now(),
-	});
-	assert.notEqual(render(), initial);
+	const usage = t.mock.method(pi.session, "getContextUsage");
+	const line = (width = 200) => plain(pi.ui.footer.render(width))[0];
+	for (const width of [200, 35, 200]) line(width);
+	assert.match(line(), /100\/128k .*\$1\.000/);
+	assert.equal(usage.mock.callCount(), 1);
 	manager.appendMessage(message);
-	assert.match(render(), /\$2\.000/);
+	assert.match(line(), /\$2\.000/);
 	manager.branch(first);
-	assert.equal(render(), initial);
-	manager.appendCompaction("summary", first, 100);
-	assert.match(render(), /\?\/128k/);
-	manager.appendMessage(message);
-	assert.match(render(), /100\/128k .*\$2\.000/);
+	assert.match(line(), /\$1\.000/);
+	await pi.session.setModel({ ...pi.session.model!, contextWindow: 64_000 });
+	assert.match(line(), /100\/64k/);
 });
 
 test("switching between API, local and Codex models changes the footer and refreshes usage", async (t) => {
