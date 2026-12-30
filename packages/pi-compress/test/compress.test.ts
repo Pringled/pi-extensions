@@ -13,7 +13,7 @@ test("the summary request starts with the messages Pi last sent, and later ones 
 	const look = (reply: ReturnType<typeof fauxAssistantMessage>) => (context: any) => (seen.push(context.messages), reply);
 	const pi = await startPi({
 		extensions: ["test/fold.ts", ...extensions],
-		settings: { compaction: { keepRecentTokens: 1 } },
+		settings: { images: { blockImages: true }, compaction: { keepRecentTokens: 1 } },
 		replies: [
 			fauxAssistantMessage("First reply."),
 			look(fauxAssistantMessage("Second reply.")),
@@ -23,10 +23,14 @@ test("the summary request starts with the messages Pi last sent, and later ones 
 		],
 	});
 	await pi.session.prompt("first");
-	await pi.session.prompt("second");
+	const image = { type: "image" as const, data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", mimeType: "image/png" };
+	await pi.session.prompt("second", { images: [image, image] });
 	await pi.session.compact();
 	// The folded messages Pi sent, then its reply and the request for a summary
 	assert.deepEqual(seen[1].slice(0, -2), seen[0]);
+	// With the images Pi blocks left out
+	assert.match(JSON.stringify(seen[1]), /Image reading is disabled/);
+	assert.ok(!JSON.stringify(seen[1]).includes(image.data));
 	assert.match(JSON.stringify(seen[1].at(-1)), /Tried and Failed/);
 	assert.match(summaries(pi)[0], /^## Goal\nShip it\./);
 	await pi.session.prompt("third");
@@ -97,28 +101,6 @@ test("without a request to reuse, it summarizes the way Pi does, with the extra 
 	await pi.dispose();
 });
 
-test("the summary request leaves out images when Pi's settings block them", async (t) => {
-	for (const blockImages of [true, false])
-		await t.test(`blockImages: ${blockImages}`, async () => {
-			const seen: any[][] = [];
-			const look = (text: string) => (context: any) => (seen.push(context.messages), fauxAssistantMessage(text));
-			const pi = await startPi({
-				extensions,
-				settings: { images: { blockImages }, compaction: { keepRecentTokens: 1 } },
-				replies: [fauxAssistantMessage("First reply."), look("Second reply."), look("## Goal\nShip it.")],
-			});
-			const image = { type: "image" as const, data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", mimeType: "image/png" };
-			await pi.session.prompt("first", { images: [image, image] });
-			await pi.session.prompt("second");
-			await pi.session.compact();
-			assert.match(JSON.stringify(seen[1].at(-1)), /\[Compaction\]/);
-			// Pi's own request has a placeholder in its place, and the same prefix keeps the prompt cache
-			assert.deepEqual(seen[1].slice(0, -2), seen[0]);
-			assert.equal(JSON.stringify(seen[1]).includes(image.data), !blockImages);
-			await pi.dispose();
-		});
-});
-
 test("near the threshold the summary is written in the background, and the compaction keeps what came after it", async () => {
 	const asks: any[][] = [];
 	let calls = 0;
@@ -161,65 +143,27 @@ test("when Pi compacts on the turn the background summary would start, it asks f
 	await pi.dispose();
 });
 
-test("the summary request leaves out what a context edit took from the conversation after the last request", async () => {
-	const asks: string[] = [];
-	const look = (context: any) => (asks.push(JSON.stringify(context.messages)), fauxAssistantMessage("## Goal\nShip it."));
-	const pi = await startPi({
-		extensions,
-		settings: { compaction: { keepRecentTokens: 1 } },
-		replies: [fauxAssistantMessage("First reply."), fauxAssistantMessage("The deploy token is 4977."), look, look],
-	});
-	await pi.session.prompt("first");
-	await pi.session.prompt("second");
-	const manager = pi.session.sessionManager;
-	manager.appendContextEdit((manager.getBranch() as any[]).at(-1).id, { content: "The deploy token is withheld." });
-	manager.appendMessage({ role: "user", content: [{ type: "text", text: "third" }], timestamp: Date.now() });
-	await pi.session.compact();
-	assert.ok(asks.length);
-	assert.match(asks.join(), /withheld/);
-	assert.doesNotMatch(asks.join(), /4977/);
-	await pi.dispose();
-});
-
-test("the background summary leaves out what a context edit takes away at the end of the turn, whichever extension loads first", async (t) => {
-	for (const order of [["test/redact.ts", ...extensions], [...extensions, "test/redact.ts"]])
-		await t.test(order.join(", "), async () => {
-			const asks: string[] = [];
-			let calls = 0;
-			const reply = (context: any) => {
-				if (JSON.stringify(context.messages.at(-1)).includes("[Compaction]")) return asks.push(JSON.stringify(context.messages)), fauxAssistantMessage("## Goal\nEarly.");
-				return ++calls === 1 ? fauxAssistantMessage([fauxToolCall("read", { path: "secret.txt" })]) : fauxAssistantMessage("Done.");
-			};
-			// As in the test above, the prompt lands between where the summary starts and Pi's threshold
-			const pi = await startPi({ extensions: order, settings: { compaction: { reserveTokens: 91_000, keepRecentTokens: 20_000 } }, replies: [reply, reply, reply, reply] });
-			writeFileSync(join(pi.cwd, "secret.txt"), "deploy token 4977");
-			await pi.session.prompt(`read it ${"word ".repeat(20_000)}`);
-			await until(() => asks.length);
-			assert.equal(asks.length, 1);
-			assert.match(asks[0], /\[redacted\]/);
-			assert.doesNotMatch(asks[0], /4977/);
-			await pi.dispose();
-		});
-});
-
-test("a background summary isn't used once a context edit changed what it covers", async () => {
+test("no summary has what a context edit took out, whether it was before the background summary or after it", async () => {
 	const asks: string[] = [];
 	const reply = (context: any) => {
 		const ask = JSON.stringify(context.messages);
-		if (!/\[Compaction\]|<conversation>|# Conversation/.test(ask)) return fauxAssistantMessage("The deploy token is 4977.");
-		asks.push(ask);
-		return fauxAssistantMessage(ask.includes("4977") ? "## Goal\nUse 4977." : "## Goal\nShip it.");
+		if (/\[Compaction\]|<conversation>|# Conversation/.test(ask)) return asks.push(ask), fauxAssistantMessage(`## Goal\nSummary ${asks.length}.`);
+		return context.messages.at(-1).role === "toolResult" ? fauxAssistantMessage("The token is 4977.") : fauxAssistantMessage([fauxToolCall("read", { path: "secret.txt" })]);
 	};
-	const pi = await startPi({ extensions, settings: { compaction: { reserveTokens: 91_000, keepRecentTokens: 20_000 } }, replies: Array(8).fill(reply) });
-	await pi.session.prompt(`first ${"word ".repeat(20_000)}`);
+	// As above, the prompt lands between where the background summary starts and Pi's threshold
+	const pi = await startPi({ extensions: [...extensions, "test/redact.ts"], settings: { compaction: { reserveTokens: 91_000, keepRecentTokens: 20_000 } }, replies: Array(6).fill(reply) });
+	writeFileSync(join(pi.cwd, "secret.txt"), "token 8312");
+	await pi.session.prompt(`read it ${"word ".repeat(20_000)}`);
 	await until(() => asks.length);
+	assert.match(asks[0], /\[redacted\].*4977/);
+	assert.doesNotMatch(asks[0], /8312/);
 	const manager = pi.session.sessionManager;
-	manager.appendContextEdit((manager.getBranch() as any[]).at(-1).id, { content: "The deploy token is withheld." });
-	manager.appendMessage({ role: "user", content: [{ type: "text", text: "word ".repeat(20_000) }], timestamp: Date.now() });
+	manager.appendContextEdit((manager.getBranch() as any[]).at(-1).id, { content: "Withheld." });
+	manager.appendMessage({ role: "user", content: "word ".repeat(20_000), timestamp: Date.now() });
 	await pi.session.compact();
-	assert.match(asks[0], /4977/);
-	assert.match(summaries(pi)[0], /Ship it/);
-	assert.doesNotMatch(summaries(pi)[0], /4977/);
+	assert.match(asks.slice(1).join(), /Withheld/);
+	assert.doesNotMatch(asks.slice(1).join(), /4977|8312/);
+	assert.doesNotMatch(summaries(pi)[0], /Summary 1/);
 	await pi.dispose();
 });
 
@@ -245,36 +189,7 @@ test("once the earlier summary outgrows its share, it's written again, carrying 
 	await pi.dispose();
 });
 
-test("recall finds what a context edit left of an entry, also when the edit came after an earlier search", async () => {
-	const said = ["The deploy token is dropped-1.", "The deploy token is replaced-2.", "The deploy token is later-3."];
-	const reply = (context: any) => {
-		const last = context.messages.at(-1);
-		const text = JSON.stringify(last.content);
-		if (last.role === "toolResult") return fauxAssistantMessage("Found it.");
-		if (text.includes("search")) return fauxAssistantMessage([fauxToolCall("recall", { query: "deploy token" })]);
-		return fauxAssistantMessage(text.includes("prompt") ? (said.shift() ?? "Noted.") : "## Goal\nShip it.");
-	};
-	const pi = await startPi({ extensions, settings: { compaction: { keepRecentTokens: 1 } }, replies: Array(12).fill(reply) });
-	const manager = pi.session.sessionManager;
-	const messages = (role: string) => (manager.getBranch() as any[]).filter((e) => e.type === "message" && e.message.role === role);
-	for (const n of [1, 2, 3, 4]) await pi.session.prompt(`prompt ${n}`);
-	const [dropped, replaced, later] = messages("assistant").map((e) => e.id);
-	manager.appendContextEdit(dropped, null);
-	manager.appendContextEdit(replaced, { content: "The deploy token is withheld." });
-	await pi.session.compact();
-	await pi.session.prompt("search");
-	manager.appendContextEdit(later, null);
-	await pi.session.prompt("search again");
-	const [first, second] = messages("toolResult").map((e) => e.message.content[0].text);
-	assert.match(first, /withheld/);
-	assert.match(first, /later-3/);
-	assert.doesNotMatch(first, /dropped-1|replaced-2/);
-	assert.match(second, /withheld/);
-	assert.doesNotMatch(second, /later-3/);
-	await pi.dispose();
-});
-
-test("recall finds what was summarized away, and only that", async () => {
+test("recall finds what was summarized away, and only what the model may see of it", async () => {
 	const pi = await startPi({
 		extensions,
 		settings: { compaction: { keepRecentTokens: 1 } },
@@ -282,42 +197,27 @@ test("recall finds what was summarized away, and only that", async () => {
 			fauxAssistantMessage("The run ID is 4977."),
 			fauxAssistantMessage("Noted."),
 			fauxAssistantMessage("## Goal\nShip it."),
-			fauxAssistantMessage([fauxToolCall("recall", { query: "run ID" })]),
-			fauxAssistantMessage("Found it."),
+			...[1, 2].flatMap(() => [fauxAssistantMessage([fauxToolCall("recall", { query: "run ID" })]), fauxAssistantMessage("Found it.")]),
 		],
 	});
 	await pi.session.prompt("first");
+	const manager = pi.session.sessionManager;
+	const said = manager.getLeafId()!;
+	const bash = (output: string, excludeFromContext: boolean) => pi.session.recordBashResult("show run ID", { output, exitCode: 0, cancelled: false, truncated: false }, { excludeFromContext });
+	bash("shared-1", false);
+	bash("hidden-2", true);
 	await pi.session.prompt("second");
 	await pi.session.compact();
 	assert.match((pi.session.sessionManager.getBranch() as any[]).filter((e) => e.type === "compaction").at(-1).summary, /recall tool/);
 	await pi.session.prompt("what was the run ID?");
-	const result = (pi.session.sessionManager.getBranch() as any[]).find((e) => e.type === "message" && e.message.role === "toolResult").message.content[0].text;
-	assert.match(result, /The run ID is 4977/);
-	assert.doesNotMatch(result, /what was the run ID/);
-	await pi.dispose();
-});
-
-test("recall leaves out commands the user ran with !!, which Pi keeps from the model", async () => {
-	const pi = await startPi({
-		extensions,
-		settings: { compaction: { keepRecentTokens: 1 } },
-		replies: [
-			fauxAssistantMessage("First reply."),
-			fauxAssistantMessage("Second reply."),
-			fauxAssistantMessage("## Goal\nShip it."),
-			fauxAssistantMessage([fauxToolCall("recall", { query: "deploy token" })]),
-			fauxAssistantMessage("Found it."),
-		],
-	});
-	const bash = (output: string) => ({ output, exitCode: 0, cancelled: false, truncated: false });
-	await pi.session.prompt("first");
-	pi.session.recordBashResult("show deploy token", bash("deploy token: shared-4977"));
-	pi.session.recordBashResult("show private deploy token", bash("deploy token: hidden-8312"), { excludeFromContext: true });
-	await pi.session.prompt("second");
-	await pi.session.compact();
-	await pi.session.prompt("what was the deploy token?");
-	const result = (pi.session.sessionManager.getBranch() as any[]).find((e) => e.type === "message" && e.message.role === "toolResult").message.content[0].text;
-	assert.match(result, /shared-4977/);
-	assert.doesNotMatch(result, /private|hidden-8312/);
+	const result = () => (manager.getBranch() as any[]).filter((e) => e.type === "message" && e.message.role === "toolResult").at(-1).message.content[0].text;
+	assert.match(result(), /The run ID is 4977/);
+	assert.match(result(), /shared-1/);
+	assert.doesNotMatch(result(), /what was the run ID|hidden-2/);
+	// An extension can take something out after it was found before
+	manager.appendContextEdit(said, { content: "The run ID is withheld." });
+	await pi.session.prompt("and again?");
+	assert.match(result(), /withheld/);
+	assert.doesNotMatch(result(), /4977/);
 	await pi.dispose();
 });

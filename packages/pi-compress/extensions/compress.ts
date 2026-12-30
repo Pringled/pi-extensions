@@ -61,8 +61,8 @@ const KEEP_SHARE = 0.05;
 
 export default function (pi: ExtensionAPI) {
 	// The messages Pi last sent and those added since, so the summary request starts with the same prefix and reads it
-	// from the prompt cache instead of processing the whole conversation again. They're out of date once there's a context
-	// edit after `edit`, the latest one they have, since what it took out must not be sent again
+	// from the prompt cache instead of processing the whole conversation again. They're no use
+	// once there's a context edit after `edit`, the latest one they have, since they still hold what it took out
 	let sent: { model: string; messages: AgentMessage[]; edit?: string } | undefined;
 	// A summary written in the background once the context nears the threshold, so the compaction needn't wait for one.
 	// It covers the conversation up to `upTo`, and what came after is kept as it is
@@ -86,12 +86,12 @@ export default function (pi: ExtensionAPI) {
 		sent?.messages.push(event.message);
 	});
 
-	// The text of an entry, as the model saw it, so nothing for a command run with !!, which Pi keeps from the model
-	const entryText = (e: any) => {
+	// The text of an entry, as Pi sends it to the model: without commands run with !! and what an extension took out with a context edit
+	const entryText = (e: any, edit: any) => {
 		const m = e.type === "message" ? e.message : e.type === "custom_message" ? e : undefined;
-		if (!m) return "";
-		if (m.role === "bashExecution") return m.excludeFromContext ? "" : `$ ${m.command}\n${m.output ?? ""}`;
-		const c = m.content;
+		if (!m || m.excludeFromContext || edit?.replacement === null) return "";
+		if (m.role === "bashExecution") return `$ ${m.command}\n${m.output ?? ""}`;
+		const c = (edit?.replacement ?? m).content;
 		const text = typeof c === "string" ? c : (c ?? []).map((p: any) => (p.type === "text" ? p.text : p.type === "toolCall" ? `${p.name} ${JSON.stringify(p.arguments)}` : "")).join("\n");
 		return `[${m.role === "toolResult" ? `${m.toolName} result` : m.role ?? m.customType}] ${text}`;
 	};
@@ -113,15 +113,14 @@ export default function (pi: ExtensionAPI) {
 			const end = kept ? branch.findIndex((e) => e.id === kept) : -1;
 			// Overlapping pieces of each entry, so the hit shows the part that matched
 			shimmer ??= loadShimmer(new URL("../shimmer/", import.meta.url));
-			// The latest context edit of each entry, so a hit has what Pi sends for it instead of what an extension took out
+			// The latest edit of each entry
 			const edits = new Map(branch.filter((e) => e.type === "context_edit").map((e) => [e.targetId, e]));
 			const chunks = branch.slice(0, Math.max(end, 0)).flatMap((e, i) => {
 				const edit = edits.get(e.id);
 				const key = edit?.id ?? e.id;
 				let pieces = encoded.get(key);
 				if (!pieces) {
-					const left = edit?.replacement;
-					const text = left === null ? "" : entryText(e.type === "message" ? { ...e, message: { ...e.message, ...left } } : { ...e, ...left });
+					const text = entryText(e, edit);
 					pieces = [];
 					for (let at = 0; at < text.length; at += CHUNK) {
 						const piece = (at ? "…" : "") + text.slice(at, at + CHUNK + 200);
@@ -169,16 +168,14 @@ export default function (pi: ExtensionAPI) {
 		return [...lines].join("\n");
 	};
 
-	// With the images.blockImages setting on, Pi puts this text in place of the images in its requests, so doing the same
-	// sends none and still reads the conversation from the prompt cache
-	const NO_IMAGE = "Image reading is disabled.";
-	const blockImages = (messages: Message[]) => {
+	// What Pi sends in place of images with its images.blockImages setting, once for several in a row
+	const BLOCKED = "Image reading is disabled.";
+	const withoutBlocked = (messages: Message[]) => {
 		if (!pi.getSettings().images?.blockImages) return messages;
-		return messages.map((m) => {
-			if ((m.role !== "user" && m.role !== "toolResult") || typeof m.content === "string" || !m.content.some((part) => part.type === "image")) return m;
-			const content = m.content.map((part) => (part.type === "image" ? { type: "text" as const, text: NO_IMAGE } : part));
-			const repeats = (i: number) => [content[i], content[i - 1]].every((part) => part?.type === "text" && part.text === NO_IMAGE);
-			return { ...m, content: content.filter((_, i) => !repeats(i)) };
+		return messages.map((m): any => {
+			if (typeof m.content === "string") return m;
+			const content: any[] = m.content.map((part) => (part.type === "image" ? { type: "text", text: BLOCKED } : part));
+			return { ...m, content: content.filter((part, i) => part.text !== BLOCKED || content[i - 1]?.text !== BLOCKED) };
 		});
 	};
 
@@ -188,7 +185,7 @@ export default function (pi: ExtensionAPI) {
 		const ask: AgentMessage = { role: "user", content: [{ type: "text", text: `${kept ? ASK_NEW : earlier ? ASK_REWRITE(rules(earlier)) : ASK_ALL}\n${instructions}` }], timestamp: Date.now() };
 		const level = pi.getThinkingLevel();
 		const reply = await ctx.modelRegistry
-			.streamSimple(ctx.model, normalizeContext({ messages: blockImages(convertToLlm([...messages, ask])) }), {
+			.streamSimple(ctx.model, normalizeContext({ messages: withoutBlocked(convertToLlm([...messages, ask])) }), {
 				// The session's thinking level, because changing it would miss the prompt cache
 				reasoning: ctx.model.reasoning && level !== "off" ? level : undefined,
 				sessionId: ctx.sessionManager.getSessionId(),
@@ -237,8 +234,7 @@ export default function (pi: ExtensionAPI) {
 			if (!r && early === started) early = undefined;
 		});
 	};
-	// Pi applies the context edits of a turn after every turn_end handler has run, so it waits for what comes next: another
-	// turn or the end of the run
+	// Not at turn_end, since Pi applies a turn's context edits only after that
 	pi.on("turn_start", async (event, ctx) => {
 		if (event.turnIndex > 0) await summarizeEarly(ctx);
 	});
@@ -253,8 +249,7 @@ export default function (pi: ExtensionAPI) {
 		const at = branch.findIndex((e) => e.type === "message" && e.message.role === upTo.role && e.message.timestamp === upTo.timestamp);
 		if (at < 0) return;
 		// It still has what a later context edit took out of the part it covers
-		const covered = new Set(branch.slice(0, at + 1).map((e) => e.id));
-		if (branch.slice(at + 1).some((e) => e.type === "context_edit" && covered.has(e.targetId))) return;
+		if (branch.slice(at + 1).some((e) => e.type === "context_edit" && branch.findIndex(({ id }) => id === e.targetId) <= at)) return;
 		const after = branch.slice(at + 1).filter((e) => e.type === "message" || e.type === "custom_message");
 		// With nothing after it, it covers all of the conversation, as a summary written now would, so Pi's own cut applies
 		const kept = after.length ? after.find((e) => e.type === "custom_message" || e.message.role !== "toolResult")?.id : event.preparation.firstKeptEntryId;
