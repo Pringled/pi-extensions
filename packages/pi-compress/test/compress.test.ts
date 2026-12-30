@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { test } from "node:test";
-import { fauxAssistantMessage, fauxToolCall, startPi } from "../../../test/harness.mts";
+import { fauxAssistantMessage, fauxToolCall, startPi, until } from "../../../test/harness.mts";
 
 const extensions = ["packages/pi-compress/extensions/compress.ts"];
 
@@ -11,7 +13,7 @@ test("the summary request starts with the messages Pi last sent, and later ones 
 	const look = (reply: ReturnType<typeof fauxAssistantMessage>) => (context: any) => (seen.push(context.messages), reply);
 	const pi = await startPi({
 		extensions: ["test/fold.ts", ...extensions],
-		settings: { compaction: { keepRecentTokens: 1 } },
+		settings: { images: { blockImages: true }, compaction: { keepRecentTokens: 1 } },
 		replies: [
 			fauxAssistantMessage("First reply."),
 			look(fauxAssistantMessage("Second reply.")),
@@ -21,10 +23,14 @@ test("the summary request starts with the messages Pi last sent, and later ones 
 		],
 	});
 	await pi.session.prompt("first");
-	await pi.session.prompt("second");
+	const image = { type: "image" as const, data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", mimeType: "image/png" };
+	await pi.session.prompt("second", { images: [image, image] });
 	await pi.session.compact();
 	// The folded messages Pi sent, then its reply and the request for a summary
 	assert.deepEqual(seen[1].slice(0, -2), seen[0]);
+	// With the images Pi blocks left out
+	assert.match(JSON.stringify(seen[1]), /Image reading is disabled/);
+	assert.ok(!JSON.stringify(seen[1]).includes(image.data));
 	assert.match(JSON.stringify(seen[1].at(-1)), /Tried and Failed/);
 	assert.match(summaries(pi)[0], /^## Goal\nShip it\./);
 	await pi.session.prompt("third");
@@ -118,7 +124,7 @@ test("near the threshold the summary is written in the background, and the compa
 	await pi.dispose();
 });
 
-test("when Pi compacts on the turn the background summary starts, it waits for that one instead of asking twice", async () => {
+test("when Pi compacts on the turn the background summary would start, it asks for one summary instead of two", async () => {
 	let asks = 0;
 	let asksBeforeNextRequest = -1;
 	let calls = 0;
@@ -134,6 +140,30 @@ test("when Pi compacts on the turn the background summary starts, it waits for t
 	const compaction = (pi.session.sessionManager.getBranch() as any[]).find((e) => e.type === "compaction");
 	assert.match(compaction.summary, /^## Goal\nEarly\./);
 	assert.equal(asksBeforeNextRequest, 1);
+	await pi.dispose();
+});
+
+test("no summary has what a context edit took out, whether it was before the background summary or after it", async () => {
+	const asks: string[] = [];
+	const reply = (context: any) => {
+		const ask = JSON.stringify(context.messages);
+		if (/\[Compaction\]|<conversation>|# Conversation/.test(ask)) return asks.push(ask), fauxAssistantMessage(`## Goal\nSummary ${asks.length}.`);
+		return context.messages.at(-1).role === "toolResult" ? fauxAssistantMessage("The token is 4977.") : fauxAssistantMessage([fauxToolCall("read", { path: "secret.txt" })]);
+	};
+	// As above, the prompt lands between where the background summary starts and Pi's threshold
+	const pi = await startPi({ extensions: [...extensions, "test/redact.ts"], settings: { compaction: { reserveTokens: 91_000, keepRecentTokens: 20_000 } }, replies: Array(6).fill(reply) });
+	writeFileSync(join(pi.cwd, "secret.txt"), "token 8312");
+	await pi.session.prompt(`read it ${"word ".repeat(20_000)}`);
+	await until(() => asks.length);
+	assert.match(asks[0], /\[redacted\].*4977/);
+	assert.doesNotMatch(asks[0], /8312/);
+	const manager = pi.session.sessionManager;
+	manager.appendContextEdit((manager.getBranch() as any[]).at(-1).id, { content: "Withheld." });
+	manager.appendMessage({ role: "user", content: "word ".repeat(20_000), timestamp: Date.now() });
+	await pi.session.compact();
+	assert.match(asks.slice(1).join(), /Withheld/);
+	assert.doesNotMatch(asks.slice(1).join(), /4977|8312/);
+	assert.doesNotMatch(summaries(pi)[0], /Summary 1/);
 	await pi.dispose();
 });
 
@@ -159,7 +189,7 @@ test("once the earlier summary outgrows its share, it's written again, carrying 
 	await pi.dispose();
 });
 
-test("recall finds what was summarized away, and only that", async () => {
+test("recall finds what was summarized away, and only what the model may see of it", async () => {
 	const pi = await startPi({
 		extensions,
 		settings: { compaction: { keepRecentTokens: 1 } },
@@ -167,17 +197,27 @@ test("recall finds what was summarized away, and only that", async () => {
 			fauxAssistantMessage("The run ID is 4977."),
 			fauxAssistantMessage("Noted."),
 			fauxAssistantMessage("## Goal\nShip it."),
-			fauxAssistantMessage([fauxToolCall("recall", { query: "run ID" })]),
-			fauxAssistantMessage("Found it."),
+			...[1, 2].flatMap(() => [fauxAssistantMessage([fauxToolCall("recall", { query: "run ID" })]), fauxAssistantMessage("Found it.")]),
 		],
 	});
 	await pi.session.prompt("first");
+	const manager = pi.session.sessionManager;
+	const said = manager.getLeafId()!;
+	const bash = (output: string, excludeFromContext: boolean) => pi.session.recordBashResult("show run ID", { output, exitCode: 0, cancelled: false, truncated: false }, { excludeFromContext });
+	bash("shared-1", false);
+	bash("hidden-2", true);
 	await pi.session.prompt("second");
 	await pi.session.compact();
 	assert.match((pi.session.sessionManager.getBranch() as any[]).filter((e) => e.type === "compaction").at(-1).summary, /recall tool/);
 	await pi.session.prompt("what was the run ID?");
-	const result = (pi.session.sessionManager.getBranch() as any[]).find((e) => e.type === "message" && e.message.role === "toolResult").message.content[0].text;
-	assert.match(result, /The run ID is 4977/);
-	assert.doesNotMatch(result, /what was the run ID/);
+	const result = () => (manager.getBranch() as any[]).filter((e) => e.type === "message" && e.message.role === "toolResult").at(-1).message.content[0].text;
+	assert.match(result(), /The run ID is 4977/);
+	assert.match(result(), /shared-1/);
+	assert.doesNotMatch(result(), /what was the run ID|hidden-2/);
+	// An extension can take something out after it was found before
+	manager.appendContextEdit(said, { content: "The run ID is withheld." });
+	await pi.session.prompt("and again?");
+	assert.match(result(), /withheld/);
+	assert.doesNotMatch(result(), /4977/);
 	await pi.dispose();
 });

@@ -1,5 +1,5 @@
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
-import { normalizeContext } from "@earendil-works/pi-ai";
+import { type Message, normalizeContext } from "@earendil-works/pi-ai";
 import { compact, convertToLlm, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { loadShimmer } from "./shimmer.ts";
@@ -61,13 +61,15 @@ const KEEP_SHARE = 0.05;
 
 export default function (pi: ExtensionAPI) {
 	// The messages Pi last sent and those added since, so the summary request starts with the same prefix and reads it
-	// from the prompt cache instead of processing the whole conversation again
-	let sent: { model: string; messages: AgentMessage[] } | undefined;
+	// from the prompt cache instead of processing the whole conversation again. They're no use
+	// once there's a context edit after `edit`, the latest one they have, since they still hold what it took out
+	let sent: { model: string; messages: AgentMessage[]; edit?: string } | undefined;
 	// A summary written in the background once the context nears the threshold, so the compaction needn't wait for one.
 	// It covers the conversation up to `upTo`, and what came after is kept as it is
 	let early: { model: string; upTo: AgentMessage; controller: AbortController; reply: Promise<Reply | undefined> } | undefined;
 
 	const modelKey = (ctx: any) => `${ctx.model?.provider}/${ctx.model?.id}`;
+	const lastEdit = (ctx: any): string | undefined => (ctx.sessionManager.getBranch() as any[]).filter((e) => e.type === "context_edit").at(-1)?.id;
 	const reset = async () => {
 		sent = undefined;
 		early?.controller.abort();
@@ -78,22 +80,22 @@ export default function (pi: ExtensionAPI) {
 	pi.on("session_compact", reset);
 
 	pi.on("context_with_system", async (event, ctx) => {
-		sent = ctx.model ? { model: modelKey(ctx), messages: [...event.messages] } : undefined;
+		sent = ctx.model ? { model: modelKey(ctx), messages: [...event.messages], edit: lastEdit(ctx) } : undefined;
 	});
 	pi.on("message_end", async (event) => {
 		sent?.messages.push(event.message);
 	});
 
-	// The text of an entry, as the model saw it
-	const entryText = (e: any) => {
+	// The text of an entry, as Pi sends it to the model: without commands run with !! and what an extension took out with a context edit
+	const entryText = (e: any, edit: any) => {
 		const m = e.type === "message" ? e.message : e.type === "custom_message" ? e : undefined;
-		if (!m) return "";
+		if (!m || m.excludeFromContext || edit?.replacement === null) return "";
 		if (m.role === "bashExecution") return `$ ${m.command}\n${m.output ?? ""}`;
-		const c = m.content;
+		const c = (edit?.replacement ?? m).content;
 		const text = typeof c === "string" ? c : (c ?? []).map((p: any) => (p.type === "text" ? p.text : p.type === "toolCall" ? `${p.name} ${JSON.stringify(p.arguments)}` : "")).join("\n");
 		return `[${m.role === "toolResult" ? `${m.toolName} result` : m.role ?? m.customType}] ${text}`;
 	};
-	// Loaded on first use, and each entry's pieces encoded once, since entries never change
+	// Loaded on first use, and each entry's pieces encoded once, since only a context edit changes what an entry says
 	let shimmer: ReturnType<typeof loadShimmer> | undefined;
 	const encoded = new Map<string, { i: number; when: string; text: string; doc: ReturnType<ReturnType<typeof loadShimmer>["document"]> }[]>();
 	// Another session's pieces are never needed again
@@ -111,16 +113,20 @@ export default function (pi: ExtensionAPI) {
 			const end = kept ? branch.findIndex((e) => e.id === kept) : -1;
 			// Overlapping pieces of each entry, so the hit shows the part that matched
 			shimmer ??= loadShimmer(new URL("../shimmer/", import.meta.url));
+			// The latest edit of each entry
+			const edits = new Map(branch.filter((e) => e.type === "context_edit").map((e) => [e.targetId, e]));
 			const chunks = branch.slice(0, Math.max(end, 0)).flatMap((e, i) => {
-				let pieces = encoded.get(e.id);
+				const edit = edits.get(e.id);
+				const key = edit?.id ?? e.id;
+				let pieces = encoded.get(key);
 				if (!pieces) {
-					const text = entryText(e);
+					const text = entryText(e, edit);
 					pieces = [];
 					for (let at = 0; at < text.length; at += CHUNK) {
 						const piece = (at ? "…" : "") + text.slice(at, at + CHUNK + 200);
 						pieces.push({ i, when: String(e.timestamp ?? "").slice(0, 16).replace("T", " "), text: piece, doc: shimmer!.document(piece) });
 					}
-					encoded.set(e.id, pieces);
+					encoded.set(key, pieces);
 				}
 				return pieces;
 			});
@@ -162,13 +168,24 @@ export default function (pi: ExtensionAPI) {
 		return [...lines].join("\n");
 	};
 
+	// What Pi sends in place of images with its images.blockImages setting, once for several in a row
+	const BLOCKED = "Image reading is disabled.";
+	const withoutBlocked = (messages: Message[]) => {
+		if (!pi.getSettings().images?.blockImages) return messages;
+		return messages.map((m): any => {
+			if (typeof m.content === "string") return m;
+			const content: any[] = m.content.map((part) => (part.type === "image" ? { type: "text", text: BLOCKED } : part));
+			return { ...m, content: content.filter((part, i) => part.text !== BLOCKED || content[i - 1]?.text !== BLOCKED) };
+		});
+	};
+
 	async function summarize(ctx: any, messages: AgentMessage[], instructions: string, signal?: AbortSignal): Promise<Reply | undefined> {
 		const earlier = earlierSummary(ctx);
 		const kept = fits(ctx, earlier) ? earlier : undefined;
 		const ask: AgentMessage = { role: "user", content: [{ type: "text", text: `${kept ? ASK_NEW : earlier ? ASK_REWRITE(rules(earlier)) : ASK_ALL}\n${instructions}` }], timestamp: Date.now() };
 		const level = pi.getThinkingLevel();
 		const reply = await ctx.modelRegistry
-			.streamSimple(ctx.model, normalizeContext({ messages: convertToLlm([...messages, ask]) }), {
+			.streamSimple(ctx.model, normalizeContext({ messages: withoutBlocked(convertToLlm([...messages, ask])) }), {
 				// The session's thinking level, because changing it would miss the prompt cache
 				reasoning: ctx.model.reasoning && level !== "off" ? level : undefined,
 				sessionId: ctx.sessionManager.getSessionId(),
@@ -199,9 +216,9 @@ export default function (pi: ExtensionAPI) {
 	}
 
 	// A turn ends with every tool call answered, so the conversation so far is a place Pi can cut
-	pi.on("turn_end", async (_event, ctx) => {
+	const summarizeEarly = async (ctx: any) => {
 		const settings = pi.getSettings().compaction;
-		if (early || !sent || !ctx.model || settings?.enabled === false) return;
+		if (early || !sent || sent.edit !== lastEdit(ctx) || !ctx.model || settings?.enabled === false) return;
 		// Started as far before Pi's threshold as Pi keeps recent messages, so the compaction keeps about as much as Pi's own.
 		// Pi's estimate counts the tool results this turn added, as its own check does, so a big one starts it a turn sooner
 		const tokens = ctx.getContextUsage()?.tokens;
@@ -216,7 +233,12 @@ export default function (pi: ExtensionAPI) {
 		reply.then((r) => {
 			if (!r && early === started) early = undefined;
 		});
+	};
+	// Not at turn_end, since Pi applies a turn's context edits only after that
+	pi.on("turn_start", async (event, ctx) => {
+		if (event.turnIndex > 0) await summarizeEarly(ctx);
 	});
+	pi.on("agent_end", async (_event, ctx) => summarizeEarly(ctx));
 
 	// The summary written early, if it's still for this model, and the first message after the part it covers
 	async function fromEarly(event: any, ctx: any) {
@@ -226,6 +248,8 @@ export default function (pi: ExtensionAPI) {
 		const branch: any[] = ctx.sessionManager.getBranch();
 		const at = branch.findIndex((e) => e.type === "message" && e.message.role === upTo.role && e.message.timestamp === upTo.timestamp);
 		if (at < 0) return;
+		// It still has what a later context edit took out of the part it covers
+		if (branch.slice(at + 1).some((e) => e.type === "context_edit" && branch.findIndex(({ id }) => id === e.targetId) <= at)) return;
 		const after = branch.slice(at + 1).filter((e) => e.type === "message" || e.type === "custom_message");
 		// With nothing after it, it covers all of the conversation, as a summary written now would, so Pi's own cut applies
 		const kept = after.length ? after.find((e) => e.type === "custom_message" || e.message.role !== "toolResult")?.id : event.preparation.firstKeptEntryId;
@@ -238,7 +262,7 @@ export default function (pi: ExtensionAPI) {
 
 	async function fromCache(event: any, ctx: any) {
 		// After an overflow the conversation no longer fits, so only Pi's own way of summarizing works
-		if (!sent || event.reason === "overflow" || sent.model !== modelKey(ctx)) return;
+		if (!sent || event.reason === "overflow" || sent.model !== modelKey(ctx) || sent.edit !== lastEdit(ctx)) return;
 		const reply = await summarize(ctx, sent.messages, event.customInstructions ?? "", event.signal);
 		if (reply) return compaction(reply, event.preparation.firstKeptEntryId, event.preparation);
 	}
