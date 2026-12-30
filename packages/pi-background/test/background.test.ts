@@ -104,6 +104,8 @@ test("/bg scrolls output, kills a running job on double-tap x or /bg kill, and r
 	const first = viewer;
 	viewer = await until(() => (pi.ui.open?.component !== first ? pi.ui.open?.component : undefined));
 	assert.match(plain(viewer.render(100))[0], /^╭─ Background jobs {2}2 running ─+ ↑↓ move · enter open · esc close ─╮$/);
+	// which the jobs line would only repeat
+	assert.deepEqual(pi.ui.widget("background-jobs"), []);
 	assert.deepEqual([2, 3, 4].map((i) => row(i).replace(/ +\d+s$/, "")), ["● second wait  bg3  running  waiting", "● first wait   bg2  running  waiting", "▸ ● lines.sh     bg1  done     line 40"]);
 	viewer.handleInput("\x1b[A"); // up
 	viewer.handleInput("x");

@@ -457,7 +457,10 @@ export default function (pi: ExtensionAPI) {
 	};
 
 	const running = () => [...jobs.values()].filter((job) => job.status === "running");
-	let viewing: Job | undefined;
+	// The job that's open, or "all" with the list open
+	let viewing: Job | "all" | undefined;
+	// The jobs line leaves out what an open card already shows
+	const lined = () => (viewing === "all" ? [] : running().filter((job) => job !== viewing));
 	// "full" (the default), "compact" without the output, or "off", set with "background": { "jobs": ... } in pi's settings.json
 	const jobsLine = () => (pi.getSettings() as { background?: { jobs?: string } }).background?.jobs ?? "full";
 	// Set with "background": { "exitWait": <minutes> }; 0 waits with no limit, for very long jobs, as opencode run does
@@ -511,7 +514,7 @@ export default function (pi: ExtensionAPI) {
 	(globalThis as any)[Symbol.for("pi-background.running")] = () => running().length;
 	(globalThis as any)[Symbol.for("pi-background.moveKey")] = moveKey;
 	// Whether the jobs line shows, so the agents' line above it leaves the empty line to this one
-	(globalThis as any)[Symbol.for("pi-background.shown")] = () => jobsLine() !== "off" && running().some((job) => job !== viewing);
+	(globalThis as any)[Symbol.for("pi-background.shown")] = () => jobsLine() !== "off" && lined().length > 0;
 	let stopMoveKey = () => {};
 	// Whether several jobs show a row each, kept outside the line so it stays when the line is set again
 	let jobsOpen = false;
@@ -533,7 +536,7 @@ export default function (pi: ExtensionAPI) {
 					rowTargets = [];
 					return [];
 				}
-				const live = running().filter((job) => job !== viewing);
+				const live = lined();
 				const silentFor = (job: Job) => Date.now() - (job.lastOutput ?? job.started);
 				// The time stays at the right edge when the rest has to be cut
 				const spread = (left: string, right: string) => {
@@ -1061,6 +1064,8 @@ export default function (pi: ExtensionAPI) {
 					const all = [...jobs.values()].reverse();
 					// Running jobs first, then the latest finished ones
 					const listed = [...all.filter((other) => other.status === "running"), ...all.filter((other) => other.status !== "running").slice(0, MAX_LISTED_FINISHED)];
+					viewing = "all";
+					redrawJobs();
 					job = await pickJob(listed, last, ctx);
 					if (!job) return;
 				}
