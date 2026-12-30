@@ -25,6 +25,27 @@ test("the footer shows the model, branch, context and other extensions' statuses
 	await pi.dispose();
 });
 
+test("the footer reads the history again only when it or the model changed", async (t) => {
+	const pi = await startPi({ extensions });
+	t.after(pi.dispose);
+	await pi.session.setModel({ ...pi.session.model!, cost: { ...pi.session.model!.cost, input: 1 } });
+	const manager = pi.session.sessionManager;
+	const message = fauxAssistantMessage("hello");
+	message.usage = { ...message.usage, input: 100, totalTokens: 100, cost: { ...message.usage.cost, total: 1 } };
+	const first = manager.appendMessage(message);
+	const usage = t.mock.method(pi.session, "getContextUsage");
+	const line = (width = 200) => plain(pi.ui.footer.render(width))[0];
+	for (const width of [200, 35, 200]) line(width);
+	assert.match(line(), /100\/128k .*\$1\.000/);
+	assert.equal(usage.mock.callCount(), 1);
+	manager.appendMessage(message);
+	assert.match(line(), /\$2\.000/);
+	manager.branch(first);
+	assert.match(line(), /\$1\.000/);
+	await pi.session.setModel({ ...pi.session.model!, contextWindow: 64_000 });
+	assert.match(line(), /100\/64k/);
+});
+
 test("switching between API, local and Codex models changes the footer and refreshes usage", async (t) => {
 	const pi = await startPi({ extensions });
 	const originalFetch = globalThis.fetch;

@@ -42,6 +42,21 @@ export default function (pi: ExtensionAPI) {
 			let clicks: { from: number; to: number; open: () => void }[] = [];
 			const unsub = footerData.onBranchChange(() => tui.requestRender());
 
+			// Both read the whole history, so not again on every keystroke, but only once it or the model has changed
+			let stats: { key: string; cost: number; contextUsage: ReturnType<typeof ctx.getContextUsage> } | undefined;
+			const readStats = () => {
+				const { sessionManager, model } = ctx;
+				const key = [sessionManager.getSessionId(), sessionManager.getLeafId(), model?.provider, model?.id, model?.contextWindow].join(" ");
+				if (stats?.key === key) return stats;
+				let cost = 0;
+				for (const e of sessionManager.getBranch()) {
+					if (e.type === "message" && e.message.role === "assistant" && e.message.provider !== "openai-codex") {
+						cost += e.message.usage.cost.total;
+					}
+				}
+				return (stats = { key, cost, contextUsage: ctx.getContextUsage() });
+			};
+
 			return {
 				dispose: unsub,
 				invalidate() {},
@@ -54,14 +69,7 @@ export default function (pi: ExtensionAPI) {
 					return { handled: true };
 				},
 				render(width: number): string[] {
-					let cost = 0;
-					for (const e of ctx.sessionManager.getBranch()) {
-						if (e.type === "message" && e.message.role === "assistant" && e.message.provider !== "openai-codex") {
-							cost += e.message.usage.cost.total;
-						}
-					}
-
-					const contextUsage = ctx.getContextUsage();
+					const { cost, contextUsage } = readStats();
 					// Unknown right after a compaction, until the next reply
 					const unknown = contextUsage?.tokens === null;
 					const used = contextUsage?.tokens ?? 0;
