@@ -59,6 +59,11 @@ EOF
   cp -R scripts/demo/stats "$home/stats"
   # The full demo trains for longer, so Pi is done with the code first and wakes up for the result
   [ "$demo" = full ] && sed -i.bak "s/EPOCHS, LR = 40, 10000, 20, 5,/EPOCHS, LR = 40, 10000, 20, 16,/" "$home/stats/train.py" && rm "$home/stats/train.py.bak"
+  # The background demo has a second job, and trains long enough to look at both
+  if [ "$demo" = background ]; then
+    cp scripts/demo/embed/embed.py "$home/stats/"
+    sed -i.bak "s/20, 5, 0.5/20, 15, 0.5/" "$home/stats/train.py" && rm "$home/stats/train.py.bak"
+  fi
   # The goal demo trains a small classifier of its own
   if [ "$demo" = goal-loop ]; then
     cp -R scripts/demo/classifier "$home/classifier"
@@ -75,9 +80,9 @@ EOF
   git -C "$home/stats" add .
   git -C "$home/stats" -c user.name=demo -c user.email=demo@example.com commit -qm "Add stats helpers and training script"
   sed "s/-dark\./-$theme./g" "scripts/demo/$demo.tape" > "$root/$theme-$demo.tape"
-  # The outputs demo leaves out remarks about the files that Pi makes
+  # The outputs and background demos leave out remarks about what Pi makes or runs
   flags="$PI_FLAGS"
-  [ "$demo" = outputs ] && flags=$(sed -E 's# -e [^ ]*/pi-(memo|heads-up)( |$)#\2#g' <<< "$PI_FLAGS")
+  [[ "$demo" = outputs || "$demo" = background ]] && flags=$(sed -E 's# -e [^ ]*/pi-(memo|heads-up)( |$)#\2#g' <<< "$PI_FLAGS")
   PI_FLAGS="$flags" DEMO_HOME="$home" vhs "$root/$theme-$demo.tape" >/dev/null &
   pids+=($!)
 done; done
