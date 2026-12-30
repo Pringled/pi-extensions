@@ -868,7 +868,6 @@ export default async function (pi: ExtensionAPI) {
 	let live = false;
 	// False until session_start has grouped the history; pi draws old rows before that event
 	let ready = false;
-	let startOpen = false;
 
 	const refresh = (group: Group) => {
 		for (const m of group.members) rowInvalidate.get(m.id)?.();
@@ -900,8 +899,7 @@ export default async function (pi: ExtensionAPI) {
 	pi.on("session_start", async (_event, ctx) => {
 		reset();
 		codeTheme = undefined;
-		const { codeTheme: picked, toolCalls } = (pi.getSettings() as { polish?: { codeTheme?: string; toolCalls?: "folded" | "open" } }).polish ?? {};
-		startOpen = toolCalls === "open";
+		const picked = (pi.getSettings() as { polish?: { codeTheme?: string } }).polish?.codeTheme;
 		if (picked && shiki) {
 			try {
 				codeTheme = await loadCodeTheme(picked, shiki);
@@ -1053,8 +1051,8 @@ export default async function (pi: ExtensionAPI) {
 		return clickable(group, { invalidate() {}, render: (width) => [spread(failMark(theme, failed) + theme.fg("dim", text) + failNote(theme, failed) + stopNote(theme, group), "", width)] }, context.expanded);
 	};
 
-	/** Whether a group shows as a tree: with ctrl+o or the toolCalls setting, unless a click changed it since ctrl+o was last toggled. */
-	const shown = (group: Group, expanded?: boolean) => (group.open !== undefined && group.openUnder === Boolean(expanded) ? group.open : startOpen || Boolean(expanded));
+	/** Whether a group shows as a tree: ctrl+o's state, unless a click changed it since ctrl+o was last toggled. */
+	const shown = (group: Group, expanded?: boolean) => (group.open !== undefined && group.openUnder === Boolean(expanded) ? group.open : Boolean(expanded));
 	const showsFailed = (group: Group, expanded?: boolean) => Boolean(group.failedOnly && group.openUnder === Boolean(expanded));
 	/** Whether a click is on the "2 failed" at the end of a group's line. */
 	const onFailed = (group: Group, { x, y }: { x: number; y: number }) => {

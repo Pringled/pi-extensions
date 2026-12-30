@@ -13,18 +13,7 @@ pi install npm:pi-custom-agents
 
 ## Usage
 
-- `/agent review` runs the agent in `~/.pi/agent/agents/review.md` in the background while you keep working. `/agent review focus on the auth code` gives it something extra to go on.
-- `/agent <prompt>` runs any other prompt the same way, with the model you're on.
-- `/agent` on its own lists your agents.
-- `--model <model>` and `--fork` before the name or prompt override the agent's model and context for one run, for example `/agent --model github-copilot/claude-sonnet-5.5 review` or `/agent --fork try the other approach`. Pi matches model names loosely, so `--model sonnet:high` works too.
-
-Each running agent gets a line above the input; click it to see what the agent is doing, and click its title or press esc to close that again. When it's done, its report appears in the chat. A long one shows the first line of each point; click it or press `ctrl+o` to read all of it. Every agent's session is saved, so you can open it with `pi --session <id>` (the report says which) and carry on where it stopped.
-
-Prompt templates can use agents too: in a run started by a command or template, Pi gets an `agent` tool, for example "use the agent tool with github-copilot/claude-sonnet-5.5 to look for bugs, then sum up its report". Pi waits for the report, so a template can stop and ask you something in between.
-
-## Writing an agent
-
-An agent is a markdown file in `~/.pi/agent/agents/`. The file name is the agent's name, the text is its prompt, and the settings go at the top:
+An agent is a markdown file in `~/.pi/agent/agents/`. The file name is its name, the text is its prompt, and settings go at the top. For example, `review.md`:
 
 ```markdown
 ---
@@ -34,7 +23,29 @@ model: github-copilot/claude-sonnet-5.5
 Review this branch against main for bugs. $ARGUMENTS
 ```
 
-What you type after the agent's name goes where the prompt says `$ARGUMENTS`, or after the prompt when it doesn't. All settings are optional:
+Then start it with:
+
+```
+/agent review
+/agent review focus on the auth code
+```
+
+What you type after the name goes where the prompt says `$ARGUMENTS`, or after the prompt when it doesn't.
+
+- `/agent` on its own lists your agents.
+- `/agent <prompt>` runs any other prompt the same way, without a file.
+- `--model <model>` uses another model for one run, for example `/agent --model sonnet:high review`.
+- `--fork` starts from a copy of your conversation, for example `/agent --fork try the other approach`.
+
+### Following an agent
+
+Each running agent gets a line above the input. Click it to see what the agent is doing, and press `esc` to close that again.
+
+When it's done, its report appears in the chat. A long one shows the first line of each point; click it to read all of it. To carry on where an agent stopped, open its session with `pi --session <id>`; the report says which.
+
+## Settings
+
+These go at the top of an agent's file. All of them are optional:
 
 | Setting | What it does |
 |---|---|
@@ -47,6 +58,8 @@ What you type after the agent's name goes where the prompt says `$ARGUMENTS`, or
 | `worktree` | `true` gives it its own copy of the repo, see [below](#working-in-a-copy) |
 | `steps` | Runs several agents instead of one, see [below](#steps) |
 | `auto` | `true` lets Pi start this agent when you ask for it, see [below](#letting-pi-start-agents) |
+
+## Advanced usage
 
 ### Steps
 
@@ -132,6 +145,10 @@ On a step, `worktree` gives that step its own copy. At the top of the file, all 
 With `auto: true` in an agent's file, you can ask for it in your own words, like "pick up these two tickets", and Pi starts it for you. Pi picks agents by their `description`, so make that clear. When an agent pauses, Pi checks its report and tells you what it thinks. Say "go on, but leave the API alone" and it lets the agent continue, along with what you decided and anything it found wrong itself. It can't continue an agent before you've answered.
 
 Pi reads these files when it starts, so use `/reload` after adding `auto` to one.
+
+### Using agents in prompt templates
+
+In a run started by a command or prompt template, Pi gets an `agent` tool, so a template can say "use the agent tool with github-copilot/claude-sonnet-5.5 to look for bugs, then sum up its report". Pi waits for the report, so the template can stop and ask you something in between.
 
 ## License
 

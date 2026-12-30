@@ -53,18 +53,6 @@ test("consecutive reads, commands and fetches fold into one summary row, which a
 	server.close();
 });
 
-test("with toolCalls set to open, calls show with their output until a click folds them", async () => {
-	const pi = await startPi({ extensions, settings: { polish: { toolCalls: "open" } } as any });
-	const call = fauxToolCall("bash", { command: "echo hi" }, { id: "b1" });
-	pi.faux.setResponses([fauxAssistantMessage([call]), fauxAssistantMessage("Done.")]);
-	await pi.session.prompt("say hi");
-	const shown = () => row(pi, "bash", "b1", call.arguments);
-	assert.deepEqual(plain(shown().render(80)), ["  Ran 1 shell command", "  └ $ echo hi", "      hi"]);
-	click(shown());
-	assert.deepEqual(plain(shown().render(80)), ["  Ran 1 shell command"]);
-	await pi.dispose();
-});
-
 test("a call that's stopped with escape isn't a failure, and a failed edit says so", async () => {
 	const pi = await startPi({ extensions, mode: "print" });
 	const shows = (tool: string, text: string) => {

@@ -11,16 +11,30 @@ A calm, clean look for [Pi](https://pi.dev) that follows your theme: folded tool
 pi install npm:pi-polish
 ```
 
-## Features
+## What it changes
 
-- Shell commands, file reads, searches, web fetches, MCP calls and [pi-background](../pi-background) jobs in a row fold into one line, such as `Ran 3 shell commands, read 2 files, started 1 background job`. Click a row (or press `ctrl+o` for all of them) to see each command and its output.
-- Edits show as diffs in a green and red that suit your terminal's background, and new files as plain code, both with syntax highlighting. Each change is shown under the function it's in, and long ones are shortened; click one to see all of it.
-- A red dot marks tool calls that failed. Click `2 failed` to open only those.
-- A status line in your theme's accent color shows what Pi is doing, the time and the tokens so far, and after 30 seconds or more, a dim line says how long it worked and when it was done. `ctrl+o` shows the times of shorter runs and of tool calls too.
-- `❯` marks your messages and the input, and `●` marks Pi's replies.
-- Pi starts with a small header that shows the folder, Pi's version and the main keys.
-- Tables in Pi's replies get a muted rounded grid with numbers aligned right, and headings and code blocks lose their markdown symbols, so they're easier to read.
+**Tool calls**
+
+- Shell commands, file reads, searches, web fetches and MCP calls in a row fold into one line, such as `Ran 3 shell commands, read 2 files`. [pi-background](../pi-background) jobs fold in too.
+- Click a row to see each command and its output, or press `ctrl+o` to open everything.
+- A red dot marks calls that failed. Click `2 failed` to open only those.
+
+**Edits**
+
+- Edits show as diffs in a green and red that suit your terminal's background, and new files as plain code, both with syntax highlighting.
+- Each change is shown under the function it's in. Long ones are shortened; click one to see all of it.
 - Pi is asked to change files with its edit and write tools rather than `sed -i`, so changes show as diffs.
+
+**Replies**
+
+- `❯` marks your messages and the input, and `●` marks Pi's replies.
+- Tables get a muted rounded grid with numbers aligned right, and headings and code blocks lose their markdown symbols.
+
+**Status**
+
+- A line in your theme's accent color shows what Pi is doing, the time and the tokens so far.
+- After 30 seconds or more, a dim line says how long Pi worked and when it was done.
+- Pi starts with a small header that shows the folder, Pi's version and the main keys.
 
 ## Settings
 
@@ -31,8 +45,7 @@ Settings go under `polish` in `~/.pi/agent/settings.json`. All of them are optio
   "polish": {
     "inputTop": "solid",
     "inputBottom": "solid",
-    "codeTheme": "nord",
-    "toolCalls": "open"
+    "codeTheme": "nord"
   }
 }
 ```
@@ -53,15 +66,6 @@ Settings go under `polish` in `~/.pi/agent/settings.json`. All of them are optio
 
 - one of [Shiki's themes](https://shiki.style/themes), such as `dracula`, `catppuccin-mocha`, `gruvbox-dark-medium` or `tokyo-night`
 - the path of a VS Code theme's `.json` file
-
-### Tool calls
-
-`toolCalls` sets how shell commands, file reads and other calls that fold into one line first show. Either way, a click opens or folds them.
-
-| Value | What it shows |
-| --- | --- |
-| `folded` (default) | One line for all calls in a row |
-| `open` | Each call with its output |
 
 ## Compatibility
 
