@@ -164,6 +164,51 @@ test("the goal pauses when Pi needs the user or stops using tools, and carries o
 	await pi.dispose();
 });
 
+test("at a usage limit the goal pauses, or with waitForReset waits and carries on after the reset, checking on the model that ran out", async (t) => {
+	const limited = fauxAssistantMessage("", { stopReason: "error", errorMessage: "Codex error: The usage limit has been reached" });
+	const waits: (() => void)[] = [];
+	const timer = globalThis.setTimeout;
+	// The waits for a reset end when the test says so, and the short retries at once
+	t.mock.method(globalThis, "setTimeout", (run: () => void, ms?: number, ...args: unknown[]) => {
+		if (ms === 600_000) return waits.push(run), { unref() {} };
+		return timer(run, [10_000, 30_000, 90_000].includes(ms!) ? 0 : ms, ...args);
+	});
+	const checkedBy: string[] = [];
+	const check = (reply: typeof limited) => (_context: unknown, _options: unknown, _state: unknown, model: { id: string }) => (checkedBy.push(model.id), reply);
+	const settings = { checkModel: "faux/careful" };
+	const off = await startPi({ extensions, models: ["main", "careful"], settings: { goal: settings }, replies: [limited, limited, limited, limited, limited] });
+	await off.command("/goal the tests pass");
+	await until(() => goalMessages(off).some((m) => m.startsWith("Goal paused: the check failed")));
+	assert.equal(waits.length, 0);
+	await off.dispose();
+
+	const pi = await startPi({
+		extensions,
+		models: ["main", "careful"],
+		settings: { goal: { ...settings, waitForReset: true } },
+		replies: [limited, check(limited), check(limited), check(fauxAssistantMessage("NOT MET: the tests weren't run.")), fauxAssistantMessage("12 passed."), check(fauxAssistantMessage("MET: 12 passed."))],
+	});
+	await pi.command("/goal the tests pass");
+	await until(() => waits.length === 1);
+	assert.match(pi.ui.widget("goal")![0], /usage limit, waiting for the reset$/);
+	waits[0]();
+	await until(() => waits.length === 2);
+	waits[1]();
+	await until(() => goalMessages(pi).some((m) => m.startsWith("Goal met")));
+	assert.deepEqual(checkedBy, ["main", "main", "main", "careful"]);
+	assert.ok(!goalMessages(pi).some((m) => m.startsWith("Goal paused")));
+
+	// Clearing the goal ends the wait
+	pi.faux.setResponses([limited, limited]);
+	await pi.command("/goal the docs are written");
+	await until(() => waits.length === 3);
+	await pi.command("/goal clear");
+	waits[2]();
+	await new Promise((r) => timer(r, 50));
+	assert.equal(goalMessages(pi).at(-1), "Goal: the docs are written");
+	await pi.dispose();
+});
+
 test("a message from the user while a check runs makes that check out of date, so Pi isn't sent back twice", async () => {
 	let release = () => {};
 	const gate = new Promise<void>((resolve) => (release = resolve));
