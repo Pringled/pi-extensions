@@ -1,8 +1,11 @@
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import fs from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { join, parse } from "node:path";
 import { test } from "node:test";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
+import { visibleWidth } from "@earendil-works/pi-tui";
 import { plain, startPi, until } from "../../../test/harness.mts";
 
 const extensions = ["packages/pi-model-pick/extensions/model-pick.ts"];
@@ -43,6 +46,34 @@ test("/pick lists favorites and recents first, filters as you type and switches 
 	await pi.dispose();
 });
 
+test("picker columns align for wide model names", async (t) => {
+	const pi = await startPi({ extensions, models: ["模型", "text"] });
+	t.after(() => pi.dispose());
+	const picking = pi.command("/pick");
+	const picker = await until(() => pi.ui.open?.component);
+	const lines = plain(picker.render(80)).filter((line) => /模型|text/.test(line) && line.includes("faux"));
+	assert.equal(lines.length, 2);
+	assert.equal(visibleWidth(lines[0].slice(0, lines[0].indexOf("faux"))), visibleWidth(lines[1].slice(0, lines[1].indexOf("faux"))));
+	picker.handleInput("\x1b");
+	await picking;
+});
+
+test("the picker fits a short terminal and keeps the selected model visible", async (t) => {
+	const pi = await startPi({ extensions, models: Array.from({ length: 30 }, (_, i) => `model-${String(i).padStart(2, "0")}`) });
+	t.after(() => pi.dispose());
+	const picking = pi.command("/pick");
+	const picker = await until(() => pi.ui.open?.component);
+	picker.handleInput("\x1b[A");
+	for (const height of [7, 10, 15, 20]) {
+		pi.ui.tui.terminal.rows = height;
+		const lines = plain(picker.render(80));
+		assert.ok(lines.length <= height);
+		assert.ok(lines.some((line) => line.startsWith("→ model-29")));
+	}
+	picker.handleInput("\x1b");
+	await picking;
+});
+
 test("model changes in one session preserve favorites added in another", async () => {
 	rmSync(join(getAgentDir(), "model-picker-state.json"), { force: true });
 	const first = await startPi({ extensions, models: ["alpha", "beta"] });
@@ -67,6 +98,28 @@ test("invalid saved entries don't break startup or discard valid picker state", 
 	await pi.session.setModel(pi.faux.getModel("beta")!);
 	assert.deepEqual(read("model-picker-state.json"), { favorites: ["faux/alpha"], recents: ["faux/beta", "faux/alpha"], folders: { [getAgentDir()]: "faux/beta", "/valid": "faux/alpha" } });
 	await pi.dispose();
+});
+
+test("a failed state write leaves the previous favorites intact", async (t) => {
+	const path = join(getAgentDir(), "model-picker-state.json");
+	const original = JSON.stringify({ favorites: ["faux/alpha"], recents: [], folders: {} });
+	writeFileSync(path, original);
+	const pi = await startPi({ extensions, models: ["alpha", "beta"] });
+	t.after(() => pi.dispose());
+	const write = fs.writeFileSync;
+	t.mock.method(fs, "writeFileSync", ((file: any, ...args: any[]) => {
+		if (typeof file === "string" && (file === path || file.startsWith(`${path}.`))) {
+			write(file, "{");
+			throw new Error("disk full");
+		}
+		return (write as any)(file, ...args);
+	}) as typeof fs.writeFileSync);
+	syncBuiltinESMExports();
+	t.after(() => { t.mock.restoreAll(); syncBuiltinESMExports(); });
+	await pi.session.setModel(pi.faux.getModel("beta")!);
+	assert.equal(readFileSync(path, "utf8"), original);
+	assert.equal(existsSync(`${path}.${process.pid}.tmp`), false);
+	assert.match(pi.ui.notes.at(-1)?.message ?? "", /couldn't save/i);
 });
 
 test("model switching still works when picker state cannot be saved", async (t) => {

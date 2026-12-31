@@ -123,6 +123,7 @@ export async function showContext(pi: ExtensionAPI, ctx: ExtensionContext) {
 		let now = read();
 		let at = 0;
 		let open = -1;
+		let top = 0;
 		// The group on each row of the card
 		let rows: (number | undefined)[] = [];
 		// Thinking has nothing more to show
@@ -219,6 +220,18 @@ export async function showContext(pi: ExtensionAPI, ctx: ExtensionContext) {
 					}
 					if (group.items.length > most) put(theme.fg("dim", `${indent}${" ".repeat(inner < 40 ? 9 : 15)}${group.items.length - most} more`), i);
 				});
+				for (const line of gap) put(line);
+				const height = Math.max(1, tui.terminal.rows - 2);
+				const selected = rows.findIndex((group) => group === at) - 1;
+				if (selected < top) top = selected;
+				if (selected >= top + height) top = selected - height + 1;
+				if (open === at) {
+					const next = rows.findIndex((group, i) => i > selected + 1 && group !== undefined && group !== at);
+					const end = next < 0 ? lines.length : next - 1;
+					top = Math.max(top, Math.min(selected, end - height));
+				}
+				top = Math.max(0, Math.min(top, lines.length - height));
+				rows = [undefined, ...rows.slice(top + 1, top + height + 1), undefined];
 				const portion = window ? (used / window) * 100 : 0;
 				const name = ` ${theme.bold(theme.fg("toolTitle", "Context"))} `;
 				const amount = theme.fg("muted", ` ${now.counted ? "" : "about "}${precise(used)} of ${fmtTokens(window)} `);
@@ -229,8 +242,7 @@ export async function showContext(pi: ExtensionAPI, ctx: ExtensionContext) {
 				const [head, hint] = [...hints.map((hint) => [name + amount + full, hint]), [name + amount, ""], [name, ""]].find(([head, hint]) => visibleWidth(head + hint) < width - 4) ?? ["", ""];
 				return [
 					frame("╭─") + head + frame("─".repeat(Math.max(1, width - 4 - visibleWidth(head) - visibleWidth(hint)))) + theme.fg("dim", hint) + frame("─╮"),
-					...lines,
-					...gap.map(row),
+					...lines.slice(top, top + height),
 					frame(`╰${"─".repeat(Math.max(0, width - 2))}╯`),
 				].map((line) => truncateToWidth(line, width));
 			},

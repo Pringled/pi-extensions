@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { writeFileSync } from "node:fs";
+import fs, { writeFileSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fauxAssistantMessage, fauxToolCall, startPi, until } from "../../../test/harness.mts";
@@ -207,6 +208,22 @@ test("once the earlier summary outgrows its share, it's written again, carrying 
 	const summaries = (pi.session.sessionManager.getBranch() as any[]).filter((e) => e.type === "compaction").map((e) => e.summary);
 	assert.match(summaries[1], /^## Goal\nShipped\./);
 	await pi.dispose();
+});
+
+test("recall before compaction doesn't load its search model", async (t) => {
+	const pi = await startPi({ extensions, replies: [fauxAssistantMessage(fauxToolCall("recall", { query: "anything" })), fauxAssistantMessage("Done.")] });
+	t.after(() => pi.dispose());
+	const read = fs.readFileSync;
+	t.mock.method(fs, "readFileSync", ((file: any, ...args: any[]) => {
+		if (String(file).includes("/shimmer/")) throw new Error("search model unavailable");
+		return (read as any)(file, ...args);
+	}) as typeof fs.readFileSync);
+	syncBuiltinESMExports();
+	t.after(() => { t.mock.restoreAll(); syncBuiltinESMExports(); });
+	await pi.session.prompt("search earlier work");
+	const result: any = pi.session.messages.find((message: any) => message.role === "toolResult" && message.toolName === "recall");
+	assert.equal(result.isError, false);
+	assert.equal(result.content[0].text, "Nothing has been summarized away yet.");
 });
 
 test("recall finds what was summarized away, and only what the model may see of it", async () => {

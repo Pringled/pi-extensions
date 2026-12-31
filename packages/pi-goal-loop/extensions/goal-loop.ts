@@ -2,7 +2,7 @@ import timers from "node:timers/promises";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import { normalizeContext } from "@earendil-works/pi-ai";
 import { convertToLlm, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { truncateToWidth, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
+import { stripTerminalSequences, truncateToWidth, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 
 // Pi puts a line at the bottom of the stack above the input each time it's set, so setting one sets the lines that
 // belong below it again. The same order in every pi-extensions extension that shows a line, so each still works alone
@@ -57,7 +57,7 @@ export default function (pi: ExtensionAPI) {
 
 	const maxTurns = () => {
 		const n = (pi.getSettings() as { goal?: { maxTurns?: unknown } }).goal?.maxTurns;
-		return typeof n === "number" && n > 0 ? n : MAX_TURNS;
+		return typeof n === "number" && Number.isInteger(n) && n > 0 ? n : MAX_TURNS;
 	};
 	const elapsed = (g: Goal) => Date.now() - g.since;
 	const dollars = (n: number) => `$${n < 10 ? n.toFixed(2) : Math.round(n)}`;
@@ -96,8 +96,9 @@ export default function (pi: ExtensionAPI) {
 					return truncateToWidth(left + " ".repeat(Math.max(1, width - visibleWidth(left) - visibleWidth(right))) + right, width);
 				};
 				if (unfolded) {
-					const full = shown.condition.split("\n").flatMap((text) => wrapTextWithAnsi(text, Math.max(10, width - 2)));
-					return [head(""), ...full.map((text) => "  " + theme.fg("muted", text)), ""];
+					const indent = width > 2 ? "  " : "";
+					const full = shown.condition.split("\n").flatMap((text) => wrapTextWithAnsi(text, Math.max(1, width - indent.length)));
+					return [head(""), ...full.map((text) => truncateToWidth(indent + theme.fg("muted", text), width, "")), ""];
 				}
 				// A goal written over several lines still shows on one
 				return [head(`  ${theme.fg("muted", shown.condition.replace(/\s+/g, " "))}`), ""];
@@ -123,7 +124,8 @@ export default function (pi: ExtensionAPI) {
 			const cut = Math.max(0, content.indexOf(":"));
 			const label = theme.fg(kind === "met" ? "success" : kind === "stopped" ? "warning" : "toolTitle", content.slice(0, cut));
 			const text = `${label}${cut ? "  " : ""}${theme.fg("muted", content.slice(cut).replace(/^:\s*/, ""))}`;
-			return wrapTextWithAnsi(text, Math.max(10, width - 2)).map((line) => "  " + line);
+			const indent = width > 2 ? "  " : "";
+			return wrapTextWithAnsi(text, Math.max(1, width - indent.length)).map((line) => truncateToWidth(indent + line, width, ""));
 		},
 	}));
 
@@ -214,9 +216,9 @@ export default function (pi: ExtensionAPI) {
 			.result();
 		spend(answer.usage);
 		if (answer.stopReason !== "stop") throw new Error(answer.errorMessage ?? "The goal check failed");
-		const text = answer.content.map((part) => (part.type === "text" ? part.text : "")).join("").trim();
+		const text = stripTerminalSequences(answer.content.map((part) => (part.type === "text" ? part.text : "")).join("")).trim();
 		const verdict = /^\W*(NOT MET|MET|STUCK)\b[\s:.,—–-]*/i.exec(text);
-		return { verdict: verdict?.[1].toUpperCase() ?? "NOT MET", reason: (verdict ? text.slice(verdict[0].length) : text).replace(/`/g, "").replace(/\s+/g, " ").trim() };
+		return { verdict: verdict?.[1].toUpperCase() ?? "NOT MET", reason: (verdict ? text.slice(verdict[0].length) : text).replace(/`/g, "").replace(/[\s\x00-\x1f\x7f]+/g, " ").trim() };
 	};
 
 	// A new run, such as the user's next message, makes a check still in flight out of date: that run's own end is checked

@@ -112,6 +112,7 @@ export default function (pi: ExtensionAPI) {
 			const branch: any[] = ctx.sessionManager.getBranch();
 			const kept = branch.filter((e) => e.type === "compaction").at(-1)?.firstKeptEntryId;
 			const end = kept ? branch.findIndex((e) => e.id === kept) : -1;
+			if (end < 0) return { content: [{ type: "text", text: "Nothing has been summarized away yet." }], details: undefined };
 			// Overlapping pieces of each entry, so the hit shows the part that matched
 			shimmer ??= loadShimmer(new URL("../shimmer/", import.meta.url));
 			// The latest edit of each entry
@@ -139,7 +140,7 @@ export default function (pi: ExtensionAPI) {
 				.sort((x, y) => y.score - x.score)
 				.slice(0, HITS)
 				.map((c) => `#${c.i}, ${c.when}: ${c.text}`);
-			const text = end < 0 ? "Nothing has been summarized away yet." : out.join("\n\n---\n\n") || "No matches.";
+			const text = out.join("\n\n---\n\n") || "No matches.";
 			return { content: [{ type: "text", text }], details: undefined };
 		},
 	});

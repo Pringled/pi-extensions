@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
+import { visibleWidth } from "@earendil-works/pi-tui";
 import { fauxAssistantMessage, fauxToolCall, plain, startPi, theme, until } from "../../../test/harness.mts";
 import { parseSteps, type Progress, runSteps } from "../extensions/steps.ts";
 
@@ -18,6 +19,12 @@ let prompt = "";
 for await (const chunk of process.stdin) prompt += chunk;
 const say = (event) => console.log(JSON.stringify(event));
 if (prompt.includes("Break.")) process.exit(1);
+if (prompt.includes("Stop cleanly.") || prompt.includes("Ignore stop.")) {
+  const delay = prompt.includes("Ignore stop.") ? 3500 : 200;
+  process.on("SIGTERM", () => setTimeout(() => { writeFileSync("after-stop.txt", "saved"); process.exit(0); }, delay));
+  writeFileSync("ready.txt", "ready");
+  await new Promise(() => setInterval(() => {}, 1000));
+}
 const file = /^Write (.+)\\.$/m.exec(prompt);
 if (file) writeFileSync(file[1], "new");
 const text = /^Say ([^]+?)\\.$/m.exec(prompt)?.[1] ?? JSON.stringify([...process.argv.slice(2), prompt]);
@@ -80,6 +87,26 @@ for (const [line, label] of [["/agent explore", "agent explore"], ["/agent --for
 		await pi.dispose();
 	});
 }
+
+test("agent reports fit narrow terminals, including their session command", async (t) => {
+	const pi = await startPi({ extensions });
+	t.after(() => pi.dispose());
+	const message = { details: { id: "some-session-id", label: "agent review", text: "A report with several words.", failed: false, time: "1s" } };
+	const renderer = pi.runner.getMessageRenderer("subagent")!(message as any, { expanded: true } as any, theme)!;
+	for (const width of [6, 8, 11]) for (const line of renderer.render(width)) assert.ok(visibleWidth(line) <= width);
+});
+
+test("an already cancelled agent tool call doesn't start work", async (t) => {
+	const pi = await startPi({ extensions });
+	t.after(() => pi.dispose());
+	const controller = new AbortController();
+	controller.abort();
+	const file = join(pi.cwd, "cancelled.txt");
+	const tool = pi.runner.getToolDefinition("agent")!;
+	const result: any = await tool.execute("cancelled", { prompt: `Write ${file}.` }, controller.signal, undefined, pi.runner.createCommandContext() as any);
+	assert.equal(existsSync(file), false);
+	assert.match(result.content[0].text, /stopped/);
+});
 
 test("a model flag without a model is reported instead of starting an agent", async () => {
 	const pi = await startPi({ extensions });
@@ -481,6 +508,25 @@ test("skills puts a skill's instructions in the prompt, and a skill that doesn't
 	assert.match(text, /^\*\*a\*\*\n\na\n\n\*\*b\*\* \(failed\)\n\nIt stopped with an error: ENOENT/);
 	await pi.dispose();
 });
+
+for (const [name, prompt, files] of [
+	["stopclean", "Stop cleanly.", "after-stop.txt\nready.txt"],
+	["ignoresstop", "Ignore stop.", "ready.txt"],
+] as const) {
+	test(`${name} exits before its worktree is saved`, { skip: process.platform === "win32" }, async (t) => {
+		agent(name, `---\nworktree: true\n---\n${prompt}\n`);
+		const { pi, git } = await startInRepo();
+		t.after(() => pi.dispose());
+		await pi.command(`/agent ${name}`);
+		await until(() => {
+			const roots = git("worktree", "list", "--porcelain").split("\n").filter((line) => line.startsWith("worktree ")).map((line) => line.slice(9));
+			return roots.some((root) => root !== pi.cwd && existsSync(join(root, "ready.txt")));
+		});
+		await pi.session.reload();
+		const branch = git("branch", "--list", `agent/${name}-*`).trim();
+		assert.equal(git("ls-tree", "--name-only", branch), files);
+	});
+}
 
 test("a reload stops running agents without an error, and they can go on after it", async (t) => {
 	const errors: unknown[] = [];

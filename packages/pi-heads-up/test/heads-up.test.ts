@@ -24,9 +24,18 @@ for (const [reply, shown] of [["The tests weren't run.", ["  Heads-up    The tes
 	});
 }
 
+test("a heads-up strips terminal control sequences from the model's reply", async () => {
+	const pi = await startPi({ extensions, replies: [threeCalls, fauxAssistantMessage("Done."), fauxAssistantMessage("Check \x1b[2Jtests.")] });
+	await pi.session.prompt("do it");
+	const entry: any = await until(() => pi.session.sessionManager.getBranch().find((e: any) => e.customType === "heads-up"));
+	assert.equal(entry.data, "Check tests.");
+	await pi.dispose();
+});
+
 test("a heads-up fits a narrow terminal without losing its message", async () => {
 	const pi = await startPi({ extensions });
-	const row = pi.runner.getEntryRenderer("heads-up")!({ data: "Tests failed" } as any, { expanded: false } as any, theme)!;
+	const row = pi.runner.getEntryRenderer("heads-up")!({ data: "\x1b[2JTests failed" } as any, { expanded: false } as any, theme)!;
+	assert.ok(!row.render(12).join("").includes("\x1b[2J"));
 	const lines = plain(row.render(12));
 	assert.ok(lines.every((line) => line.length <= 12));
 	assert.match(lines.join(" "), /Tests failed/);

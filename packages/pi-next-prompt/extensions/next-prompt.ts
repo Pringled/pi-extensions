@@ -59,7 +59,7 @@ export default function (pi: ExtensionAPI) {
 					.join("")
 					.trim()
 					.replace(/^["'`]|["'`]$/g, "");
-				if (!text || /^none\.?$/i.test(text) || text.includes("\n") || text.length > MAX_LENGTH) return;
+				if (!text || /^none\.?$/i.test(text) || /[\x00-\x1f\x7f]/.test(text) || text.length > MAX_LENGTH) return;
 				suggestion = text;
 				redraw();
 			} catch {

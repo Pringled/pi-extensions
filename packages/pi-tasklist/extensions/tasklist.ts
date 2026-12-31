@@ -151,7 +151,7 @@ export default function (pi: ExtensionAPI) {
 				let top = 0;
 				// For the timer on the item in progress
 				const timer = setInterval(() => tui.requestRender(), 30_000);
-				const page = () => Math.max(5, Math.floor(tui.terminal.rows * 0.7) - 4);
+				const page = () => Math.max(1, Math.min(Math.max(5, Math.floor(tui.terminal.rows * 0.7) - 4), tui.terminal.rows - 4));
 				const scroll = (delta: number) => {
 					top = Math.max(0, top + delta);
 					tui.requestRender();

@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { createLocalBashOperations, type ExtensionAPI, type ExtensionContext, getAgentDir, getMarkdownTheme, parseFrontmatter, stripFrontmatter } from "@earendil-works/pi-coding-agent";
-import { Key, Markdown, matchesKey, stripTerminalSequences, type TuiMouseEvent, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
+import { Key, Markdown, matchesKey, stripTerminalSequences, type TuiMouseEvent, truncateToWidth, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
 import { nameList, parseSteps, type Progress, type Result, runSteps, type Step } from "./steps.ts";
 import { openWorktree, type SavedCopy } from "./worktree.ts";
@@ -280,7 +280,9 @@ export default function (pi: ExtensionAPI) {
 	// Shows a line above the input for as long as the work takes
 	async function track<T>(label: string, work: (entry: Run) => Promise<T>, signal?: AbortSignal) {
 		const entry: Run = { label, started: Date.now(), controller: new AbortController(), activity: [], heard: Date.now(), steps: [] };
-		signal?.addEventListener("abort", () => entry.controller.abort());
+		const abort = () => entry.controller.abort();
+		if (signal?.aborted) abort();
+		else signal?.addEventListener("abort", abort, { once: true });
 		runs.add(entry);
 		changed();
 		try {
@@ -288,6 +290,7 @@ export default function (pi: ExtensionAPI) {
 			entry.done = done;
 			return { ...(await done), time: elapsed(entry) };
 		} finally {
+			signal?.removeEventListener("abort", abort);
 			runs.delete(entry);
 			entry.close?.();
 			changed();
@@ -299,6 +302,7 @@ export default function (pi: ExtensionAPI) {
 	async function run(entry: Run, prompt: string, options: { cwd: string; model?: string; fork?: string; resume?: string; step?: string; tools?: string; approve?: boolean }) {
 		const { cwd, model, fork, resume, step, tools, approve } = options;
 		const id = resume ?? randomUUID();
+		if (entry.controller.signal.aborted) return { id, text: "The agent was stopped before it started.", failed: true };
 		const log = (line: string) => entry.activity.push(step ? `${step}: ${line}` : line);
 		const args = ["--mode", "json", "--session-id", id, "--name", step ? `${entry.label} · ${step}` : entry.label, ...(model ? ["--model", model] : []), ...(fork ? ["--fork", fork] : []), ...(tools ? ["--tools", tools] : tools === "" ? ["--no-tools"] : []), ...(approve ? ["--approve"] : [])];
 		const child = spawn(process.execPath, [...self, ...args], { cwd, signal: entry.controller.signal, timeout: TIMEOUT_MS, stdio: ["pipe", "pipe", "pipe"], env: { ...process.env, [INSIDE]: "1" } });
@@ -330,8 +334,15 @@ export default function (pi: ExtensionAPI) {
 			}
 		});
 		child.stderr.setEncoding("utf8").on("data", (chunk: string) => (stderr += chunk));
-		const code = await new Promise<number | null>((resolve) => child.on("close", resolve).on("error", () => resolve(null)));
-		const failed = code !== 0 || !report || !!error;
+		// An abort emits an error before the child closes. Wait for it to finish writing before saving its worktree.
+		const code = await new Promise<number | null>((resolve) => {
+			let kill: ReturnType<typeof setTimeout> | undefined;
+			child.on("error", () => {
+				if (entry.controller.signal.aborted) kill = setTimeout(() => child.kill("SIGKILL"), 2_000).unref();
+			});
+			child.on("close", (code) => { clearTimeout(kill); resolve(code); });
+		});
+		const failed = entry.controller.signal.aborted || code !== 0 || !report || !!error;
 		const text = failed ? `The agent failed (exit ${code}${entry.controller.signal.aborted ? ", stopped" : ""}): ${(error || stderr || report).trim().slice(-800)}` : report;
 		return { id, text, failed };
 	}
@@ -409,7 +420,7 @@ export default function (pi: ExtensionAPI) {
 		let cached: { width: number; lines: string[] | undefined } | undefined;
 		/** The folded report, or nothing when it's shown whole: a short one, or one that failed or waits for an answer. */
 		const folded = (width: number) => {
-			if (d.failed || paused) return undefined;
+			if (d.failed || paused || width < 4) return undefined;
 			if (cached?.width === width) return cached.lines;
 			const whole = text.render(width);
 			const filled = (line: string) => stripTerminalSequences(line).trim();
@@ -439,15 +450,16 @@ export default function (pi: ExtensionAPI) {
 				return { handled: true };
 			},
 			render(width: number) {
-				const inner = Math.max(10, width - 2);
+				const indent = width > 2 ? "  " : "";
+				const inner = Math.max(1, width - indent.length);
 				const short = folded(inner);
 				foldable = short !== undefined;
 				return [
 					truncateToWidth(`${d.failed ? theme.fg("error", "● ") : "  "}${theme.fg("toolTitle", shortName(d.label))}  ${d.failed ? theme.bold(theme.fg("error", "failed")) : theme.fg(paused ? "warning" : "dim", paused ? "paused" : "done")}${theme.fg("dim", ` ${d.failed ? "after" : "in"} ${d.time}`)}`, width),
-					...(short && !isOpen() ? short : text.render(inner)).map((line) => "  " + line),
+					...(short && !isOpen() ? short : text.render(inner)).map((line) => truncateToWidth(indent + line, width, "")),
 					...(d.saved ? ["", truncateToWidth(theme.fg("muted", `  /agent --continue ${d.failed ? "tries again from the step that failed" : "goes on"}, with anything you want to say after it`), width)] : []),
 					// The commands that open its sessions, shown with ctrl+o. Reports from before agents had steps have one id
-					...(expanded ? (d.sessions ?? [{ id: d.id, name: undefined }]).map(({ name, id }) => theme.fg("dim", `  pi --session ${id}${name ? ` · ${name}` : ""}`)) : []),
+					...(expanded ? (d.sessions ?? [{ id: d.id, name: undefined }]).flatMap(({ name, id }) => wrapTextWithAnsi(`pi --session ${id}${name ? ` · ${name}` : ""}`, inner).map((line) => theme.fg("dim", indent + line))) : []),
 				];
 			},
 		};

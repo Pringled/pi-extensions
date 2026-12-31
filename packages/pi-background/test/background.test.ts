@@ -68,6 +68,23 @@ for (const [setting, key, data] of [[undefined, "ctrl+b", "\x02"], ["off", undef
 	});
 }
 
+test("the job viewer fits a short terminal and scrolls", async (t) => {
+	const pi = await bgRun("printf 'line 1\\nline 2\\nline 3\\nline 4\\n'", ["Started.", "Done."]);
+	await pi.session.prompt("run the job");
+	await until(() => pi.session.messages.find((m: any) => m.customType === "background-job"));
+	pi.ui.tui.terminal.rows = 5;
+	const showing = pi.command("/bg bg1");
+	t.after(async () => { pi.ui.open?.component.handleInput("q"); await showing; await pi.dispose(); });
+	const viewer = await until(() => pi.ui.open?.component);
+	assert.ok(viewer.render(80).length <= 5);
+	viewer.handleInput("\x1b[H");
+	assert.ok(plain(viewer.render(80)).some((line) => line.includes("line 1")));
+	viewer.handleInput("\x1b[F");
+	assert.ok(plain(viewer.render(80)).some((line) => line.includes("line 4")));
+	viewer.handleInput("q");
+	await showing;
+});
+
 test("/bg scrolls output, kills a running job on double-tap x or /bg kill, and returns to the list with left arrow", async () => {
 	const pi = await startPi({ extensions });
 	mkdirSync(join(pi.cwd, "scripts"));

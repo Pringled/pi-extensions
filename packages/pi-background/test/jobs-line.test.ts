@@ -37,13 +37,13 @@ for (const on of [true, false]) {
 		process.stdout.write = ((chunk: any, ...rest: any[]) => (String(chunk).includes("]9;4;") ? (written.push(String(chunk)), true) : write.call(process.stdout, chunk, ...rest))) as any;
 		t.after(() => (process.stdout.write = write));
 		const pi = await bgRun("./scripts/count.sh", ["Started it.", "Done."], { settings: { terminal: { showTerminalProgress: on } } });
+		t.after(() => pi.dispose());
 		writeFileSync(join(pi.cwd, "scripts/count.sh"), "#!/bin/sh\necho step 3/10\nsleep 2\n");
 		chmodSync(join(pi.cwd, "scripts/count.sh"), 0o755);
 		await pi.session.prompt("run the job");
-		await until(() => text(last(pi, "assistant")) === "Done.", 5000);
+		await until(() => text(last(pi, "assistant")) === "Done.");
 		// Step 3 of 10 is read as halfway through it
 		assert.deepEqual([...new Set(written)], on ? ["\x1b]9;4;1;25\x07", "\x1b]9;4;0\x07"] : []);
-		await pi.dispose();
 	});
 }
 

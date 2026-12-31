@@ -808,10 +808,11 @@ class DiffView implements Component {
 			const isPreview = !this.wraps && this.rows.length < this.lines.length;
 			// At least three wide, so code starts in the same column in most files. An unchanged empty line has none
 			const num = sign === " " && isPreview && !hasCode(line) ? "" : (/^[+\- ](\s*\d*)\s/.exec(line)?.[1] ?? "").padStart(3);
-			const gutterText = `    ${num} ${sign === " " ? " " : sign} `;
+			const fullGutter = `    ${num} ${sign === " " ? " " : sign} `;
+			const gutterText = width > visibleWidth(fullGutter) ? fullGutter : width > 2 ? `${sign} ` : "";
 			// Line numbers and +/- signs tinted to match their band, like Claude Code, instead of dim gray
 			const gutter = this.theme.fg(sign === "+" ? "toolDiffAdded" : sign === "-" ? "toolDiffRemoved" : "dim", gutterText);
-			const inner = Math.max(10, width);
+			const inner = Math.max(1, width);
 			const room = Math.max(1, inner - visibleWidth(gutterText));
 			const texts = this.wraps
 				? wrapTextWithAnsi(this.highlighted[i], room).map((part, k) => (k ? " ".repeat(visibleWidth(gutterText)) : gutter) + part)
@@ -846,7 +847,10 @@ function errorText(theme: any, text: string, expanded: boolean): Component {
 	const body = expanded ? lines.join("\n") : lines[0] + (lines.length > 1 ? theme.fg("dim", `  (${keyText("app.tools.expand")} details)`) : "");
 	return {
 		invalidate() {},
-		render: (width: number) => wrapTextWithAnsi(theme.fg("error", body), Math.max(1, width - 4)).map((line, i) => (i === 0 ? theme.fg("error", "  └ ") : "    ") + line),
+		render: (width: number) => {
+			const indent = width > 4 ? "    " : "";
+			return wrapTextWithAnsi(theme.fg("error", body), Math.max(1, width - indent.length)).map((line, i) => (i === 0 && indent ? theme.fg("error", "  └ ") : indent) + line);
+		},
 	};
 }
 
@@ -866,6 +870,7 @@ export default async function (pi: ExtensionAPI) {
 	const rowInvalidate = new Map<string, () => void>();
 	let current: Group | undefined;
 	let live = false;
+	let redrawTimer: ReturnType<typeof setTimeout> | undefined;
 	// False until session_start has grouped the history; pi draws old rows before that event
 	let ready = false;
 
@@ -890,6 +895,8 @@ export default async function (pi: ExtensionAPI) {
 	};
 
 	const reset = () => {
+		clearTimeout(redrawTimer);
+		redrawTimer = undefined;
 		for (const g of new Set(groupOf.values())) if (g.timer) clearInterval(g.timer);
 		groupOf.clear();
 		current = undefined;
@@ -930,7 +937,9 @@ export default async function (pi: ExtensionAPI) {
 		// History rows were drawn before they were grouped; a full redraw clears their stale lines
 		if (ctx.hasUI) {
 			ctx.ui.setWidget("pi-polish-redraw", (tui) => {
-				setTimeout(() => {
+				clearTimeout(redrawTimer);
+				redrawTimer = setTimeout(() => {
+					redrawTimer = undefined;
 					ctx.ui.setWidget("pi-polish-redraw", undefined);
 					tui.requestRender(true);
 				}, 0);
@@ -1014,15 +1023,16 @@ export default async function (pi: ExtensionAPI) {
 		invalidate() {},
 		render(width: number) {
 			const lines = [spread(groupHead(group, theme), took(group, theme), width)];
+			const compact = width < 10;
 			members.forEach((m, i) => {
 				const last = i === members.length - 1;
 				const mark = m.error ? failMark(theme, true) : "";
-				memberLines(m, theme, Math.max(10, width - 6)).forEach((line, j) => {
+				memberLines(m, theme, Math.max(1, width - (compact ? 0 : 6))).forEach((line, j) => {
 					const branch = j === 0 ? (last ? "└ " : "├ ") : last ? "  " : "│ ";
-					lines.push(`  ${theme.fg("dim", branch)}${j === 0 ? mark : "  "}${line}`);
+					lines.push(compact ? line : `  ${theme.fg("dim", branch)}${j === 0 ? mark : "  "}${line}`);
 				});
 			});
-			return lines;
+			return lines.map((line) => truncateToWidth(line, width, ""));
 		},
 	});
 
@@ -1092,8 +1102,11 @@ export default async function (pi: ExtensionAPI) {
 			// Wrapped lines continue under the text, past the dot, instead of at the left edge
 			return {
 				invalidate() {},
-				render: (width: number) =>
-					wrapTextWithAnsi(text, Math.max(10, width - 2)).map((line, i) => (i === 0 ? mark : "  ") + theme.fg(done ? "dim" : "toolTitle", line)),
+				render: (width: number) => {
+					const prefix = width > 2 ? mark : "";
+					const indent = " ".repeat(visibleWidth(prefix));
+					return wrapTextWithAnsi(text, Math.max(1, width - indent.length)).map((line, i) => (i === 0 ? prefix : indent) + theme.fg(done ? "dim" : "toolTitle", line));
+				},
 			};
 		},
 		renderResult(result, { expanded }, theme, context) {
@@ -1189,7 +1202,11 @@ export default async function (pi: ExtensionAPI) {
 	const frame = (inner: Component, mark: string): Framed => ({
 		inner,
 		invalidate: () => inner.invalidate(),
-		render: (width: number) => inner.render(Math.max(10, width - 2)).map((line, i) => (i === 0 ? mark : "  ") + line),
+		render: (width: number) => {
+			const prefix = width > 2 ? mark : "";
+			const indent = " ".repeat(visibleWidth(prefix));
+			return inner.render(Math.max(1, width - indent.length)).map((line, i) => truncateToWidth((i === 0 ? prefix : indent) + line, width, ""));
+		},
 	});
 	const unframed = <C extends { lastComponent?: Component }>(context: C): C => ({ ...context, lastComponent: (context.lastComponent as Framed | undefined)?.inner });
 	const otherTool = (toolName: string, own: ToolRenderers): ToolRenderers => ({

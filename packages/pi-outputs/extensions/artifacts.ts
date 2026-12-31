@@ -227,6 +227,9 @@ export default function (pi: ExtensionAPI) {
 	const restore = async (_event: unknown, ctx: ExtensionContext) => {
 		artifacts = [];
 		seen.clear();
+		maybe.clear();
+		said = "";
+		jobsSince = Infinity;
 		lookedAt = Date.now();
 		for (const entry of ctx.sessionManager.getBranch()) if (entry.type === "custom" && entry.customType === ENTRY) artifacts = (entry.data as Artifact[] | undefined) ?? [];
 		refresh();
@@ -338,8 +341,8 @@ export default function (pi: ExtensionAPI) {
 						if (matchesKey(data, Key.right)) return move(1);
 						if (matchesKey(data, Key.up)) return scrollBy(-1);
 						if (matchesKey(data, Key.down)) return scrollBy(1);
-						if (matchesKey(data, Key.pageUp)) return scrollBy(-previewRows + 4);
-						if (matchesKey(data, Key.pageDown) || matchesKey(data, Key.space)) return scrollBy(previewRows - 4);
+						if (matchesKey(data, Key.pageUp)) return scrollBy(-Math.max(1, previewRows - 4));
+						if (matchesKey(data, Key.pageDown) || matchesKey(data, Key.space)) return scrollBy(Math.max(1, previewRows - 4));
 						if (matchesKey(data, Key.home)) return scrollBy(-Infinity);
 						if (matchesKey(data, Key.end)) return scrollBy(drawn?.lines.length ?? 0);
 						if (matchesKey(data, Key.enter)) return openFile(files[at], ctx);

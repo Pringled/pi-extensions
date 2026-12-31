@@ -145,6 +145,47 @@ test("shutdown waits for an older memory check even after a newer one finishes",
 	await pi.dispose();
 });
 
+test("a delayed memory check doesn't add a notice to a new session", async (t) => {
+	let finish!: (reply: ReturnType<typeof fauxAssistantMessage>) => void;
+	let started = false;
+	const pi = await startPi({ extensions, replies: [fauxAssistantMessage("Done."), () => {
+		started = true;
+		return new Promise((resolve) => { finish = resolve; });
+	}] });
+	t.after(() => pi.dispose());
+	await pi.session.prompt("remember this");
+	await until(() => started);
+	pi.session.sessionManager.newSession();
+	await pi.runner.emit({ type: "session_start", reason: "new" });
+	finish(fauxAssistantMessage('{"memories": [{"name": "delayed", "hook": "A rule", "content": "A rule."}]}'));
+	await until(() => existsSync(join(memoryDir(pi.cwd), "delayed.md")));
+	assert.ok(!pi.session.sessionManager.getBranch().some((entry: any) => entry.customType === "remembered"));
+});
+
+test("memories aren't changed when the index can't be locked", async (t) => {
+	let finish!: (reply: ReturnType<typeof fauxAssistantMessage>) => void;
+	let started = false;
+	const pi = await startPi({ extensions, replies: [fauxAssistantMessage("Done."), () => {
+		started = true;
+		return new Promise((resolve) => { finish = resolve; });
+	}] });
+	const dir = memoryDir(pi.cwd);
+	mkdirSync(dir, { recursive: true });
+	writeFileSync(join(dir, ".lock"), "not a directory");
+	writeFileSync(join(dir, "MEMORY.md"), "- An old rule (old.md)\n");
+	writeFileSync(join(dir, "old.md"), "Old rule.\n");
+	await pi.session.prompt("remember this");
+	await until(() => started);
+	let now = Date.now();
+	t.mock.method(Date, "now", () => (now += 10_000));
+	finish(fauxAssistantMessage('{"memories": [{"name": "rule", "hook": "A rule", "content": "A rule."}], "forget": ["old"]}'));
+	await pi.runner.emit({ type: "session_shutdown", reason: "quit" });
+	assert.equal(existsSync(join(dir, "rule.md")), false);
+	assert.equal(readFileSync(join(dir, "old.md"), "utf8"), "Old rule.\n");
+	assert.equal(readFileSync(join(dir, "MEMORY.md"), "utf8"), "- An old rule (old.md)\n");
+	await pi.dispose();
+});
+
 test("a memory saved while Pi works on your next message shows under that reply", async () => {
 	let answer = (_: any) => {};
 	const pi = await startPi({ extensions });

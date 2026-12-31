@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
+import { visibleWidth } from "@earendil-works/pi-tui";
 import { fauxAssistantMessage, fauxToolCall, plain, startPi, theme, until } from "../../../test/harness.mts";
 import { bgRun, extensions, last, shown, text } from "./helpers.mts";
 
@@ -32,6 +33,16 @@ for (const [command, wake, rows] of [
 	});
 }
 
+test("background reports and tool calls fit narrow terminals", async (t) => {
+	const pi = await startPi({ extensions });
+	t.after(() => pi.dispose());
+	for (const expanded of [false, true]) {
+		const report = pi.runner.getMessageRenderer("background-job")!({ content: "Several lines of job output", details: { headline: "bg1 failed", error: true, last: "An error occurred" } } as any, { expanded } as any, theme)!;
+		const call = pi.runner.getToolDefinition("bg_status")!.renderCall!({ id: "bg1" }, theme, { expanded } as any);
+		for (const width of [6, 8, 11]) for (const line of [...report.render(width), ...call.render(width)]) assert.ok(visibleWidth(line) <= width);
+	}
+});
+
 async function wakeReport(t: TestContext, script: string, wake_on: string) {
 	const command = `${JSON.stringify(process.execPath)} -e '${script}; setTimeout(() => {}, 30000)'`;
 	const pi = await bgRun(command, ["Started it.", "Seen it."], { wake_on });
@@ -45,6 +56,17 @@ test("wake_on and the live line keep Unicode output split across chunks", async 
 	const { pi, report } = await wakeReport(t, 'process.stdout.write(Buffer.from([99, 97, 102, 0xc3])); setTimeout(() => process.stdout.write(Buffer.from([0xa9, 10])), 150)', "café");
 	assert.match(report, /café/);
 	assert.match(pi.ui.widget("background-jobs")![0], /café/);
+});
+
+test("a CRLF split across chunks only wakes for a real empty line", async (t) => {
+	for (const [next, expected] of [["\\n", false], ["\\n\\n", true]] as const) {
+		const command = `${JSON.stringify(process.execPath)} -e 'process.stdout.write("abc\\r"); setTimeout(() => process.stdout.write("${next}"), 100); setTimeout(() => {}, 1600)'`;
+		const pi = await bgRun(command, ["Started it.", "Seen it."], { wake_on: "^$" });
+		t.after(() => pi.dispose());
+		await pi.session.prompt("run the job");
+		await until(() => pi.session.messages.find((m: any) => m.customType === "background-job" && text(m).includes("Background job finished:")));
+		assert.equal(pi.session.messages.some((m: any) => m.customType === "background-job" && text(m).includes("matched")), expected);
+	}
 });
 
 test("a long matching line is shortened around the match", async (t) => {

@@ -121,6 +121,7 @@ test("a long single line is cut by bytes, even with multibyte characters", async
 	const preview = text.split("\n\n[Cut at")[0];
 	assert.ok(Buffer.byteLength(preview) <= 50 * 1024);
 	assert.ok(!preview.includes("�"));
+	assert.match(text.slice(-500), /first line exceeds the preview limit/);
 	assert.equal(readFileSync(details.file, "utf8"), pages["/long-unicode"][1]);
 });
 

@@ -21,6 +21,18 @@ test("starting another session replaces the usage refresh timer", async (t) => {
 	assert.equal(redraw.mock.callCount(), 1);
 });
 
+test("a failed Codex usage response is cancelled", async (t) => {
+	let cancelled = false;
+	t.mock.method(globalThis, "fetch", (async () => new Response(new ReadableStream({ cancel: () => { cancelled = true; } }), { status: 503 })) as typeof fetch);
+	const events = new Map<string, (...args: any[]) => Promise<void>>();
+	trackCodexUsage({ on: (name: string, handler: (...args: any[]) => Promise<void>) => events.set(name, handler) } as any, () => {});
+	t.after(() => events.get("session_shutdown")!());
+	const token = `x.${Buffer.from(JSON.stringify({ "https://api.openai.com/auth": { chatgpt_account_id: "account" } })).toString("base64url")}.x`;
+	await events.get("session_start")!({}, { hasUI: true, model: { provider: "openai-codex" }, modelRegistry: { getApiKeyAndHeaders: async () => ({ ok: true, apiKey: token }) } });
+	await new Promise((resolve) => setImmediate(resolve));
+	assert.equal(cancelled, true);
+});
+
 test("the footer shows the model, branch, context and other extensions' statuses", async () => {
 	const pi = await startPi({ extensions, replies: [fauxAssistantMessage("hi")] });
 	pi.ui.footerData.getExtensionStatuses = () => new Map([["b-ext", "second"], ["a-ext", "first\n  status"]]);
@@ -170,6 +182,33 @@ test("in a narrower terminal the bar shrinks, then details go, but never the mod
 		assert.ok(visibleWidth(line) <= width);
 	}
 	await pi.dispose();
+});
+
+test("the context card fits a short terminal while navigating groups", async (t) => {
+	const pi = await startPi({ extensions, replies: [
+		fauxAssistantMessage(fauxToolCall("bash", { command: "echo hello" }), { stopReason: "toolUse" }),
+		fauxAssistantMessage(fauxToolCall("write", { path: "test.txt", content: "hello" }), { stopReason: "toolUse" }),
+		fauxAssistantMessage("done"),
+	] });
+	t.after(async () => { pi.ui.open?.component.handleInput("q"); await pi.dispose(); });
+	await pi.session.prompt("count");
+	pi.ui.tui.terminal.rows = 7;
+	const x = plain(pi.ui.footer.render(120))[0].indexOf("Context");
+	pi.ui.footer.handleMouse({ type: "click", button: "left", x, y: 0 });
+	const card = await until(() => pi.ui.open?.component);
+	card.handleInput("\r");
+	for (let i = 0; i < 6; i++) {
+		const lines = plain(card.render(80));
+		assert.ok(lines.length <= 7);
+		assert.ok(lines.some((line) => /[▸▾→] ●/.test(line)));
+		card.handleInput("\x1b[B");
+	}
+	const shown = plain(card.render(80));
+	const selected = shown.findIndex((line) => line.includes("▾ ●"));
+	assert.ok(selected > 0);
+	assert.ok(shown[selected + 1].startsWith("│"));
+	card.handleMouse({ type: "click", button: "left", x: 5, y: selected });
+	assert.ok(plain(card.render(80)).some((line) => line.includes("▸ ●")));
 });
 
 test("a click on the context shows what fills it, adding up to what the model counted", async () => {

@@ -1,7 +1,7 @@
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import { normalizeContext } from "@earendil-works/pi-ai";
 import { convertToLlm, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { truncateToWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
+import { stripTerminalSequences, truncateToWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 
 const PROMPT = `[Recap mode] The user stepped away from this session and is coming back to it. In one or two plain sentences, at most 40 words, recap where things stand: what was being worked on, what got done and what is next or waiting on them. Plain text without markdown, no preamble, in the user's language.`;
 // Within the prompt cache's 5 minutes, so the recap reuses it
@@ -19,8 +19,9 @@ export default function (pi: ExtensionAPI) {
 		invalidate() {},
 		render(width: number) {
 			const label = "  Recap  ";
-			if (width < label.length + 10) return [truncateToWidth(theme.fg("toolTitle", label), width), ...wrapTextWithAnsi(entry.data ?? "", Math.max(1, width)).map((line) => theme.fg("muted", line))];
-			return wrapTextWithAnsi(entry.data ?? "", width - label.length - 1).map(
+			const text = stripTerminalSequences(entry.data ?? "").replace(/[\x00-\x1f\x7f]/g, " ");
+			if (width < label.length + 10) return [truncateToWidth(theme.fg("toolTitle", label), width), ...wrapTextWithAnsi(text, Math.max(1, width)).map((line) => theme.fg("muted", line))];
+			return wrapTextWithAnsi(text, width - label.length - 1).map(
 				(line, i) => (i === 0 ? theme.fg("toolTitle", label) : " ".repeat(label.length)) + theme.fg("muted", line),
 			);
 		},
@@ -52,8 +53,8 @@ export default function (pi: ExtensionAPI) {
 				})
 				.result();
 			if (controller.signal.aborted || answer.stopReason !== "stop") return;
-			const text = answer.content.map((part) => (part.type === "text" ? part.text : "")).join("");
-			return text.replace(/`/g, "").replace(/\s+/g, " ").trim() || undefined;
+			const text = stripTerminalSequences(answer.content.map((part) => (part.type === "text" ? part.text : "")).join(""));
+			return text.replace(/`/g, "").replace(/[\s\x00-\x1f\x7f]+/g, " ").trim() || undefined;
 		} catch {
 			return;
 		}

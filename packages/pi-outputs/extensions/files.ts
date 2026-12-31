@@ -15,7 +15,7 @@ const MAX_DEPTH = 5;
 // Keeps a look around quick in a very large folder
 const MAX_ENTRIES = 20_000;
 const MAX_IN_FOLDER = 2000;
-const PATHS = process.platform === "win32" ? /(?:\b[a-z]:)?[\p{L}\p{N}_@.+/~\\-]+/giu : /(?:[\p{L}\p{N}_@.+/~-]|\\ )+/gu;
+const PATHS = process.platform === "win32" ? /(?:\(*\b[a-z]:)?[\p{L}\p{N}_@.+/~\\()\-]+/giu : /(?:[\p{L}\p{N}_@.+/~()\-]|\\ )+/gu;
 // These can have spaces
 const QUOTED = /(?<=")[^"\n]+(?=")|(?<=')[^'\n]+(?=')/g;
 
@@ -107,9 +107,15 @@ export function madeSince(cwd: string, since: number, text: string, moved: Set<s
 	const paths = (start.match(PATHS) ?? []).map((word) => process.platform === "win32" ? word : word.replace(/\\ /g, " "));
 	for (const word of new Set([...paths, ...(start.match(QUOTED) ?? [])])) {
 		const name = word.replace(/\.+$/, "");
-		if (!isArtifact(name) || inSkipped(name)) continue;
-		const file = look(absolute(name, cwd));
-		if (file && !isDraft(file.path, cwd)) found.set(file.path, file);
+		const unwrapped = name.replace(/^\(+|\)+$/g, "");
+		for (const candidate of unwrapped === name ? [name] : [name, unwrapped]) {
+			if (!isArtifact(candidate) || inSkipped(candidate)) continue;
+			const file = look(absolute(candidate, cwd));
+			if (file && !isDraft(file.path, cwd)) {
+				found.set(file.path, file);
+				break;
+			}
+		}
 	}
 	return [...found.values()].filter((file) => file.at >= since || moved.has(mark(file)));
 }

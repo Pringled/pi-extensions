@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { test } from "node:test";
 import { visibleWidth } from "@earendil-works/pi-tui";
 import { madeSince, written } from "../extensions/files.ts";
@@ -110,6 +110,25 @@ test("Markdown that a background job writes is listed, but not what's written wh
 	await pi.dispose();
 });
 
+test("a new session doesn't inherit unnamed files from an earlier background job", async (t) => {
+	const running = Symbol.for("pi-background.running");
+	t.after(() => delete (globalThis as any)[running]);
+	const pi = await startPi({ extensions, replies: ["Started", "Still running", "The old report.md is unrelated"].map((text) => fauxAssistantMessage(text)) });
+	(globalThis as any)[running] = () => 1;
+	await pi.session.prompt("start");
+	const report = join(pi.cwd, "report.md");
+	writeFileSync(report, "# Old report");
+	utimesSync(report, new Date(Date.now() + 1000), new Date(Date.now() + 1000));
+	await pi.session.prompt("wait");
+	utimesSync(report, 1, 1);
+	pi.session.sessionManager.newSession();
+	await pi.runner.emit({ type: "session_start", reason: "new" });
+	(globalThis as any)[running] = () => 0;
+	await pi.session.prompt("new work");
+	assert.ok(!pi.session.sessionManager.getBranch().some((entry: any) => entry.customType === "artifacts" && entry.data.some((file: any) => basename(file.path) === "report.md")));
+	await pi.dispose();
+});
+
 test("a file named in the output is found outside the project, and long output without spaces doesn't take long", () => {
 	const folder = mkdtempSync(join(tmpdir(), "artifacts-"));
 	writeFileSync(join(folder, "out.pdf"), "x");
@@ -127,6 +146,15 @@ test("a file named in the output is found outside the project, and long output w
 	symlinkSync(folder, join(other, "link"), "junction");
 	assert.ok(found.some((file) => file.path === written("out.pdf", join(other, "link"))!.path));
 	for (const dir of [folder, other]) rmSync(dir, { recursive: true });
+});
+
+test("unquoted artifact paths can contain parentheses", (t) => {
+	const folder = mkdtempSync(join(tmpdir(), "artifacts-"));
+	const other = mkdtempSync(join(tmpdir(), "artifacts-"));
+	t.after(() => { rmSync(folder, { recursive: true }); rmSync(other, { recursive: true }); });
+	const path = join(folder, "plot(1).png");
+	writeFileSync(path, "x");
+	for (const text of [`Saved to ${path}`, `Saved (${path})`]) assert.equal(madeSince(other, 0, text, new Set()).length, 1);
 });
 
 test("commands that run at the same time get their own files", async () => {
@@ -190,6 +218,13 @@ test("enter opens Markdown and tables in Pi, where they scroll, and Markdown dra
 	assert.deepEqual(rows().map((row) => /[\w.]+\.\w+/.exec(row)![0]), ["plot.svg", "long.md"]);
 	component.handleInput("\x1b[B");
 	component.handleInput("\r");
+	pi.ui.tui.terminal.rows = 6;
+	assert.match(plain(component.render(100))[1], /line 1/);
+	component.handleInput("\x1b[6~");
+	assert.doesNotMatch(plain(component.render(100))[1], /line 1/);
+	component.handleInput("\x1b[5~");
+	assert.match(plain(component.render(100))[1], /line 1/);
+	pi.ui.tui.terminal.rows = 40;
 	const height = rows().length;
 	assert.equal(rows()[0], "line 1");
 	component.handleInput("\x1b[B");

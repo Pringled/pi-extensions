@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import timers from "node:timers/promises";
-import { fauxAssistantMessage, fauxToolCall, startPi, until } from "../../../test/harness.mts";
+import { visibleWidth } from "@earendil-works/pi-tui";
+import { fauxAssistantMessage, fauxToolCall, startPi, theme, until } from "../../../test/harness.mts";
 
 const extensions = ["packages/pi-goal-loop/extensions/goal-loop.ts"];
 const goalMessages = (pi: any): string[] => pi.session.messages.filter((m: any) => m.role === "custom" && m.customType === "goal").map((m: any) => m.content);
@@ -23,6 +24,27 @@ test("Pi keeps working until a second look, on the model checkModel names, says 
 	assert.deepEqual(goalMessages(pi), ["Goal: the tests pass", "Goal not met yet: The tests weren't run.\nKeep working toward the goal: the tests pass", "Goal met: pytest passed."]);
 	assert.deepEqual(checkedBy, ["careful", "careful"]);
 	await pi.dispose();
+});
+
+test("goal messages and unfolded goals fit a narrow terminal", async (t) => {
+	const pi = await startPi({ extensions });
+	t.after(() => pi.dispose());
+	pi.session.sessionManager.appendCustomEntry("goal", { condition: "a goal with a long description", turns: 0, maxTurns: 20, cost: 0, since: Date.now() });
+	await pi.runner.emit({ type: "session_start", reason: "reload" });
+	pi.ui.widgets.get("goal").handleMouse({ type: "click", button: "left" });
+	const message = pi.runner.getMessageRenderer("goal")!({ content: "Goal: a goal with a long description", details: { kind: "set" } } as any, { expanded: false } as any, theme)!;
+	for (const width of [2, 5, 8, 11]) {
+		for (const line of [...message.render(width), ...pi.ui.widgets.get("goal").render(width)]) assert.ok(visibleWidth(line) <= width);
+	}
+	assert.ok(message.render(2).join("").includes("Goal"));
+});
+
+test("a goal verdict with terminal styling is still understood", async (t) => {
+	const pi = await startPi({ extensions, replies: [fauxAssistantMessage("Done."), fauxAssistantMessage("\x1b[32mMET\x1b[0m: All checks pass.")] });
+	t.after(() => pi.dispose());
+	await pi.command("/goal the checks pass");
+	await until(() => goalMessages(pi).length > 1);
+	assert.equal(goalMessages(pi)[1], "Goal met: All checks pass.");
 });
 
 test("the goal check starts from the messages pi last sent, so it reuses their prompt cache", async () => {
@@ -54,6 +76,17 @@ test("non-finite cost and time limits are rejected", async () => {
 		assert.equal(goalMessages(pi).length, 0);
 	}
 	await pi.dispose();
+});
+
+test("the configured turn limit must be a positive whole number", async () => {
+	for (const [maxTurns, expected] of [[Infinity, 20], [1.5, 20], [3, 3]] as const) {
+		const pi = await startPi({ extensions, settings: { goal: { maxTurns } }, replies: [fauxAssistantMessage("Started."), fauxAssistantMessage("STUCK: waiting.")] });
+		await pi.command("/goal the work is done");
+		const saved: any = pi.session.sessionManager.getEntries().find((entry: any) => entry.type === "custom" && entry.customType === "goal");
+		assert.equal(saved.data.maxTurns, expected);
+		await pi.command("/goal clear");
+		await pi.dispose();
+	}
 });
 
 test("clearing a goal cancels a pending retry timer", async (t) => {

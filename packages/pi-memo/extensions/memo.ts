@@ -108,28 +108,33 @@ const fileOf = (name: unknown) => {
 };
 
 // Takes a file's line out of the index, and puts the new line at the end when there is one
-function reindex(dir: string, file: string, line?: string): boolean {
-	return locked(dir, () => {
-		const others = readIndex(dir).split("\n").filter((l) => l && !l.endsWith(`(${file})`));
-		const tmp = join(dir, `.MEMORY.${process.pid}.tmp`);
-		writeFileSync(tmp, `${[...others, ...(line ? [line] : [])].join("\n")}\n`);
-		renameSync(tmp, join(dir, "MEMORY.md"));
-	});
+function reindex(dir: string, file: string, line?: string) {
+	const others = readIndex(dir).split("\n").filter((l) => l && !l.endsWith(`(${file})`));
+	const tmp = join(dir, `.MEMORY.${process.pid}.tmp`);
+	writeFileSync(tmp, `${[...others, ...(line ? [line] : [])].join("\n")}\n`);
+	renameSync(tmp, join(dir, "MEMORY.md"));
 }
 
 function save(dir: string, memory: Memory): boolean {
 	const file = fileOf(memory?.name);
 	if (!file || ![memory.hook, memory.content].every((v) => typeof v === "string" && v.trim())) return false;
 	mkdirSync(dir, { recursive: true });
-	writeFileSync(join(dir, file), `${String(memory.content).trim()}\n`);
-	return reindex(dir, file, `- ${memory.hook.replace(/\s+/g, " ").trim()} (${file})`);
+	return locked(dir, () => {
+		writeFileSync(join(dir, file), `${String(memory.content).trim()}\n`);
+		reindex(dir, file, `- ${memory.hook.replace(/\s+/g, " ").trim()} (${file})`);
+	});
 }
 
 function forget(dir: string, name: unknown): boolean {
 	const file = fileOf(name);
 	if (!file || !readIndex(dir).split("\n").some((l) => l.endsWith(`(${file})`))) return false;
-	rmSync(join(dir, file), { force: true });
-	return reindex(dir, file);
+	let found = false;
+	return locked(dir, () => {
+		if (!readIndex(dir).split("\n").some((l) => l.endsWith(`(${file})`))) return;
+		found = true;
+		rmSync(join(dir, file), { force: true });
+		reindex(dir, file);
+	}) && found;
 }
 
 export default function (pi: ExtensionAPI) {
@@ -146,6 +151,9 @@ export default function (pi: ExtensionAPI) {
 	}));
 	// Saved while Pi works, so shown under its reply instead of between its steps or under your next message
 	const late: string[] = [];
+	let generation = 0;
+	const clearNotices = () => { generation++; late.length = 0; };
+	pi.on("session_tree", clearNotices);
 	pi.on("agent_settled", async () => {
 		for (const what of late.splice(0)) pi.appendEntry("remembered", what);
 	});
@@ -164,6 +172,7 @@ export default function (pi: ExtensionAPI) {
 	});
 	pi.on("session_start", async () => {
 		section = undefined;
+		clearNotices();
 	});
 	pi.on("session_compact", async () => {
 		if (!running) section = undefined;
@@ -205,6 +214,7 @@ export default function (pi: ExtensionAPI) {
 		const said = event.messages.filter((m) => m.role === "user").map((m) => textOf(m).slice(0, 3000)).filter(Boolean).join("\n\n") || turn.prompt;
 		const ask = `Agent's reply before the user's message:\n${turn.reply.slice(-1500) || "(none)"}\n\nUser's message:\n${said.slice(0, 6000)}\n\nErrors during the turn:\n${errors.join("\n") || "(none)"}\n\nAgent's reply at the end of the turn:\n${end.slice(-2000) || "(none)"}\n\nMemories:\n${memoriesFor(dir) || "(empty)"}`;
 		turn = undefined;
+		const from = generation;
 		const level = pi.getThinkingLevel();
 		const check = (async () => {
 			try {
@@ -220,8 +230,8 @@ export default function (pi: ExtensionAPI) {
 				const saved = memories.filter((memory) => save(dir, memory));
 				// A memory just saved under that name is the merged one, not one to drop
 				const dropped = (Array.isArray(found.forget) ? found.forget : []).filter((name: unknown) => !saved.some((m) => fileOf(m.name) === fileOf(name)) && forget(dir, name));
-				if (saved.length) remembered(ctx, saved.map((m) => m.title || m.hook).join(", "));
-				if (dropped.length && ctx.hasUI) ctx.ui.notify(`Forgot: ${dropped.join(", ")}`, "info");
+				if (from === generation && saved.length) remembered(ctx, saved.map((m) => m.title || m.hook).join(", "));
+				if (from === generation && dropped.length && ctx.hasUI) ctx.ui.notify(`Forgot: ${dropped.join(", ")}`, "info");
 			} catch {
 				// Memory is optional, so a failed check stays quiet
 			}

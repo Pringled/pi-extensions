@@ -435,6 +435,7 @@ export default function (pi: ExtensionAPI) {
 	const watcher = (job: Job, pattern: RegExp) => {
 		const decoder = new StringDecoder("utf8");
 		let partial = "";
+		let afterCR = false;
 		let pending: string[] = [];
 		let timer: NodeJS.Timeout | undefined;
 		let wakes = 0;
@@ -453,7 +454,11 @@ export default function (pi: ExtensionAPI) {
 		};
 		return (data: Buffer) => {
 			if (wakes >= MAX_WAKES) return;
-			const lines = (partial + decoder.write(data)).split(/\r?\n|\r/);
+			let text = decoder.write(data);
+			if (!text) return;
+			if (afterCR && text.startsWith("\n")) text = text.slice(1);
+			afterCR = text.endsWith("\r");
+			const lines = (partial + text).split(/\r?\n|\r/);
 			partial = lines.pop() ?? "";
 			const hits = lines.flatMap((line) => {
 				const match = pattern.exec(line);
@@ -608,10 +613,13 @@ export default function (pi: ExtensionAPI) {
 	// or failed. A branch is "  └ text" in dim, with long and extra lines wrapped under the text instead of at the left edge
 	const branch = (theme: any, text: string, head?: string) => ({
 		invalidate() {},
-		render: (width: number) => [
-			...(head ? [truncateToWidth(head, width)] : []),
-			...(text ? wrapTextWithAnsi(text, Math.max(10, width - 4)) : []).map((line, i) => theme.fg("dim", `${i === 0 ? "  └ " : "    "}${line}`)),
-		],
+		render: (width: number) => {
+			const indent = width > 4 ? "    " : "";
+			return [
+				...(head ? [truncateToWidth(head, width)] : []),
+				...(text ? wrapTextWithAnsi(text, Math.max(1, width - indent.length)) : []).map((line, i) => theme.fg("dim", `${indent && i === 0 ? "  └ " : indent}${line}`)),
+			];
+		},
 	});
 	pi.registerMessageRenderer("background-job", (message, { expanded }, theme) => {
 		const d = (message.details ?? {}) as Partial<Report>;
@@ -642,10 +650,12 @@ export default function (pi: ExtensionAPI) {
 		invalidate() {},
 		render(width: number) {
 			const color = context.isError ? "error" : context.executionStarted && context.isPartial ? "accent" : undefined;
-			const mark = color ? theme.fg(color, "● ") : "  ";
+			const mark = width > 2 ? (color ? theme.fg(color, "● ") : "  ") : "";
+			const indent = " ".repeat(visibleWidth(mark));
+			const room = Math.max(1, width - indent.length);
 			const paint = (line: string) => theme.fg(color ? "toolTitle" : "dim", line);
-			if (!context.expanded) return [mark + paint(truncateToWidth(text, Math.max(10, width - 2)))];
-			return wrapTextWithAnsi(full, Math.max(10, width - 2)).map((line, i) => (i === 0 ? mark : "  ") + paint(line));
+			if (!context.expanded) return [mark + paint(truncateToWidth(text, room))];
+			return wrapTextWithAnsi(full, room).map((line, i) => (i === 0 ? mark : indent) + paint(line));
 		},
 	});
 	const note = (theme: any, result: any, expanded: boolean) => {
@@ -908,7 +918,7 @@ export default function (pi: ExtensionAPI) {
 			const started = run.every((m) => startedAs.has(m.id));
 			const names = run.map((m) => `${startedAs.get(m.id) ?? ""} ${String(m.args?.name ?? "").trim() || short(m.args)}`.trim());
 			const text = `${started ? "Started" : "Starting"} ${run.length} jobs · ${names.join(" · ")}`;
-			return { invalidate() {}, render: (width: number) => [`  ${theme.fg("dim", truncateToWidth(text, Math.max(10, width - 2)))}`] };
+			return { invalidate() {}, render: (width: number) => [truncateToWidth(`  ${theme.fg("dim", text)}`, width)] };
 		},
 		renderResult: (result, { expanded }, theme, context) => (!expanded && startRun(context.toolCallId) ? none : note(theme, result, expanded)),
 		parameters: Type.Object({
@@ -1101,8 +1111,8 @@ export default function (pi: ExtensionAPI) {
 						const text = tail(shown.log, SCROLL_LINES);
 						return text === "(no output)" ? [] : text.split("\n");
 					};
-					// At most half the terminal, so the conversation above stays in view
-					const pageHeight = () => Math.max(3, Math.min(TAIL_LINES, Math.floor(tui.terminal.rows / 2)));
+					// Usually half the terminal, leaving room for the command and frame on very short screens
+					const pageHeight = () => Math.max(1, Math.min(TAIL_LINES, Math.max(3, Math.floor(tui.terminal.rows / 2)), tui.terminal.rows - 3));
 					const scroll = (delta: number) => {
 						const maxTop = Math.max(0, readLines().length - pageHeight());
 						const current = scrollTop === null ? maxTop : Math.min(scrollTop, maxTop);

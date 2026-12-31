@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve, sep } from "node:path";
 import type { Api, Model } from "@earendil-works/pi-ai";
@@ -30,11 +30,14 @@ function loadState(): PickerState {
 }
 
 function saveState(state: PickerState): boolean {
+	const tmp = `${STATE_PATH}.${process.pid}.tmp`;
 	try {
 		mkdirSync(dirname(STATE_PATH), { recursive: true });
-		writeFileSync(STATE_PATH, JSON.stringify(state, null, 2));
+		writeFileSync(tmp, JSON.stringify(state, null, 2));
+		renameSync(tmp, STATE_PATH);
 		return true;
 	} catch {
+		try { rmSync(tmp, { force: true }); } catch {}
 		return false;
 	}
 }
@@ -192,26 +195,30 @@ export default function (pi: ExtensionAPI) {
 			const searchInput = new Input({ prompt: `${theme.fg("accent", "❯")} ` });
 			searchInput.focused = true;
 			const listContainer = new Container();
+			const compact = () => tui.terminal.rows < 16;
+			const visibleRows = () => Math.max(1, Math.min(MAX_VISIBLE_ROWS, tui.terminal.rows - (compact() ? 6 : 10)));
 
 			function renderList(width: number) {
 				listContainer.clear();
 
 				const curIdx = rows.findIndex((r) => r.model && key(r.model) === selectedKey);
-				let startIndex = Math.max(0, Math.min(curIdx - Math.floor(MAX_VISIBLE_ROWS / 2), rows.length - MAX_VISIBLE_ROWS));
+				const limit = visibleRows();
+				let startIndex = Math.max(0, Math.min(curIdx - Math.floor(limit / 2), rows.length - limit));
 				// The search already has an empty line under it
 				if (rows[startIndex] && !rows[startIndex].model && !rows[startIndex].header) startIndex++;
-				const endIndex = Math.min(startIndex + MAX_VISIBLE_ROWS, rows.length);
+				const endIndex = Math.min(startIndex + limit, rows.length);
 
 				// Columns line up across all listed models, not only the visible ones, so they don't shift while scrolling
 				const listed = modelRows().map((r) => r.model as Model<Api>);
-				const nameWidth = Math.min(MAX_NAME, Math.max(0, ...listed.map((m) => label(m).length)));
-				const providerWidth = Math.max(0, ...listed.map((m) => m.provider.length));
+				const nameWidth = Math.min(MAX_NAME, Math.max(0, ...listed.map((m) => visibleWidth(label(m)))));
+				const providerWidth = Math.max(0, ...listed.map((m) => visibleWidth(m.provider)));
 				const contextWidth = Math.max(0, ...listed.map((m) => formatContextWindow(m.contextWindow).length));
 
 				if (rows.length === 0) {
 					listContainer.addChild(new Text(theme.fg("muted", "  No matching models"), 0, 0));
 				}
 
+				const pad = (text: string, width: number) => text + " ".repeat(Math.max(0, width - visibleWidth(text)));
 				for (let i = startIndex; i < endIndex; i++) {
 					const row = rows[i];
 					if (!row.model) {
@@ -224,8 +231,8 @@ export default function (pi: ExtensionAPI) {
 					const isActive = ctx.model ? key(m) === key(ctx.model) : false;
 
 					const prefix = isSelected ? theme.fg("accent", "→ ") : "  ";
-					const name = truncateToWidth(label(m), nameWidth, "…").padEnd(nameWidth);
-					const meta = theme.fg("muted", `  ${m.provider.padEnd(providerWidth)}  ${formatContextWindow(m.contextWindow).padStart(contextWidth)}`);
+					const name = pad(truncateToWidth(label(m), nameWidth, "…"), nameWidth);
+					const meta = theme.fg("muted", `  ${pad(m.provider, providerWidth)}  ${formatContextWindow(m.contextWindow).padStart(contextWidth)}`);
 					const check = isActive ? theme.fg("success", " ✓") : "  ";
 					const tags = missingTags(m) ? theme.fg("muted", `  ${missingTags(m)}`) : "";
 
@@ -235,7 +242,7 @@ export default function (pi: ExtensionAPI) {
 					listContainer.addChild(new Text(isSelected ? theme.bg("selectedBg", line + " ".repeat(Math.max(0, width - visibleWidth(line)))) : line, 0, 0));
 				}
 
-				if (rows.length > MAX_VISIBLE_ROWS) {
+				if (rows.length > limit) {
 					const total = modelRows().length;
 					const pos = modelRows().findIndex((r) => key(r.model as Model<Api>) === selectedKey) + 1;
 					listContainer.addChild(new Text(theme.fg("dim", `  (${pos}/${total})`), 0, 0));
@@ -248,13 +255,13 @@ export default function (pi: ExtensionAPI) {
 					const border = theme.fg("accent", "─".repeat(Math.max(1, width)));
 					const container = new Container();
 					container.addChild(new Text(border, 0, 0));
-					container.addChild(new Spacer(1));
+					if (!compact()) container.addChild(new Spacer(1));
 					container.addChild(new Text(theme.fg("accent", theme.bold("Select model")), 0, 0));
-					container.addChild(new Spacer(1));
+					if (!compact()) container.addChild(new Spacer(1));
 					container.addChild(searchInput);
-					container.addChild(new Spacer(1));
+					if (!compact()) container.addChild(new Spacer(1));
 					container.addChild(listContainer);
-					container.addChild(new Spacer(1));
+					if (!compact()) container.addChild(new Spacer(1));
 					container.addChild(new Text(theme.fg("muted", "type to search · ↑↓ navigate · tab favorite · enter select · esc cancel"), 0, 0));
 					container.addChild(new Text(border, 0, 0));
 					return container.render(width);

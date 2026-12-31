@@ -126,6 +126,20 @@ test("going back in the tree brings back the list as it was at that point, a lon
 	await pi.dispose();
 });
 
+test("the task card fits a short terminal and pages through its items", async (t) => {
+	const pi = await startPi({ extensions, replies: [write(...Array.from({ length: 8 }, (_, i): [string, string] => [`Step ${i + 1}`, "pending"])), fauxAssistantMessage("Started.")] });
+	await pi.session.prompt("start");
+	pi.ui.tui.terminal.rows = 7;
+	const showing = pi.command("/tasks");
+	t.after(async () => { pi.ui.open?.component.handleInput("\x1b"); await showing; await pi.dispose(); });
+	const card = await until(() => pi.ui.open?.component);
+	assert.ok(card.render(60).length <= 7);
+	for (let i = 0; i < 3; i++) { card.handleInput("\x1b[6~"); card.render(60); }
+	assert.ok(plain(card.render(60)).some((line) => line.includes("Step 8")));
+	card.handleInput("\x1b");
+	await showing;
+});
+
 test("a list Pi leaves alone for two of the user's prompts goes away, and doesn't come back when the session is reloaded", async () => {
 	const seen: string[] = [];
 	const reply = (text: string) => (context: any) => (seen.push(JSON.stringify(context.messages.at(-1).content)), fauxAssistantMessage(text));

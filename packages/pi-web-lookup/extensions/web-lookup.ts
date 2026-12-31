@@ -143,7 +143,8 @@ export default function (pi: ExtensionAPI) {
 			if (!cut.truncated) return { content: [{ type: "text", text: text || `(the page has no text${html ? "; it probably needs JavaScript to show its content" : ""})` }], details: { url: response.url } };
 			const file = join(mkdtempSync(join(tmpdir(), "pi-web-lookup-")), "page.md");
 			writeFileSync(file, text);
-			const note = `\n\n[Cut at ${cut.outputLines} of ${cut.totalLines} lines (${formatSize(cut.totalBytes)}). The full page is in ${file}; read it from line ${cut.outputLines + 1} for the rest.]`;
+			const rest = cut.firstLineExceedsLimit ? "the first line exceeds the preview limit" : `read it from line ${cut.outputLines + 1} for the rest`;
+			const note = `\n\n[Cut at ${cut.outputLines} of ${cut.totalLines} lines (${formatSize(cut.totalBytes)}). The full page is in ${file}; ${rest}.]`;
 			return { content: [{ type: "text", text: cut.content + note }], details: { url: response.url, file } };
 		},
 	});

@@ -28,7 +28,10 @@ async function codexUsage(ctx: ExtensionContext): Promise<Window[]> {
 		headers: { Authorization: `Bearer ${auth.apiKey}`, "ChatGPT-Account-Id": account },
 		signal: AbortSignal.timeout(10_000),
 	});
-	if (!response.ok) throw new Error("Codex usage unavailable");
+	if (!response.ok) {
+		await response.body?.cancel().catch(() => {});
+		throw new Error("Codex usage unavailable");
+	}
 	const data = await response.json() as { rate_limit?: { primary_window?: Window; secondary_window?: Window } };
 	const windows = [data.rate_limit?.primary_window, data.rate_limit?.secondary_window].filter(
 		(w): w is Window => !!w && Number.isFinite(w.used_percent) && Number.isFinite(w.limit_window_seconds) && w.limit_window_seconds > 0 && Number.isFinite(w.reset_at) && w.reset_at > 0,

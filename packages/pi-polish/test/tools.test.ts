@@ -4,6 +4,7 @@ import { createServer } from "node:http";
 import { basename, dirname, join } from "node:path";
 import { test } from "node:test";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
+import { visibleWidth } from "@earendil-works/pi-tui";
 import { fauxAssistantMessage, fauxToolCall, plain, shortenTimers, startPi, theme, until } from "../../../test/harness.mts";
 
 const extensions = ["packages/pi-polish/extensions/tools.ts"];
@@ -15,6 +16,47 @@ function row(pi: Pi, name: string, id: string, args: unknown, expanded = false) 
 	return pi.runner.resolveToolRenderers(name, () => undefined)!.renderCall!(args, theme, context as any);
 }
 const click = (component: any) => component.handleMouse({ type: "click", button: "left", x: 0, y: 0 });
+
+test("a pending history redraw is cancelled when the session shuts down", async () => {
+	const pi = await startPi({ extensions });
+	await pi.dispose();
+	await new Promise((resolve) => setTimeout(resolve, 10));
+});
+
+test("tool rows fit narrow terminals", async (t) => {
+	const pi = await startPi({ extensions });
+	t.after(() => pi.dispose());
+	for (const expanded of [false, true]) {
+		const command = row(pi, "bash", "b1", { command: "echo a long command" }, expanded);
+		for (const width of [6, 8, 11]) for (const line of command.render(width)) assert.ok(visibleWidth(line) <= width);
+	}
+	const calls = ["echo one", "echo two"].map((command, i) => fauxToolCall("bash", { command }, { id: `c${i}` }));
+	pi.faux.setResponses([fauxAssistantMessage(calls), fauxAssistantMessage("Done.")]);
+	await pi.session.prompt("run them");
+	const group = row(pi, "bash", "c0", calls[0].arguments, true);
+	for (const width of [6, 8, 11]) for (const line of group.render(width)) assert.ok(visibleWidth(line) <= width);
+});
+
+test("file diffs and errors fit narrow terminals", async (t) => {
+	const pi = await startPi({ extensions });
+	t.after(() => pi.dispose());
+	const renderers = pi.runner.resolveToolRenderers("edit", () => undefined)!;
+	for (const failed of [false, true]) {
+		const context = { args: { path: "test.txt" }, toolCallId: "e1", state: {}, isError: failed, invalidate() {} };
+		const result = failed ? { content: [{ type: "text", text: "Text not found" }] } : { content: [], details: { diff: "-1 old text\n+1 new text" } };
+		const body = renderers.renderResult!(result as any, { expanded: true, isPartial: false }, theme, context as any);
+		for (const width of [2, 6, 8, 11]) for (const line of body.render(width)) assert.ok(visibleWidth(line) <= width);
+		assert.ok(plain(body.render(2)).join("").replace(/\s/g, "").includes(failed ? "Textnotfound" : "newtext"));
+	}
+});
+
+test("external tool renderers fit narrow terminals", async (t) => {
+	const pi = await startPi({ extensions });
+	t.after(() => pi.dispose());
+	const own = { renderCall: () => ({ invalidate() {}, render: (width: number) => ["x".repeat(width)] }) };
+	const renderer = pi.runner.resolveToolRenderers("external", () => own as any)!.renderCall!({}, theme, { expanded: false } as any);
+	for (const width of [6, 8, 11]) for (const line of renderer.render(width)) assert.ok(visibleWidth(line) <= width);
+});
 
 test("consecutive reads, commands and fetches fold into one summary row, which a click or ctrl+o opens", async () => {
 	// pi-web-lookup's web_fetch joins the group too, and pi-tasklist's todo calls don't split it

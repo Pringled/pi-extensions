@@ -8,10 +8,13 @@ test("/recap adds the model's recap to the conversation, and the model doesn't s
 	let sent = "";
 	const pi = await startPi({
 		extensions,
-		replies: [fauxAssistantMessage("Fixed `parse()`.\n\nNext: run the tests."), (context: any) => ((sent = JSON.stringify(context.messages)), fauxAssistantMessage("ok"))],
+		replies: [fauxAssistantMessage("Fixed \x1b[2J`parse()`.\n\nNext: run the tests."), (context: any) => ((sent = JSON.stringify(context.messages)), fauxAssistantMessage("ok"))],
 	});
 	await pi.command("/recap");
 	const entry: any = pi.session.sessionManager.getBranch().find((e: any) => e.customType === "recap");
+	assert.equal(entry.data, "Fixed parse(). Next: run the tests.");
+	const restored = pi.session.extensionRunner.getEntryRenderer("recap")!({ data: "\x1b[2JOld recap" } as any, { expanded: false } as any, theme)!;
+	assert.ok(!restored.render(80).join("").includes("\x1b[2J"));
 	const lines = (width: number) => plain(pi.session.extensionRunner.getEntryRenderer("recap")!(entry, { expanded: false } as any, theme)!.render(width));
 	assert.deepEqual(lines(100), ["  Recap  Fixed parse(). Next: run the tests."]);
 	assert.deepEqual(lines(35), ["  Recap  Fixed parse(). Next: run", "         the tests."]);
