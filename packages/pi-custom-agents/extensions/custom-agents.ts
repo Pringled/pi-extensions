@@ -93,6 +93,10 @@ function agents(): Agent[] {
 			const { description, model, context, auto, tools, skills, check, worktree, prompt, steps } = readAgent(name);
 			if (steps !== undefined && check) throw new Error("check needs a step that it belongs to, so set it there");
 			if (check !== undefined && typeof check !== "string") throw new Error("check needs a command");
+			if (model !== undefined && typeof model !== "string") throw new Error("model needs a string");
+			for (const [setting, value] of [["worktree", worktree], ["auto", auto]] as const) {
+				if (value !== undefined && typeof value !== "boolean") throw new Error(`${setting} needs a boolean`);
+			}
 			// A step can be another agent's file, as long as that has no steps of its own
 			const other = (step: string) => {
 				if (!files.includes(`${step}.md`)) return undefined;
@@ -507,6 +511,7 @@ export default function (pi: ExtensionAPI) {
 		const agent = agents().find((agent) => agent.name === first);
 		if (saved && !agent?.steps && !agent?.error) return { problem: `${first} no longer has steps to continue`, type: "error" };
 		if (agent?.error) return { problem: agent.error, type: "error" };
+		if (agent?.context != null && agent.context !== "" && agent.context !== "fork") return { problem: `${first}.md: context must be fork when run directly; step names work only in a workflow`, type: "error" };
 		const current = ctx.model && `${ctx.model.provider}/${ctx.model.id}`;
 		const label = agent ? named(args) : prompted(args);
 		// A plain prompt or an agent without steps runs as one step without a name
@@ -582,10 +587,14 @@ export default function (pi: ExtensionAPI) {
 			let model: string | undefined;
 			let forked = false;
 			let continues = false;
-			for (let flag; (flag = /^(?:--model\s+(\S+)|--fork|--continue)(?:\s+|$)/.exec(args)); args = args.slice(flag[0].length)) {
+			while (args) {
+				if (/^--model(?:\s+(?=--|$)|$)/.test(args)) return ctx.ui.notify("--model needs a model", "error");
+				const flag = /^(?:--model\s+(\S+)|--fork|--continue)(?:\s+|$)/.exec(args);
+				if (!flag) break;
 				if (flag[1]) model = flag[1];
 				else if (flag[0].startsWith("--continue")) continues = true;
 				else forked = true;
+				args = args.slice(flag[0].length);
 			}
 			if (!args && !continues) {
 				const list = agents().map((agent) => `${agent.name}${agent.description ? ` · ${agent.description}` : ""}`);

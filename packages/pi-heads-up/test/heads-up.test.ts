@@ -24,6 +24,15 @@ for (const [reply, shown] of [["The tests weren't run.", ["  Heads-up    The tes
 	});
 }
 
+test("a heads-up fits a narrow terminal without losing its message", async () => {
+	const pi = await startPi({ extensions });
+	const row = pi.runner.getEntryRenderer("heads-up")!({ data: "Tests failed" } as any, { expanded: false } as any, theme)!;
+	const lines = plain(row.render(12));
+	assert.ok(lines.every((line) => line.length <= 12));
+	assert.match(lines.join(" "), /Tests failed/);
+	await pi.dispose();
+});
+
 test("the second look starts from the messages pi last sent, so it reuses their prompt cache", async () => {
 	const seen: any[][] = [];
 	const look = (reply: ReturnType<typeof fauxAssistantMessage>) => (context: any) => (seen.push(context.messages), reply);
@@ -36,6 +45,24 @@ test("the second look starts from the messages pi last sent, so it reuses their 
 	assert.equal(seen.length, 2);
 	// The folded messages pi sent, then its reply and the question
 	assert.deepEqual(seen[1].slice(0, -2), seen[0]);
+	await pi.dispose();
+});
+
+test("a session change cancels a second look still in flight", async () => {
+	let signal: AbortSignal | undefined;
+	let finish!: (reply: ReturnType<typeof fauxAssistantMessage>) => void;
+	const pi = await startPi({
+		extensions,
+		replies: [threeCalls, fauxAssistantMessage("All done."), (_context, options) => {
+			signal = options?.signal;
+			return new Promise((resolve) => { finish = resolve; });
+		}],
+	});
+	await pi.session.prompt("do it");
+	await until(() => signal);
+	await pi.runner.emit({ type: "session_start", reason: "new" });
+	assert.equal(signal!.aborted, true);
+	finish(fauxAssistantMessage("This belongs to the old session."));
 	await pi.dispose();
 });
 

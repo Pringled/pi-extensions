@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
-import { existsSync, readFileSync, rmSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join, parse } from "node:path";
 import { test } from "node:test";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { plain, startPi, until } from "../../../test/harness.mts";
@@ -43,6 +43,54 @@ test("/pick lists favorites and recents first, filters as you type and switches 
 	await pi.dispose();
 });
 
+test("model changes in one session preserve favorites added in another", async () => {
+	rmSync(join(getAgentDir(), "model-picker-state.json"), { force: true });
+	const first = await startPi({ extensions, models: ["alpha", "beta"] });
+	const second = await startPi({ extensions, models: ["alpha", "beta"] });
+	await first.command("/fav");
+	await second.session.setModel(second.faux.getModel("beta")!);
+	assert.deepEqual(read("model-picker-state.json").favorites, ["faux/alpha"]);
+	await first.command("/fav");
+	await second.session.setModel(second.faux.getModel("alpha")!);
+	await second.command("/fav");
+	assert.deepEqual(read("model-picker-state.json").favorites, ["faux/alpha"]);
+	await first.dispose();
+	await second.dispose();
+});
+
+test("invalid saved entries don't break startup or discard valid picker state", async (t) => {
+	const path = join(getAgentDir(), "model-picker-state.json");
+	const previous = existsSync(path) ? readFileSync(path) : undefined;
+	t.after(() => previous ? writeFileSync(path, previous) : rmSync(path, { force: true }));
+	writeFileSync(path, JSON.stringify({ favorites: ["faux/alpha", null], recents: ["faux/alpha", 42], folders: { [getAgentDir()]: 42, "/valid": "faux/alpha" } }));
+	const pi = await startPi({ extensions, models: ["alpha", "beta"], settings: { modelPick: { folders: [getAgentDir()] } } });
+	await pi.session.setModel(pi.faux.getModel("beta")!);
+	assert.deepEqual(read("model-picker-state.json"), { favorites: ["faux/alpha"], recents: ["faux/beta", "faux/alpha"], folders: { [getAgentDir()]: "faux/beta", "/valid": "faux/alpha" } });
+	await pi.dispose();
+});
+
+test("model switching still works when picker state cannot be saved", async (t) => {
+	const path = join(getAgentDir(), "model-picker-state.json");
+	rmSync(path, { force: true, recursive: true });
+	mkdirSync(path);
+	t.after(() => rmSync(path, { force: true, recursive: true }));
+	const pi = await startPi({ extensions, models: ["alpha", "beta"] });
+	await pi.session.setModel(pi.faux.getModel("beta")!);
+	assert.equal(pi.session.model?.id, "beta");
+	assert.match(pi.ui.notes.at(-1)?.message ?? "", /couldn't save/i);
+	await pi.command("/fav");
+	assert.equal(pi.ui.notes.at(-1)?.type, "warning");
+	assert.match(pi.ui.notes.at(-1)?.message ?? "", /couldn't save/i);
+	const picking = pi.command("/pick");
+	const picker = await until(() => pi.ui.open?.component);
+	picker.handleInput("\t");
+	assert.equal(pi.ui.notes.at(-1)?.type, "warning");
+	assert.ok(!plain(picker.render(80)).some((line) => line === "Favorites"));
+	picker.handleInput("\x1b");
+	await picking;
+	await pi.dispose();
+});
+
 test("the model picked last becomes the default for new sessions, unless rememberLast is off", async () => {
 	for (const rememberLast of [true, false]) {
 		rmSync(join(getAgentDir(), "settings.json"), { force: true });
@@ -51,6 +99,14 @@ test("the model picked last becomes the default for new sessions, unless remembe
 		assert.equal(read("settings.json").defaultModel, rememberLast ? "beta" : undefined);
 		await pi.dispose();
 	}
+});
+
+test("the filesystem root remembers the model for projects beneath it", async () => {
+	const root = parse(getAgentDir()).root;
+	const pi = await startPi({ extensions, models: ["alpha", "beta"], settings: { modelPick: { folders: [root] } } });
+	await pi.session.setModel(pi.faux.getModel("beta")!);
+	assert.equal(read("model-picker-state.json").folders[root], "faux/beta");
+	await pi.dispose();
 });
 
 test("a listed folder remembers its own last model for new sessions under it, apart from the default elsewhere", async () => {

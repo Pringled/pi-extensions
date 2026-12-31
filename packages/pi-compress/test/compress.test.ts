@@ -124,6 +124,26 @@ test("near the threshold the summary is written in the background, and the compa
 	await pi.dispose();
 });
 
+test("shutdown cancels an unfinished background summary", async () => {
+	let signal: AbortSignal | undefined;
+	let finish!: (reply: ReturnType<typeof fauxAssistantMessage>) => void;
+	const reply = (context: any, options: any) => {
+		if (JSON.stringify(context.messages.at(-1)).includes("[Compaction]")) {
+			signal = options.signal;
+			return new Promise<ReturnType<typeof fauxAssistantMessage>>((resolve) => { finish = resolve; });
+		}
+		return fauxAssistantMessage("Done.");
+	};
+	const pi = await startPi({ extensions, settings: { compaction: { reserveTokens: 91_000, keepRecentTokens: 20_000 } }, replies: [reply, reply] });
+	await pi.session.prompt(`read it ${"word ".repeat(20_000)}`);
+	await until(() => signal);
+	await pi.runner.emit({ type: "session_shutdown", reason: "quit" });
+	const aborted = signal!.aborted;
+	finish(fauxAssistantMessage("## Goal\nOld summary."));
+	assert.equal(aborted, true);
+	await pi.dispose();
+});
+
 test("when Pi compacts on the turn the background summary would start, it asks for one summary instead of two", async () => {
 	let asks = 0;
 	let asksBeforeNextRequest = -1;

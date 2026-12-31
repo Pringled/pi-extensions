@@ -11,7 +11,7 @@ test("a job that prints a counter shows the time it has left at its pace so far,
 	Date.now = () => realNow() + skew;
 	t.after(() => (Date.now = realNow));
 	const pi = await bgRun("./scripts/count.sh", ["Started it."]);
-	writeFileSync(join(pi.cwd, "scripts/count.sh"), "#!/bin/sh\necho fetched 1/10\nsleep 0.5\necho fetched 3/10\nfor i in 1 2 3; do echo retry 1/3; done\nsleep 30\n");
+	writeFileSync(join(pi.cwd, "scripts/count.sh"), "#!/bin/sh\nprintf 'fetched 1/'\nsleep 0.1\nprintf '10\\n'\nsleep 0.5\nprintf 'fetched 3/'\nsleep 0.1\nprintf '10\\n'\nfor i in 1 2 3; do echo retry 1/3; done\nsleep 30\n");
 	chmodSync(join(pi.cwd, "scripts/count.sh"), 0o755);
 	await pi.session.prompt("run the job");
 	const line = () => pi.ui.widget("background-jobs")?.[0] ?? "";
@@ -58,6 +58,7 @@ test("the jobs line shows a job's latest line without its text progress bar", as
 		["  0%|          | 0/1954 [00:00<?, ?it/s]", "0% 0/1954 [00:00<?, ?it/s]"],
 		// Brackets, pipes and dots that aren't a bar stay
 		["epoch 3/10 [val] loss 0.41 | acc 0.88 [...]", "epoch 3/10 [val] loss 0.41 | acc 0.88 [...]"],
+		["|" + "█".repeat(20_000), "|"],
 	]) {
 		const pi = await bgRun("./scripts/bar.sh", ["Started it."]);
 		writeFileSync(join(pi.cwd, "scripts/bar.sh"), `#!/bin/sh\nprintf '%s\\n' '${printed}'\nsleep 30\n`);

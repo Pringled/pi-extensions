@@ -134,10 +134,10 @@ function forget(dir: string, name: unknown): boolean {
 
 export default function (pi: ExtensionAPI) {
 	let turn: { reply: string; prompt: string } | undefined;
-	let pending: Promise<void> | undefined;
-	// Quitting right after a correction would otherwise lose it: the check gets up to 10 seconds to finish
+	const pending = new Set<Promise<void>>();
+	// Quitting right after a correction would otherwise lose it: the checks get up to 10 seconds to finish
 	pi.on("session_shutdown", async () => {
-		if (pending) await Promise.race([pending, new Promise((r) => setTimeout(r, 10_000).unref())]);
+		if (pending.size) await Promise.race([Promise.all(pending), new Promise((r) => setTimeout(r, 10_000).unref())]);
 	});
 	// Part of the conversation, so it scrolls along with it. The model doesn't see it
 	pi.registerEntryRenderer<string>("remembered", (entry, _options, theme) => ({
@@ -227,7 +227,8 @@ export default function (pi: ExtensionAPI) {
 			}
 		})();
 		// In the TUI Pi goes idle right away; elsewhere the run waits, so a print-mode run doesn't exit before the memory is written
-		pending = check;
+		pending.add(check);
+		void check.then(() => pending.delete(check));
 		if (ctx.mode !== "tui") await check;
 	});
 }

@@ -76,6 +76,18 @@ test("after the first list, Pi changes items by number, removes and adds items, 
 	await pi.dispose();
 });
 
+test("an update can clear an item's outdated result", async () => {
+	const pi = await startPi({ extensions, replies: [
+		fauxAssistantMessage(fauxToolCall("todo", { todos: [{ content: "Check the build", status: "in_progress", result: "failed before retry" }] })),
+		fauxAssistantMessage(fauxToolCall("todo", { update: [{ item: 1, result: "" }] })),
+		fauxAssistantMessage("Retrying."),
+	] });
+	await pi.session.prompt("retry the build");
+	const result: any = pi.session.messages.filter((m: any) => m.role === "toolResult" && m.toolName === "todo").at(-1);
+	assert.equal(result.details.todos[0].result, "");
+	await pi.dispose();
+});
+
 test("going back in the tree brings back the list as it was at that point, a long list shows only the next few items, and clicks unfold them or fold the list", async () => {
 	const pending = ["Write tests", "Add docs", "Benchmark", "Profile", "Release"].map((item): [string, string] => [item, "pending"]);
 	const pi = await startPi({

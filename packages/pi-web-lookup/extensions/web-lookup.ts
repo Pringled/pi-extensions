@@ -12,37 +12,42 @@ const HONEST = "pi-web-lookup (+https://github.com/pringled/pi-extensions)";
 
 const ENTITIES: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " ", mdash: "—", ndash: "–", hellip: "…", rsquo: "’", lsquo: "‘", rdquo: "”", ldquo: "“", copy: "©" };
 const decode = (text: string) =>
-	text.replace(/&(#x[\da-f]+|#\d+|\w+);/gi, (whole, code: string) =>
-		code[0] === "#" ? String.fromCodePoint(Number.parseInt(code.slice(code[1] === "x" || code[1] === "X" ? 2 : 1), code[1] === "x" || code[1] === "X" ? 16 : 10)) : (ENTITIES[code.toLowerCase()] ?? whole),
-	);
+	text.replace(/&(#x[\da-f]+|#\d+|\w+);/gi, (whole, code: string) => {
+		if (code[0] !== "#") return ENTITIES[code.toLowerCase()] ?? whole;
+		const hex = code[1] === "x" || code[1] === "X";
+		const point = Number.parseInt(code.slice(hex ? 2 : 1), hex ? 16 : 10);
+		return point === 0 || point > 0x10ffff || (point >= 0xd800 && point <= 0xdfff) ? "�" : String.fromCodePoint(point);
+	});
 
 /** Turns a page's HTML into markdown: the main content's headings, paragraphs, lists, links, tables and code, without menus or scripts. */
 export function toMarkdown(html: string, base: string): string {
 	// A ">" inside a quoted attribute would end the tag early for the patterns below, so escape it first
-	html = html.replace(/<!--[^]*?-->/g, "").replace(/="[^"]*"/g, (value) => value.replace(/</g, "&lt;").replace(/>/g, "&gt;"));
+	html = html.replace(/<!--[^]*?-->/g, "").replace(/=\s*(?:"[^"]*"|'[^']*')/g, (value) => value.replace(/</g, "&lt;").replace(/>/g, "&gt;"));
 	const title = decode(/<title[^>]*>([^]*?)<\/title>/i.exec(html)?.[1]?.trim() ?? "");
 	// The page's own main content when it marks it, so menus and footers stay out
 	let body = /<main[^>]*>([^]*?)<\/main>/i.exec(html)?.[1] ?? /<article[^>]*>([^]*?)<\/article>/i.exec(html)?.[1] ?? /<body[^>]*>([^]*?)<\/body>/i.exec(html)?.[1] ?? html;
 	body = body
 		.replace(/<(script|style|noscript|svg|nav|header|footer|aside|form|iframe|template|button)\b[^]*?<\/\1>/gi, "")
-		.replace(/<pre[^>]*>([^]*?)<\/pre>/gi, (_, code: string) => `\n\n\`\`\`\n${decode(code.replace(/<[^>]+>/g, "")).trim()}\n\`\`\`\n\n`)
-		.replace(/<h([1-6])[^>]*>([^]*?)<\/h\1>/gi, (_, level: string, text: string) => `\n\n${"#".repeat(Number(level))} ${text.replace(/<[^>]+>/g, "").trim()}\n\n`)
-		.replace(/<a\b[^>]*href="([^"]*)"[^>]*>([^]*?)<\/a>/gi, (_, href: string, text: string) => {
-			const label = text.replace(/<[^>]+>/g, "").trim();
-			if (!label || href.startsWith("#") || href.startsWith("javascript:")) return label;
+		.replace(/<pre[^>]*>([^]*?)<\/pre>/gi, (_, code: string) => `\n\n\`\`\`\n${code.replace(/<[^<>]+>/g, "").trim()}\n\`\`\`\n\n`)
+		.replace(/<h([1-6])[^>]*>([^]*?)<\/h\1>/gi, (_, level: string, text: string) => `\n\n${"#".repeat(Number(level))} ${text.replace(/<[^<>]+>/g, "").trim()}\n\n`)
+		.replace(/<a\b[^>]*\shref\s*=\s*(["'])(.*?)\1[^>]*>([^]*?)<\/a>/gi, (_, _quote: string, href: string, text: string) => {
+			const label = text.replace(/<[^<>]+>/g, "").trim();
+			const target = decode(href).trim();
+			if (!label || target.startsWith("#")) return label;
 			try {
-				return `[${label}](${new URL(decode(href), base).href})`;
+				const url = new URL(target, base);
+				return url.protocol === "javascript:" ? label : `[${label}](${url.href})`;
 			} catch {
 				return label;
 			}
 		})
-		.replace(/<code[^>]*>([^]*?)<\/code>/gi, (_, code: string) => `\`${code.replace(/<[^>]+>/g, "")}\``)
+		.replace(/<code[^>]*>([^]*?)<\/code>/gi, (_, code: string) => `\`${code.replace(/<[^<>]+>/g, "")}\``)
 		.replace(/<(strong|b)\b[^>]*>([^]*?)<\/\1>/gi, "**$2**")
 		.replace(/<li[^>]*>/gi, "\n- ")
 		.replace(/<\/(td|th)>/gi, " | ")
 		.replace(/<br\s*\/?>/gi, "\n")
 		.replace(/<\/?(p|div|section|ul|ol|table|tr|blockquote|dl|dt|dd|figure|h[1-6])\b[^>]*>/gi, "\n\n")
-		.replace(/<[^>]+>/g, "");
+		.replace(/<[^<>]+>/g, "");
 	const text = decode(body)
 		.split("\n")
 		.map((line) => line.replace(/[ \t ]+/g, " ").trim())
@@ -102,10 +107,19 @@ export default function (pi: ExtensionAPI) {
 					signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(TIMEOUT_MS)]) : AbortSignal.timeout(TIMEOUT_MS),
 				});
 			let response = await get(BROWSER);
-			if (response.status === 403 || response.status === 429) response = await get(HONEST);
-			if (!response.ok) throw new Error(`${response.status} ${response.statusText} from ${url}`);
+			if (response.status === 403 || response.status === 429) {
+				await response.body?.cancel().catch(() => {});
+				response = await get(HONEST);
+			}
 			const type = response.headers.get("content-type") ?? "";
-			if (!/^text\/|json|xml|javascript/.test(type) && type) throw new Error(`${url} is ${type.split(";")[0]}, which can't be read as text`);
+			const mediaType = type.split(";")[0];
+			const mime = mediaType.trim().toLowerCase();
+			const rejection = !response.ok ? `${response.status} ${response.statusText} from ${url}`
+				: mime && !/^text\/|json|xml|javascript/.test(mime) ? `${url} is ${mediaType}, which can't be read as text` : undefined;
+			if (rejection) {
+				await response.body?.cancel().catch(() => {});
+				throw new Error(rejection);
+			}
 			// Counted while it downloads, since a streamed response doesn't say its size up front
 			const chunks: Uint8Array[] = [];
 			let size = 0;
@@ -113,12 +127,19 @@ export default function (pi: ExtensionAPI) {
 				if ((size += chunk.length) > MAX_DOWNLOAD) throw new Error(`${url} is larger than ${formatSize(MAX_DOWNLOAD)}`);
 				chunks.push(chunk);
 			}
-			const body = Buffer.concat(chunks).toString("utf8");
-			const html = /html/.test(type) || (!type && /^\s*<(!doctype|html)/i.test(body));
-			const text = html ? toMarkdown(body, response.url) : /json/.test(type) ? indented(body) : /<(urlset|sitemapindex)\b/.test(body) ? sitemap(body) : body;
+			const charset = /(?:^|;)\s*charset\s*=\s*(?:"([^"]+)"|([^;\s]+))/i.exec(type);
+			let decoder: TextDecoder;
+			try {
+				decoder = new TextDecoder(charset?.[1] ?? charset?.[2] ?? "utf-8");
+			} catch {
+				decoder = new TextDecoder();
+			}
+			const body = decoder.decode(Buffer.concat(chunks));
+			const html = /html/.test(mime) || (!mime && /^\s*<(!doctype|html)/i.test(body));
+			const text = html ? toMarkdown(body, response.url) : /json/.test(mime) ? indented(body) : /<(urlset|sitemapindex)\b/.test(body) ? sitemap(body) : body;
 			const cut = truncateHead(text);
 			// A first line longer than the whole limit, such as minified code, is cut within the line
-			if (cut.firstLineExceedsLimit) cut.content = text.slice(0, cut.maxBytes);
+			if (cut.firstLineExceedsLimit) cut.content = new TextDecoder().decode(Buffer.from(text).subarray(0, cut.maxBytes), { stream: true });
 			if (!cut.truncated) return { content: [{ type: "text", text: text || `(the page has no text${html ? "; it probably needs JavaScript to show its content" : ""})` }], details: { url: response.url } };
 			const file = join(mkdtempSync(join(tmpdir(), "pi-web-lookup-")), "page.md");
 			writeFileSync(file, text);

@@ -15,7 +15,7 @@ const MAX_DEPTH = 5;
 // Keeps a look around quick in a very large folder
 const MAX_ENTRIES = 20_000;
 const MAX_IN_FOLDER = 2000;
-const PATHS = process.platform === "win32" ? /(?:\b[a-z]:)?[\p{L}\p{N}_@.+/~\\-]+/giu : /[\p{L}\p{N}_@.+/~-]+/gu;
+const PATHS = process.platform === "win32" ? /(?:\b[a-z]:)?[\p{L}\p{N}_@.+/~\\-]+/giu : /(?:[\p{L}\p{N}_@.+/~-]|\\ )+/gu;
 // These can have spaces
 const QUOTED = /(?<=")[^"\n]+(?=")|(?<=')[^'\n]+(?=')/g;
 
@@ -104,7 +104,8 @@ export function madeSince(cwd: string, since: number, text: string, moved: Set<s
 	const found = new Map(filesIn(realFolder(cwd)).map((file) => [file.path, file]));
 	// A path in a command or its output may be outside the project
 	const start = text.slice(0, 100_000);
-	for (const word of new Set([...(start.match(PATHS) ?? []), ...(start.match(QUOTED) ?? [])])) {
+	const paths = (start.match(PATHS) ?? []).map((word) => process.platform === "win32" ? word : word.replace(/\\ /g, " "));
+	for (const word of new Set([...paths, ...(start.match(QUOTED) ?? [])])) {
 		const name = word.replace(/\.+$/, "");
 		if (!isArtifact(name) || inSkipped(name)) continue;
 		const file = look(absolute(name, cwd));

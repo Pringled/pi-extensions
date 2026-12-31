@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
@@ -81,6 +81,16 @@ for (const [line, label] of [["/agent explore", "agent explore"], ["/agent --for
 	});
 }
 
+test("a model flag without a model is reported instead of starting an agent", async () => {
+	const pi = await startPi({ extensions });
+	for (const args of ["--model", "--fork --model", "--model --fork review"]) {
+		await pi.command(`/agent ${args}`);
+		assert.match(pi.ui.notes.at(-1)?.message ?? "", /--model needs a model/);
+		assert.deepEqual(pi.ui.widget("subagents"), []);
+	}
+	await pi.dispose();
+});
+
 test("an agent file with broken frontmatter says what's wrong without breaking the other agents", async () => {
 	writeFileSync(join(getAgentDir(), "agents", "broken.md"), "---\ndescription: Shrink it: fast\n---\nShrink it.\n");
 	const pi = await startPi({ extensions });
@@ -90,6 +100,31 @@ test("an agent file with broken frontmatter says what's wrong without breaking t
 	assert.match(pi.ui.notes.at(-1)!.message, /^broken\.md can't be read: /);
 	assert.equal(pi.ui.notes.at(-1)!.type, "error");
 	assert.deepEqual(pi.ui.widget("subagents"), []);
+	await pi.dispose();
+});
+
+for (const [setting, value, type] of [["worktree", '"true"', "boolean"], ["auto", '"true"', "boolean"], ["model", "42", "string"]]) {
+	test(`an agent file rejects a non-${type} ${setting} setting`, async (t) => {
+		const file = join(getAgentDir(), "agents", `bad-${setting}.md`);
+		writeFileSync(file, `---\n${setting}: ${value}\n---\nWork.\n`);
+		t.after(() => rmSync(file, { force: true }));
+		const pi = await startPi({ extensions });
+		await pi.command(`/agent bad-${setting}`);
+		assert.match(pi.ui.notes.at(-1)?.message ?? "", new RegExp(`${setting} needs a ${type}`));
+		await pi.dispose();
+	});
+}
+
+test("an agent file rejects an unknown conversation context", async (t) => {
+	const file = join(getAgentDir(), "agents", "bad-context.md");
+	writeFileSync(file, "---\ncontext: frok\n---\nWork.\n");
+	t.after(() => rmSync(file, { force: true }));
+	const pi = await startPi({ extensions });
+	await pi.command("/agent bad-context");
+	assert.match(pi.ui.notes.at(-1)?.message ?? "", /context must be fork/);
+	// The same setting may name an earlier step when the file is used inside a workflow.
+	const groups = parseSteps(["plan", "build"], "# plan\nPlan.", (name) => name === "build" ? { prompt: "Build.", context: "plan" } : undefined);
+	assert.equal(groups[1][0].context, "plan");
 	await pi.dispose();
 });
 
@@ -489,6 +524,9 @@ for (const [steps, body, error] of [
 	[[{ parallel: ["a"], model: "x" }], "# a\nA.", /parallel takes no other settings/],
 	["a", "# a\nA.", /steps needs a list/],
 	[[{ name: "a", check: true }], "# a\nA.", /step a needs a command for check/],
+	[[{ name: "a", model: 42 }], "# a\nA.", /step a needs a string for model/],
+	[[{ name: "a", pause: "false" }, "b"], "# a\nA.\n# b\nB.", /step a needs a boolean for pause/],
+	[[{ name: "a", worktree: "false" }], "# a\nA.", /step a needs a boolean for worktree/],
 	[["a", { name: "b", pause: true }], "# a\nA.\n# b\nB.", /step b has pause, but no step comes after it/],
 ] as const) {
 	test(`steps with a mistake say what's wrong: ${error.source}`, () => {

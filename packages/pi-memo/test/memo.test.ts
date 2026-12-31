@@ -121,6 +121,30 @@ test("a heads-up note isn't checked for memories, since the user didn't say it",
 	await pi.dispose();
 });
 
+test("shutdown waits for an older memory check even after a newer one finishes", async () => {
+	let finish!: (reply: ReturnType<typeof fauxAssistantMessage>) => void;
+	let started = false;
+	const pi = await startPi({ extensions, replies: [
+		fauxAssistantMessage("First."),
+		() => { started = true; return new Promise((resolve) => { finish = resolve; }); },
+		fauxAssistantMessage("Second."),
+		fauxAssistantMessage('{"memories": [{"name": "second", "hook": "Second rule", "content": "Second rule."}]}'),
+	] });
+	await pi.session.prompt("first");
+	await until(() => started);
+	await pi.session.prompt("second");
+	await until(() => existsSync(join(memoryDir(pi.cwd), "second.md")));
+	let stopped = false;
+	const shutdown = pi.runner.emit({ type: "session_shutdown", reason: "quit" }).then(() => { stopped = true; });
+	await new Promise<void>((resolve) => setImmediate(resolve));
+	const stoppedEarly = stopped;
+	finish(fauxAssistantMessage('{"memories": [{"name": "first", "hook": "First rule", "content": "First rule."}]}'));
+	await shutdown;
+	assert.equal(stoppedEarly, false);
+	assert.ok(existsSync(join(memoryDir(pi.cwd), "first.md")));
+	await pi.dispose();
+});
+
 test("a memory saved while Pi works on your next message shows under that reply", async () => {
 	let answer = (_: any) => {};
 	const pi = await startPi({ extensions });

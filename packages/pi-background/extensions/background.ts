@@ -1,6 +1,7 @@
 import { closeSync, createWriteStream, fstatSync, mkdirSync, openSync, readSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { StringDecoder } from "node:string_decoder";
 import {
 	type BashOperations,
 	createBashToolDefinition,
@@ -33,6 +34,7 @@ const TAIL_BYTES = 64 * 1024;
 const AUTO_BACKGROUND_SECS = 120;
 const WAKE_DEBOUNCE_MS = 1000;
 const MAX_WAKES = 10;
+const MAX_WAKE_LINE = 2000;
 // A running job silent this long shows how long it has been quiet, since it may be stuck, and wakes Pi to check on it
 const SILENT_AFTER_MS = 10 * 60_000;
 // Finished jobs listed by /bg; older ones stay reachable as /bg <id>
@@ -126,11 +128,14 @@ function tail(path: string, lines: number): string {
 		if (size === 0) return "(no output)";
 		const start = Math.max(0, size - TAIL_BYTES);
 		const buf = Buffer.alloc(size - start);
-		let text = buf.subarray(0, readSync(fd, buf, 0, buf.length, start)).toString("utf8");
+		let bytes = buf.subarray(0, readSync(fd, buf, 0, buf.length, start));
+		// A byte-limited tail may begin in the middle of a UTF-8 character.
+		if (start > 0) while (bytes.length && (bytes[0] & 0xc0) === 0x80) bytes = bytes.subarray(1);
+		let text = bytes.toString("utf8");
 		// Start on a full line when the read began mid-line
 		if (start > 0) {
 			const nl = text.indexOf("\n");
-			if (nl >= 0) text = text.slice(nl + 1);
+			if (nl >= 0 && text.slice(nl + 1).trimEnd()) text = text.slice(nl + 1);
 		}
 		return text.trimEnd().split("\n").slice(-lines).join("\n") || "(no output)";
 	} finally {
@@ -189,8 +194,8 @@ type Pace = { readings: { at: number; done: number }[]; resets: number };
 
 /** A counter in a line, such as "epoch 2/4 step 100/400" (read outer to inner) or "45%": its label, the words before it, and the share done. */
 function counterOf(line: string): { label: string; done: number } | undefined {
-	const pairs = [...line.matchAll(/(\d+)\s*\/\s*(\d+)/g)].filter((m) => Number(m[2]) > 1 && Number(m[1]) <= Number(m[2]));
-	const percent = line.match(/(\d+(?:\.\d+)?)\s?%/);
+	const pairs = [...line.matchAll(/(?<!\d)(\d+)\s*\/\s*(\d+)/g)].filter((m) => Number(m[2]) > 1 && Number(m[1]) <= Number(m[2]));
+	const percent = line.match(/(?<!\d)(\d+(?:\.\d+)?)\s?%/);
 	const at = pairs.length ? pairs[0].index : percent && Number(percent[1]) <= 100 ? percent.index : undefined;
 	if (at === undefined) return undefined;
 	// Only the words, since a progress bar's blocks and timings before the count change with every update
@@ -253,8 +258,8 @@ function cleanLine(line: string): string {
 
 // A text progress bar in any language, by its shape rather than its library: a run of block or line characters, such as
 // tqdm's "|████▌     |" or rich's "━━━━╸━━━", or one drawn in brackets with = > # - _, such as "[=====>....]", "<===-->" or
-// "[###>---]", or an empty one at 0%. It shows as a row of blocks in the one-line jobs line, and the numbers around it say the same
-const PROGRESS_BAR = /[|[⸨<][█▉▊▋▌▍▎▏▓▒░■━╸╺#=>.\-_ ]*[█▉▊▋▌▍▎▏▓▒■━#=>][█▉▊▋▌▍▎▏▓▒░■━╸╺#=>.\-_ ]*[|\]⸩>]|\| {5,}\||[█▉▊▋▌▍▎▏▓▒░■━╸╺─]{3,}|#{10,}/g;
+// "[###>---]", or an empty one at 0%. The lookahead avoids expensive backtracking when a long bar hasn't closed yet.
+const PROGRESS_BAR = /[|[⸨<](?=[█▉▊▋▌▍▎▏▓▒░■━╸╺#=>.\-_ ]*[|\]⸩>])[█▉▊▋▌▍▎▏▓▒░■━╸╺#=>.\-_ ]*[█▉▊▋▌▍▎▏▓▒■━#=>][█▉▊▋▌▍▎▏▓▒░■━╸╺#=>.\-_ ]*[|\]⸩>]|\| {5,}\||[█▉▊▋▌▍▎▏▓▒░■━╸╺─]{3,}|#{10,}/g;
 
 /** A line for the jobs line, without its progress bar. */
 function withoutBar(line: string): string {
@@ -428,6 +433,7 @@ export default function (pi: ExtensionAPI) {
 
 	// Wakes the agent with output lines matching pattern, batched per second and capped per job
 	const watcher = (job: Job, pattern: RegExp) => {
+		const decoder = new StringDecoder("utf8");
 		let partial = "";
 		let pending: string[] = [];
 		let timer: NodeJS.Timeout | undefined;
@@ -438,7 +444,7 @@ export default function (pi: ExtensionAPI) {
 			if (job.status !== "running") return;
 			wakes++;
 			const capped = wakes === MAX_WAKES ? `\n(Reached ${MAX_WAKES} wake-ups; further matches are ignored, use bg_status to check.)` : "";
-			job.host.wake(`Background job ${job.id} output matched /${pattern.source}/ (still running):\n${pending.slice(-TAIL_LINES).join("\n")}${capped}`, {
+			job.host.wake(`Background job ${job.id} output matched /${pattern.source}/ (still running):\n${pending.join("\n")}${capped}`, {
 				headline: `${job.id} matched`,
 				last: pending[pending.length - 1] ?? "",
 				error: false,
@@ -447,11 +453,21 @@ export default function (pi: ExtensionAPI) {
 		};
 		return (data: Buffer) => {
 			if (wakes >= MAX_WAKES) return;
-			const lines = (partial + data.toString("utf8")).split(/\r?\n|\r/);
+			const lines = (partial + decoder.write(data)).split(/\r?\n|\r/);
 			partial = lines.pop() ?? "";
-			const hits = lines.filter((line) => pattern.test(line));
+			const hits = lines.flatMap((line) => {
+				const match = pattern.exec(line);
+				if (!match) return [];
+				if (line.length <= MAX_WAKE_LINE) return [line];
+				let start = Math.max(0, Math.min(match.index - 100, line.length - MAX_WAKE_LINE));
+				let end = start + MAX_WAKE_LINE;
+				// Don't split a UTF-16 surrogate pair at either edge.
+				if ((line.charCodeAt(start) & 0xfc00) === 0xdc00) start++;
+				if ((line.charCodeAt(end) & 0xfc00) === 0xdc00) end--;
+				return [`${start ? "…" : ""}${line.slice(start, end)}${end < line.length ? "…" : ""}`];
+			});
 			if (hits.length === 0) return;
-			pending.push(...hits);
+			pending = [...pending, ...hits.slice(-TAIL_LINES)].slice(-TAIL_LINES);
 			timer ??= setTimeout(flush, WAKE_DEBOUNCE_MS);
 		};
 	};
@@ -697,6 +713,8 @@ export default function (pi: ExtensionAPI) {
 		jobs.set(id, job);
 
 		const watch = pattern ? watcher(job, pattern) : undefined;
+		const decoder = new StringDecoder("utf8");
+		let partial = "";
 		// A job that hangs without output would otherwise go unnoticed until the user looks, and pi-goal-loop waits for it.
 		// Pi is woken once per quiet spell; output starts the count again
 		const silence = setTimeout(() => {
@@ -712,7 +730,9 @@ export default function (pi: ExtensionAPI) {
 			out.write(d);
 			watch?.(d);
 			job.lastOutput = Date.now();
-			const shown = d.toString("utf8").split("\n").map(cleanLine).filter((line) => line.trim());
+			const lines = (partial + decoder.write(d)).split("\n");
+			partial = (lines.pop() ?? "").slice(-TAIL_BYTES);
+			const shown = [...lines, partial].map(cleanLine).filter((line) => line.trim());
 			const last = shown.length ? withoutBar(shown.at(-1)!) : "";
 			if (last) job.lastLine = last;
 			for (const counter of shown.map(counterOf)) {

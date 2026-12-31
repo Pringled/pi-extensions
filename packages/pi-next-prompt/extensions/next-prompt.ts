@@ -27,6 +27,7 @@ export default function (pi: ExtensionAPI) {
 	});
 	pi.on("agent_start", async () => clear());
 	pi.on("session_tree", async () => clear());
+	pi.on("session_shutdown", async () => clear());
 
 	pi.on("agent_end", async (event, ctx) => {
 		const reply = event.messages.at(-1);
@@ -68,6 +69,8 @@ export default function (pi: ExtensionAPI) {
 	});
 
 	pi.on("session_start", async (_event, ctx) => {
+		clear();
+		lastRequest = [];
 		if (ctx.mode !== "tui") return;
 		const previous = ctx.ui.getEditorComponent();
 		ctx.ui.setEditorComponent((tui, theme, keybindings) => {

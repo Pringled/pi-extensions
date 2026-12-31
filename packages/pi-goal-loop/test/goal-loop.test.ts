@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import timers from "node:timers/promises";
 import { fauxAssistantMessage, fauxToolCall, startPi, until } from "../../../test/harness.mts";
 
 const extensions = ["packages/pi-goal-loop/extensions/goal-loop.ts"];
@@ -42,6 +43,38 @@ test("the goal check starts from the messages pi last sent, so it reuses their p
 	assert.equal(seen.length, 4);
 	assert.deepEqual(seen[1].slice(0, -2), seen[0]);
 	assert.deepEqual(seen[3].slice(0, -2), seen[2]);
+	await pi.dispose();
+});
+
+test("non-finite cost and time limits are rejected", async () => {
+	const pi = await startPi({ extensions });
+	for (const args of ["--cost Infinity", "--cost 1e999", `--time ${"9".repeat(310)}h`]) {
+		await pi.command(`/goal ${args} the work is done`);
+		assert.equal(pi.ui.notes.at(-1)?.type, "error");
+		assert.equal(goalMessages(pi).length, 0);
+	}
+	await pi.dispose();
+});
+
+test("clearing a goal cancels a pending retry timer", async (t) => {
+	const delay = t.mock.method(timers, "setTimeout");
+	const pi = await startPi({ extensions, replies: [fauxAssistantMessage("Started."), fauxAssistantMessage("", { stopReason: "error", errorMessage: "overloaded" })] });
+	await pi.command("/goal the work is done");
+	const retry = await until(() => delay.mock.calls[0]);
+	assert.equal(retry.arguments[0], 10_000);
+	const cancelled = assert.rejects(retry.result!, { name: "AbortError" });
+	await pi.command("/goal clear");
+	await cancelled;
+	await pi.dispose();
+});
+
+test("a failed goal check retries and can still complete", async (t) => {
+	const delay = timers.setTimeout;
+	t.mock.method(timers, "setTimeout", (...[ms, value, options]: Parameters<typeof delay>) =>
+		delay(ms === 10_000 ? 1 : ms, value, options));
+	const pi = await startPi({ extensions, replies: [fauxAssistantMessage("Done."), fauxAssistantMessage("", { stopReason: "error", errorMessage: "overloaded" }), fauxAssistantMessage("MET: work is done.")] });
+	await pi.command("/goal the work is done");
+	await until(() => goalMessages(pi).some((message) => message.startsWith("Goal met")));
 	await pi.dispose();
 });
 

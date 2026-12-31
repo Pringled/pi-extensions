@@ -1,3 +1,4 @@
+import timers from "node:timers/promises";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import { normalizeContext } from "@earendil-works/pi-ai";
 import { convertToLlm, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
@@ -163,7 +164,7 @@ export default function (pi: ExtensionAPI) {
 				if (flag[1] === "tokens") return ctx.ui.notify("--tokens was replaced by --cost and --time, such as --cost 10 --time 8h.", "error");
 				const name = flag[1] as "turns" | "time" | "cost";
 				const n = name === "time" ? time(flag[2]) : Number(flag[2].replace(/^\$/, "")) || undefined;
-				if (!n || n < 0 || (name === "turns" && !Number.isInteger(n))) {
+				if (!n || !Number.isFinite(n) || n < 0 || (name === "turns" && !Number.isInteger(n))) {
 					const example = { time: "hours or minutes, such as 8h or 90m", cost: "dollars, such as 10", turns: "a whole number, such as 50" }[name];
 					return ctx.ui.notify(`--${name} takes ${example}.`, "error");
 				}
@@ -260,7 +261,7 @@ export default function (pi: ExtensionAPI) {
 				return await run();
 			} catch (error) {
 				if (signal.aborted || attempt >= RETRY_DELAYS.length) throw error;
-				await new Promise((resolve) => setTimeout(resolve, RETRY_DELAYS[attempt]));
+				await timers.setTimeout(RETRY_DELAYS[attempt], undefined, { signal });
 				if (signal.aborted) throw error;
 			}
 		}

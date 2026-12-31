@@ -18,19 +18,25 @@ interface PickerState {
 function loadState(): PickerState {
 	try {
 		const raw = JSON.parse(readFileSync(STATE_PATH, "utf-8"));
+		const strings = (value: unknown): string[] => Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
 		return {
-			favorites: Array.isArray(raw.favorites) ? raw.favorites : [],
-			recents: Array.isArray(raw.recents) ? raw.recents : [],
-			folders: raw.folders && typeof raw.folders === "object" ? raw.folders : {},
+			favorites: strings(raw.favorites),
+			recents: strings(raw.recents),
+			folders: raw.folders && typeof raw.folders === "object" && !Array.isArray(raw.folders) ? Object.fromEntries(Object.entries(raw.folders).filter((entry): entry is [string, string] => typeof entry[1] === "string")) : {},
 		};
 	} catch {
 		return { favorites: [], recents: [], folders: {} };
 	}
 }
 
-function saveState(state: PickerState) {
-	mkdirSync(dirname(STATE_PATH), { recursive: true });
-	writeFileSync(STATE_PATH, JSON.stringify(state, null, 2));
+function saveState(state: PickerState): boolean {
+	try {
+		mkdirSync(dirname(STATE_PATH), { recursive: true });
+		writeFileSync(STATE_PATH, JSON.stringify(state, null, 2));
+		return true;
+	} catch {
+		return false;
+	}
 }
 
 function key(model: Model<Api>): string {
@@ -72,7 +78,7 @@ export default function (pi: ExtensionAPI) {
 	// deepest listed folder that holds the cwd counts
 	const folderOf = (cwd: string) => {
 		const listed = Array.isArray(settings()?.folders) ? (settings()!.folders as unknown[]).filter((f): f is string => typeof f === "string") : [];
-		const holding = listed.map((f) => resolve(f.replace(/^~(?=$|[\\/])/, homedir()))).filter((f) => cwd === f || cwd.startsWith(f + sep));
+		const holding = listed.map((f) => resolve(f.replace(/^~(?=$|[\\/])/, homedir()))).filter((f) => cwd === f || cwd.startsWith(f.endsWith(sep) ? f : f + sep));
 		return holding.sort((a, b) => b.length - a.length)[0];
 	};
 
@@ -89,17 +95,15 @@ export default function (pi: ExtensionAPI) {
 	});
 
 	pi.on("model_select", async (event, ctx) => {
+		state = loadState();
 		const k = key(event.model);
 		state.recents = [k, ...state.recents.filter((r) => r !== k)].slice(0, MAX_RECENTS);
-		saveState(state);
 		// Every switch counts (/pick, /model, ctrl+p), except a resumed session bringing back its own model
-		if (event.source === "restore" || !rememberLast()) return;
-		const folder = folderOf(ctx.cwd);
-		if (folder) {
-			state.folders[folder] = k;
-			saveState(state);
-			return;
-		}
+		const remember = event.source !== "restore" && rememberLast();
+		const folder = remember ? folderOf(ctx.cwd) : undefined;
+		if (folder) state.folders[folder] = k;
+		if (!saveState(state) && ctx.hasUI) ctx.ui.notify("Couldn't save model picker state.", "warning");
+		if (!remember || folder) return;
 		try {
 			const settings = SettingsManager.create(ctx.cwd);
 			settings.setDefaultModelAndProvider(event.model.provider, event.model.id);
@@ -110,11 +114,13 @@ export default function (pi: ExtensionAPI) {
 	});
 
 	// Returns whether the model is now a favorite
-	function toggleFavorite(k: string): boolean {
+	function toggleFavorite(k: string): boolean | undefined {
+		state = loadState();
 		const added = !state.favorites.includes(k);
 		state.favorites = added ? [...state.favorites, k] : state.favorites.filter((f) => f !== k);
-		saveState(state);
-		return added;
+		if (saveState(state)) return added;
+		state = loadState();
+		return undefined;
 	}
 
 	function buildRows(available: Model<Api>[], query: string): Row[] {
@@ -147,6 +153,7 @@ export default function (pi: ExtensionAPI) {
 	}
 
 	async function showPicker(ctx: ExtensionContext) {
+		state = loadState();
 		const available = ctx.modelRegistry.getAvailable();
 		if (available.length === 0) {
 			ctx.ui.notify("No available models found.", "warning");
@@ -276,7 +283,7 @@ export default function (pi: ExtensionAPI) {
 					}
 					if (kb.matches(data, "tui.input.tab")) {
 						if (!selectedKey) return;
-						toggleFavorite(selectedKey);
+						if (toggleFavorite(selectedKey) === undefined) ctx.ui.notify("Couldn't save model picker state.", "warning");
 						rebuild();
 						tui.requestRender();
 						return;
@@ -314,7 +321,8 @@ export default function (pi: ExtensionAPI) {
 				return;
 			}
 			const k = key(ctx.model);
-			ctx.ui.notify(toggleFavorite(k) ? `Added ${k} to favorites` : `Removed ${k} from favorites`, "info");
+			const added = toggleFavorite(k);
+			ctx.ui.notify(added === undefined ? "Couldn't save model picker state." : added ? `Added ${k} to favorites` : `Removed ${k} from favorites`, added === undefined ? "warning" : "info");
 		},
 	});
 

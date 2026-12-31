@@ -14,6 +14,19 @@ test("a bg_run command that starts with sleep is refused, since Pi is woken when
 	await pi.dispose();
 });
 
+for (const [kind, command, expected] of [
+	["ASCII", "printf '%070000d\\n' 0", /Last lines:\n0{100}/],
+	["Unicode", `${JSON.stringify(process.execPath)} -e 'process.stdout.write("é".repeat(40000) + "x")'`, /Last lines:\né{100}/],
+] as const) {
+	test(`a long ${kind} output line is included in the job's completion report`, async () => {
+		const pi = await bgRun(command, ["Started.", "Done."]);
+		await pi.session.prompt("run it");
+		const report = await until(() => pi.session.messages.find((m: any) => m.customType === "background-job"));
+		assert.match(text(report), expected);
+		await pi.dispose();
+	});
+}
+
 // --mode rpc and the TUI wait only when the process that started pi sets PI_BACKGROUND_SETTLE_WAIT=1
 for (const [mode, wait, waits] of [["print", undefined, true], ["rpc", "1", true], ["rpc", undefined, false], ["tui", "1", true], ["tui", undefined, false]] as const) {
 	test(`${mode === "tui" ? "the TUI" : `--mode ${mode}`}${wait ? " with PI_BACKGROUND_SETTLE_WAIT=1" : ""} ${waits ? "waits for a running job and lets Pi read its result" : "settles while the job runs"}`, async (t) => {

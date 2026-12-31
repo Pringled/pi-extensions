@@ -37,6 +37,29 @@ test("the suggested next prompt shows in the empty input, hides while typing and
 	await pi.dispose();
 });
 
+test("starting a new session clears the previous session's suggestion", async () => {
+	const { pi, line } = await suggest("yes");
+	await pi.runner.emit({ type: "session_start", reason: "new" });
+	assert.equal(line(), "> _");
+	await pi.dispose();
+});
+
+test("shutdown cancels a suggestion request still in flight", async () => {
+	let signal: AbortSignal | undefined;
+	let finish!: (reply: ReturnType<typeof fauxAssistantMessage>) => void;
+	const pi = await startPi({ extensions: ["packages/pi-next-prompt/extensions/next-prompt.ts"], editor, replies: [
+		fauxAssistantMessage("Shall I add tests?"),
+		(_context, options) => { signal = options?.signal; return new Promise((resolve) => { finish = resolve; }); },
+	] });
+	await pi.session.prompt("refactor it");
+	await until(() => signal);
+	await pi.runner.emit({ type: "session_shutdown", reason: "quit" });
+	const aborted = signal!.aborted;
+	finish(fauxAssistantMessage("yes"));
+	assert.equal(aborted, true);
+	await pi.dispose();
+});
+
 test("esc dismisses the suggestion", async () => {
 	const { pi, input, line } = await suggest("yes");
 	input.handleInput("\x1b");

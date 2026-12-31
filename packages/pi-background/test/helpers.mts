@@ -10,11 +10,11 @@ export const shown = (pi: { runner: any }, message: any) => plain(pi.runner.getM
 
 /** A session whose model starts the command with bg_run and then answers each message with the given replies. */
 // Relative paths and a shebang, so the same command runs in Git Bash on Windows
-export async function bgRun(command: string, replies: string[], options: Partial<PiOptions> = {}) {
+export async function bgRun(command: string, replies: string[], { wake_on, ...options }: Partial<PiOptions> & { wake_on?: string } = {}) {
 	const pi = await startPi({ extensions, ...options });
 	mkdirSync(join(pi.cwd, "scripts"));
 	writeFileSync(join(pi.cwd, "scripts/job.sh"), "#!/bin/sh\necho step 1\nsleep 1\necho finished\n");
 	chmodSync(join(pi.cwd, "scripts/job.sh"), 0o755);
-	pi.faux.setResponses([fauxAssistantMessage(fauxToolCall("bg_run", { command })), ...replies.map((reply) => fauxAssistantMessage(reply))]);
+	pi.faux.setResponses([fauxAssistantMessage(fauxToolCall("bg_run", { command, ...(wake_on && { wake_on }) })), ...replies.map((reply) => fauxAssistantMessage(reply))]);
 	return pi;
 }

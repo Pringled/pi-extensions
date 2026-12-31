@@ -67,6 +67,10 @@ export function trackCodexUsage(pi: ExtensionAPI, redraw: () => void) {
 		if (timer) clearInterval(timer);
 	});
 	pi.on("session_start", async (_event, ctx) => {
+		if (timer) clearInterval(timer);
+		active = false;
+		generation++;
+		usage = undefined;
 		if (!ctx.hasUI) return;
 		active = true;
 		refresh(ctx, true);

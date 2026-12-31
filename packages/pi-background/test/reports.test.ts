@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 import { fauxAssistantMessage, fauxToolCall, plain, startPi, theme, until } from "../../../test/harness.mts";
 import { bgRun, extensions, last, shown, text } from "./helpers.mts";
 
@@ -22,8 +22,7 @@ for (const [command, wake, rows] of [
 	["./scripts/job.sh; sleep 30", "step \\d", [/^ {2}Background bg1 matched · step 1$/]],
 ] as const) {
 	test(`a report for ${command}${wake ? " with wake_on" : ""} shows as ${rows.length} line${rows.length > 1 ? "s" : ""}`, async () => {
-		const pi = await bgRun(command, ["Started it.", "Seen it."]);
-		pi.faux.setResponses([fauxAssistantMessage(fauxToolCall("bg_run", { command, ...(wake && { wake_on: wake }) })), fauxAssistantMessage("Started it."), fauxAssistantMessage("Seen it.")]);
+		const pi = await bgRun(command, ["Started it.", "Seen it."], { wake_on: wake });
 		await pi.session.prompt("run the job");
 		const report = await until(() => pi.session.messages.find((m: any) => m.customType === "background-job"));
 		const lines = shown(pi, report);
@@ -32,6 +31,33 @@ for (const [command, wake, rows] of [
 		await pi.dispose();
 	});
 }
+
+async function wakeReport(t: TestContext, script: string, wake_on: string) {
+	const command = `${JSON.stringify(process.execPath)} -e '${script}; setTimeout(() => {}, 30000)'`;
+	const pi = await bgRun(command, ["Started it.", "Seen it."], { wake_on });
+	t.after(() => pi.dispose());
+	await pi.session.prompt("run the job");
+	const report = await until(() => pi.session.messages.find((m: any) => m.customType === "background-job" && text(m).includes("matched")));
+	return { pi, report: text(report) };
+}
+
+test("wake_on and the live line keep Unicode output split across chunks", async (t) => {
+	const { pi, report } = await wakeReport(t, 'process.stdout.write(Buffer.from([99, 97, 102, 0xc3])); setTimeout(() => process.stdout.write(Buffer.from([0xa9, 10])), 150)', "café");
+	assert.match(report, /café/);
+	assert.match(pi.ui.widget("background-jobs")![0], /café/);
+});
+
+test("a long matching line is shortened around the match", async (t) => {
+	const { report } = await wakeReport(t, 'console.log("a".repeat(6000) + "READY" + "z".repeat(6000))', "READY");
+	const line = report.split("(still running):\n")[1].trim();
+	assert.ok(line.length <= 2002);
+	assert.match(line, /^…a+READYz+…$/);
+});
+
+test("a burst of matching output reports only its last 20 lines", async (t) => {
+	const { report } = await wakeReport(t, 'for (let i = 0; i < 1000; i++) console.log("match " + i)', "^match");
+	assert.deepEqual(report.split("(still running):\n")[1].trim().split("\n"), Array.from({ length: 20 }, (_, i) => `match ${980 + i}`));
+});
 
 test("jobs that are stopped together share a row", async () => {
 	const run = (name: string) => fauxToolCall("bg_run", { command: "echo on; sleep 30", name });

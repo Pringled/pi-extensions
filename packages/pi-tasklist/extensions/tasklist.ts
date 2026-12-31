@@ -314,7 +314,7 @@ export default function (pi: ExtensionAPI) {
 					Type.Object({
 						item: Type.Number({ description: "The item's number on the list" }),
 						status: Type.Optional(StringEnum(["pending", "in_progress", "completed"] as const)),
-						result: Type.Optional(Type.String({ description: "For a finished item, what it showed, in a few words" })),
+						result: Type.Optional(Type.String({ description: "For a finished item, what it showed, in a few words; an empty string clears it" })),
 					}),
 					{ description: "Changes to items on the current list" },
 				),
@@ -337,7 +337,7 @@ export default function (pi: ExtensionAPI) {
 				for (const change of params.update ?? []) {
 					const todo = next[change.item - 1];
 					if (change.status) todo.status = change.status as Todo["status"];
-					if (change.result) todo.result = change.result;
+					if (change.result !== undefined) todo.result = change.result;
 				}
 				next = next.filter((_todo, i) => !params.remove?.includes(i + 1));
 				next.push(...(params.add ?? []).map((content): Todo => ({ content, status: "pending" })));

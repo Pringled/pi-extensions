@@ -2,8 +2,24 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { visibleWidth } from "@earendil-works/pi-tui";
 import { fauxAssistantMessage, fauxToolCall, plain, startPi, until } from "../../../test/harness.mts";
+import { trackCodexUsage } from "../extensions/codex.ts";
 
 const extensions = ["packages/pi-context-bar/extensions/context-bar.ts"];
+
+test("starting another session replaces the usage refresh timer", async (t) => {
+	t.mock.timers.enable({ apis: ["setInterval"] });
+	const redraw = t.mock.fn();
+	const events = new Map<string, (...args: any[]) => Promise<void>>();
+	trackCodexUsage({ on: (name: string, handler: (...args: any[]) => Promise<void>) => events.set(name, handler) } as any, redraw);
+	const ctx = { hasUI: true };
+	await events.get("session_start")!({}, ctx);
+	await events.get("session_start")!({}, ctx);
+	t.mock.timers.tick(60_000);
+	assert.equal(redraw.mock.callCount(), 1);
+	await events.get("session_shutdown")!();
+	t.mock.timers.tick(60_000);
+	assert.equal(redraw.mock.callCount(), 1);
+});
 
 test("the footer shows the model, branch, context and other extensions' statuses", async () => {
 	const pi = await startPi({ extensions, replies: [fauxAssistantMessage("hi")] });

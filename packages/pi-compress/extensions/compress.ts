@@ -78,6 +78,7 @@ export default function (pi: ExtensionAPI) {
 	pi.on("session_start", reset);
 	pi.on("session_tree", reset);
 	pi.on("session_compact", reset);
+	pi.on("session_shutdown", reset);
 
 	pi.on("context_with_system", async (event, ctx) => {
 		sent = ctx.model ? { model: modelKey(ctx), messages: [...event.messages], edit: lastEdit(ctx) } : undefined;

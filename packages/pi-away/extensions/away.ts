@@ -1,7 +1,7 @@
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import { normalizeContext } from "@earendil-works/pi-ai";
 import { convertToLlm, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { wrapTextWithAnsi } from "@earendil-works/pi-tui";
+import { truncateToWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 
 const PROMPT = `[Recap mode] The user stepped away from this session and is coming back to it. In one or two plain sentences, at most 40 words, recap where things stand: what was being worked on, what got done and what is next or waiting on them. Plain text without markdown, no preamble, in the user's language.`;
 // Within the prompt cache's 5 minutes, so the recap reuses it
@@ -19,7 +19,8 @@ export default function (pi: ExtensionAPI) {
 		invalidate() {},
 		render(width: number) {
 			const label = "  Recap  ";
-			return wrapTextWithAnsi(entry.data ?? "", Math.max(10, width - label.length - 1)).map(
+			if (width < label.length + 10) return [truncateToWidth(theme.fg("toolTitle", label), width), ...wrapTextWithAnsi(entry.data ?? "", Math.max(1, width)).map((line) => theme.fg("muted", line))];
+			return wrapTextWithAnsi(entry.data ?? "", width - label.length - 1).map(
 				(line, i) => (i === 0 ? theme.fg("toolTitle", label) : " ".repeat(label.length)) + theme.fg("muted", line),
 			);
 		},
@@ -32,6 +33,8 @@ export default function (pi: ExtensionAPI) {
 
 	// Asks the session's model, with the conversation as pi last sent it, so the request reuses pi's prompt cache
 	async function recap(ctx: ExtensionContext): Promise<string | undefined> {
+		pending?.abort();
+		pending = undefined;
 		if (!ctx.model) return;
 		const controller = new AbortController();
 		pending = controller;
@@ -91,10 +94,12 @@ export default function (pi: ExtensionAPI) {
 			await ctx.waitForIdle();
 			ctx.ui.setStatus("recap", "Writing a recap…");
 			clearTimeout(timer);
-			const text = await recap(ctx);
-			ctx.ui.setStatus("recap", undefined);
+			const request = recap(ctx);
+			const controller = pending;
+			const text = await request;
+			if (controller === pending) ctx.ui.setStatus("recap", undefined);
 			if (text) pi.appendEntry("recap", text);
-			else ctx.ui.notify("Couldn't write a recap", "warning");
+			else if (!controller?.signal.aborted) ctx.ui.notify("Couldn't write a recap", "warning");
 		},
 	});
 }

@@ -27,10 +27,12 @@ async function hashOf(path: string): Promise<Blob> {
 }
 
 async function save(path: string): Promise<Blob> {
-	const hash = await hashOf(path);
-	if (hash && !existsSync(join(BLOB_DIR, hash))) {
+	if (!existsSync(path)) return null;
+	const content = await readFile(path);
+	const hash = createHash("sha256").update(content).digest("hex");
+	if (!existsSync(join(BLOB_DIR, hash))) {
 		await mkdir(BLOB_DIR, { recursive: true });
-		await writeFile(join(BLOB_DIR, hash), await readFile(path));
+		await writeFile(join(BLOB_DIR, hash), content);
 	}
 	return hash;
 }
@@ -78,6 +80,10 @@ async function offerRestore(ctx: ExtensionContext, from: SessionEntry[], to: Ses
 		if (now !== target.blob) changes.push([path, target, now !== lastLeft.get(path)]);
 	}
 	if (changes.length === 0) return;
+	if (changes.some(([, target]) => target.blob !== null && !existsSync(join(BLOB_DIR, target.blob)))) {
+		ctx.ui.notify("Can't restore files: a saved checkpoint is missing", "error");
+		return;
+	}
 
 	const note = "  (changed since Pi's last edit; restoring discards those changes)";
 	const list = (deleted: boolean) => changes.filter(([, target]) => (target.blob === null) === deleted).map(([path, , edited]) => `\n  ${relative(ctx.cwd, path)}${edited ? note : ""}`).join("");

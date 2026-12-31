@@ -120,6 +120,10 @@ test("a file named in the output is found outside the project, and long output w
 	assert.equal(found.length, 2);
 	const other = mkdtempSync(join(tmpdir(), "artifacts-"));
 	assert.equal(madeSince(other, 0, `Saved to ${join(folder, "out.pdf")}. Also "${join(folder, "loss curve.png")}"`, new Set()).length, 2);
+	if (process.platform !== "win32") {
+		const escaped = join(folder, "loss curve.png").replace(/ /g, "\\ ");
+		assert.equal(madeSince(other, 0, `plot > ${escaped}`, new Set()).length, 1);
+	}
 	symlinkSync(folder, join(other, "link"), "junction");
 	assert.ok(found.some((file) => file.path === written("out.pdf", join(other, "link"))!.path));
 	for (const dir of [folder, other]) rmSync(dir, { recursive: true });

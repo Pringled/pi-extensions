@@ -68,10 +68,15 @@ export function parseSteps(list: unknown, body: string, agentFile: (name: string
 		const from = context ?? file?.context;
 		if (from && from !== "fork" && !steps.has(from)) throw new Error(`step ${name} continues from ${from}, which isn't a step before it`);
 		if (check !== undefined && typeof check !== "string") throw new Error(`step ${name} needs a command for check`);
+		const modelName = model ?? file?.model;
+		if (modelName !== undefined && typeof modelName !== "string") throw new Error(`step ${name} needs a string for model`);
+		for (const [setting, value] of [["pause", pause], ["worktree", worktree ?? file?.worktree]] as const) {
+			if (value !== undefined && typeof value !== "boolean") throw new Error(`step ${name} needs a boolean for ${setting}`);
+		}
 		return {
 			name,
 			prompt: shared ? `${shared}\n\n${prompt}` : prompt,
-			model: model ?? file?.model,
+			model: modelName,
 			context: from,
 			tools: nameList(tools ?? file?.tools),
 			skills: nameList(skills ?? file?.skills),
