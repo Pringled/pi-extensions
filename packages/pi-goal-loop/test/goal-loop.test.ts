@@ -131,6 +131,21 @@ for (const name of ["pi-background.running", "pi-custom-agents.running"]) {
 	});
 }
 
+test("a goal waiting for an agent is checked after a reload, which stops the agent without a report, unless something still runs", async () => {
+	let running = 1;
+	(globalThis as any)[Symbol.for("pi-custom-agents.running")] = () => running;
+	const pi = await startPi({ extensions, replies: [fauxAssistantMessage("Started the review."), fauxAssistantMessage("MET: reviewed.")] });
+	await pi.command("/goal the branch is reviewed");
+	await until(() => pi.faux.getPendingResponseCount() === 1 && !pi.session.isStreaming);
+	await pi.session.reload();
+	assert.equal(pi.faux.getPendingResponseCount(), 1);
+	running = 0;
+	await pi.session.reload();
+	await until(() => goalMessages(pi).at(-1) === "Goal met: reviewed.");
+	delete (globalThis as any)[Symbol.for("pi-custom-agents.running")];
+	await pi.dispose();
+});
+
 test("the goal pauses when Pi needs the user or stops using tools, and carries on after the user's reply", async () => {
 	const ran = fauxAssistantMessage(fauxToolCall("bash", { command: "echo deploy" }));
 	const pi = await startPi({

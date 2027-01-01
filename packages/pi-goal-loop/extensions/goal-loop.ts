@@ -133,10 +133,15 @@ export default function (pi: ExtensionAPI) {
 		},
 	}));
 
-	// A check still running when Pi reloads can't answer to the session it was started in, so the new copy runs it again
+	// pi-background wakes Pi when a job ends, and pi-custom-agents when an agent reports, so the check waits for that
+	let waiting = false;
+	const waits = () => (waiting = ["pi-background.running", "pi-custom-agents.running"].some((name) => (globalThis as any)[Symbol.for(name)]?.()));
+
+	// A check still running when Pi reloads can't answer to the session it was started in, so the new copy runs it again. One
+	// that waits for an agent is run too, since a reload stops the agent without a report
 	const RECHECK = Symbol.for("pi-goal-loop.recheck");
 	pi.on("session_shutdown", async (event) => {
-		if (checking && !checking.signal.aborted && event.reason === "reload") (globalThis as any)[RECHECK] = true;
+		if ((waiting || (checking && !checking.signal.aborted)) && event.reason === "reload") (globalThis as any)[RECHECK] = true;
 		checking?.abort();
 	});
 	const restore = async (event: { type: string; reason?: string }, ctx: ExtensionContext) => {
@@ -156,7 +161,7 @@ export default function (pi: ExtensionAPI) {
 			goal.since ??= Date.now();
 		}
 		status(ctx);
-		if (recheck && goal) start(ctx, goal);
+		if (recheck && goal && !waits()) start(ctx, goal);
 	};
 	pi.on("session_start", restore);
 	pi.on("session_tree", restore);
@@ -230,6 +235,7 @@ export default function (pi: ExtensionAPI) {
 	// A new run, such as the user's next message, makes a check still in flight out of date: that run's own end is checked
 	// instead. A continuation the goal sent itself starts only after its check is done, so aborting it then changes nothing
 	pi.on("agent_start", async (_event, ctx) => {
+		waiting = false;
 		checking?.abort();
 		status(ctx);
 	});
@@ -327,8 +333,7 @@ export default function (pi: ExtensionAPI) {
 			save(ctx, { ...current, warned: true });
 			return say(`Goal near its ${close} limit (${usage(current)}): wrap up. Commit the work and write down the results and what's left, since the goal stops at the limit.`, { kind: "continue" }, true);
 		}
-		// pi-background wakes Pi when a job ends, and pi-custom-agents when an agent reports, so the check waits for that
-		if (["pi-background.running", "pi-custom-agents.running"].some((name) => (globalThis as any)[Symbol.for(name)]?.())) return;
+		if (waits()) return;
 
 		if (quiet >= QUIET_RUNS) return pause(ctx, `Pi used no tools in its last ${quiet} turns.`);
 
