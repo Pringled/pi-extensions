@@ -27,7 +27,7 @@ test("the summary row names what failed and the job it started, and opens a JSON
 	await run("m1", "mcp__code__find", { query: "q" }, JSON.stringify({ code: 'say("a")\n\tb' }));
 	await run("j1", "bg_run", { command: "make" }, "Started bg7");
 	const shown = (expanded: boolean) => plain(row(pi, "bash", "b1", { command: "false" }, expanded).render(120));
-	const head = "● Ran 1 shell command, called 1 MCP tool, started bg7 · 1 failed";
+	const head = "● Ran false, called 1 MCP tool, started bg7 · 1 failed";
 	assert.deepEqual(shown(false), [head, "  $ false · no"]);
 	assert.deepEqual(shown(true).slice(4, 9), ['  │   {', '  │     "code": "say("a")', '  │         b"', "  │   }", "  └ $ make"]);
 	await run("m2", "mcp__code__find", { query: "q" }, '{"id": 9007199254740993}');
@@ -56,7 +56,7 @@ test("a shell command that only searches counts as a search, finding nothing isn
 		["rg -n 'a|b; c' src", nothing, "  Searched for 1 pattern"],
 		["cd src && grep -rn x . 2>/dev/null | head -5", nothing, "  Searched for 1 pattern"],
 		["rg x nowhere", "rg: nowhere: No such file\n\nCommand exited with code 2", "● Searched for 1 pattern · 1 failed", "  $ rg x nowhere · exited with code 2"],
-		["rg x src && make", nothing, "● Ran rg x src && make · exited with code 1"],
+		["rg x src && make", nothing, "● Ran rg and make · exited with code 1"],
 		['rg "$(make)" src', nothing, '● Ran rg "$(make)" src · exited with code 1'],
 		["pytest", "E   assert 1 == 2\nFAILED tests/a/test_b.py::test_c - assert 1 == 2\n1 failed\n\nCommand exited with code 1", "● Ran pytest · FAILED test_c - assert 1 == 2"],
 	] as [string, string, ...string[]][]) {
@@ -98,9 +98,9 @@ test("a failure goes quiet once the same command passes", async () => {
 	await run("a", "pytest -q a.py", true);
 	assert.deepEqual(first(), ["● Ran pytest -q a.py · TypeError: x is undefined"]);
 	await run("b", "pytest b.py", false);
-	assert.equal(first()[0], "● Ran 2 shell commands · 1 failed");
+	assert.equal(first()[0], "● Ran pytest ×2 · 1 failed");
 	await run("c", "pytest a.py | tail", false);
-	assert.deepEqual(first(), ["  Ran 3 shell commands · 1 failed"]);
+	assert.deepEqual(first(), ["  Ran pytest ×3 · 1 failed"]);
 	await pi.dispose();
 });
 

@@ -11,6 +11,7 @@ import {
 	generateDiffString,
 } from "@earendil-works/pi-coding-agent";
 import { backgroundAnsi, colorToOklch, type Component, Container, MouseRegion, oklchColor, sliceByColumn, Spacer, stripTerminalSequences, Text, truncateToWidth, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
+import { commandNames, listNames } from "./command-names.ts";
 import { shortCommand } from "./command.ts";
 import { spread, strong } from "./look.ts";
 import bash from "@shikijs/langs/shellscript";
@@ -217,7 +218,13 @@ function label(toolName: string, args: any, cwd: string): string {
 	}
 }
 
-function summary(group: Group, running: boolean): string {
+/** The names of what a group's commands ran, or undefined when one has no name or there are too many. */
+function namesOf(members: Member[]): string | undefined {
+	const named = members.filter((m) => m.kind === "bash").map((m) => commandNames(String(m.args?.command ?? "")));
+	return named.length && named.every((command) => command !== undefined) ? listNames(named.flatMap(({ names }) => names)) : undefined;
+}
+
+function summary(group: Group, running: boolean, names?: string): string {
 	const counts = new Map<Kind, number>();
 	for (const m of group.members) counts.set(m.kind, (counts.get(m.kind) ?? 0) + 1);
 	const parts = [...counts].map(([kind, n]) => {
@@ -226,6 +233,7 @@ function summary(group: Group, running: boolean): string {
 		const job = kind === "start" && n === 1 && !running ? group.members.find((m) => m.kind === kind) : undefined;
 		const name = String(job?.args?.name ?? "").trim();
 		const id = job?.result && /\bbg\d+\b/.exec(resultText(job.result))?.[0];
+		if (kind === "bash" && names) return `ran ${names}`;
 		if (name || id) return `started ${name ? `"${truncateToWidth(name, 50, "…")}"` : id}`;
 		return `${(running ? active : done).toLowerCase()} ${n} ${n === 1 ? one : many}`;
 	});
@@ -289,8 +297,13 @@ function outcome({ kind, result }: Member): { text: string; bad: boolean } | und
 	return undefined;
 }
 
+/** A bash call's command without what only sets it up, such as "uv run --with pytest". */
+const bare = ({ args, label }: Member): string => {
+	const named = commandNames(String(args?.command ?? ""));
+	return named ? (named.whole ?? listNames(named.names) ?? label.slice(2)) : label.slice(2);
+};
 /** The words that tell whether two commands do the same, apart from flags and further files. Scripts in a command count whole. */
-const gist = ({ label }: Member) => (/<<|\s-[ce]\s/.test(label) ? label : label.slice(2).split(/[|&;<>]/)[0].split(/\s+/).filter((word) => word && !word.startsWith("-")).slice(0, 4).join(" "));
+const gist = (call: Member) => (/<<|\s-[ce]\s/.test(String(call.args?.command)) ? String(call.args?.command) : bare(call).split(/[|&;<>]/)[0].split(/\s+/).filter((word) => word && !word.startsWith("-")).slice(0, 4).join(" "));
 
 const outcomeNote = (theme: any, members: Member[], folded = false): string => {
 	const last = members.map(outcome).filter((found) => found !== undefined).at(-1);
@@ -303,7 +316,7 @@ const stopNote = (theme: any, group: Group) => (group.members.some((m) => m.stop
 
 /** A call, in at most the given room, and what it printed, on one line. */
 function callLine(theme: any, call: Member, output: string, width: number, room: number): string {
-	const name = theme.fg("muted", `  ${call.kind === "fetch" ? page(call.args?.url) : call.label}`);
+	const name = theme.fg("muted", `  ${call.kind === "fetch" ? page(call.args?.url) : call.kind === "bash" ? `$ ${bare(call)}` : call.label}`);
 	const more = theme.fg("muted", "…");
 	return truncateToWidth(output ? `${truncateToWidth(name, Math.floor(room), more)}${theme.fg("dim", " · ")}${output}` : name, width, more);
 }
@@ -1243,7 +1256,7 @@ export default async function (pi: ExtensionAPI) {
 			invalidate() {},
 			render(width) {
 				// A lone command goes by its name, cut short because most are long
-				const text = only ? `Ran ${truncateToWidth(only.label.replace(/^\$ /, ""), Math.min(60, Math.floor(width / 2)), "…")}` : summary(group, false);
+				const text = only ? `Ran ${truncateToWidth(bare(only), Math.min(60, Math.floor(width / 2)), "…")}` : summary(group, false, namesOf(group.members));
 				const line = spread(failMark(theme, unsolved.length) + theme.fg("dim", text) + truncateToWidth(note, Math.max(0, width - visibleWidth(text) - 2), more) + stopNote(theme, group), "", width);
 				return output && !only ? [line, callLine(theme, last, output, width, Math.max(width / 3, width - visibleWidth(output) - 3))] : [line];
 			},
@@ -1254,15 +1267,16 @@ export default async function (pi: ExtensionAPI) {
 	const shown = (group: Pick<Group, "open" | "openUnder">, expanded?: boolean) => (group.open !== undefined && group.openUnder === Boolean(expanded) ? group.open : Boolean(expanded));
 	const showsFailed = (group: Group, expanded?: boolean) => Boolean(group.failedOnly && group.openUnder === Boolean(expanded));
 	/** Whether a click is on the "2 failed" at the end of a group's line. */
-	const onFailed = (group: Group, { x, y }: { x: number; y: number }) => {
+	const onFailed = (group: Group, { x, y }: { x: number; y: number }, expanded?: boolean) => {
 		const { running, failed } = groupState(group);
-		const from = visibleWidth(`  ${summary(group, running)}${running ? "…" : ""} · `);
+		const names = running || shown(group, expanded) ? undefined : namesOf(group.members);
+		const from = visibleWidth(`  ${summary(group, running, names)}${running ? "…" : ""} · `);
 		return failed > 0 && y === 0 && x >= from && x < from + failText(group).length;
 	};
 	const clickable = (group: Group, row: Component, expanded?: boolean): Component =>
 		new MouseRegion(row, (event) => {
 			if (event.type !== "click" || event.button !== "left") return undefined;
-			const failedOnly = onFailed(group, event) || (event.y === 1 && !shown(group, expanded));
+			const failedOnly = onFailed(group, event, expanded) || (event.y === 1 && !shown(group, expanded));
 			// A click on the other part of the line switches between all calls and the failed ones
 			group.open = !shown(group, expanded) || (event.y === 0 && failedOnly !== showsFailed(group, expanded));
 			group.failedOnly = failedOnly;
