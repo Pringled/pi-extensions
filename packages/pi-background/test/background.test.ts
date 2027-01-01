@@ -70,7 +70,7 @@ test("/bg scrolls output, kills a running job on double-tap x or /bg kill, and r
 	await pi.session.prompt("run jobs");
 	// bg1 has printed its 40 lines and exited, so its card has no "x stop"
 	// Several jobs share one line, which a click unfolds into a row per job and another click folds again
-	await until(() => pi.ui.widget("background-jobs")?.[0].trim() === "▸ 2 jobs");
+	await until(() => pi.ui.widget("background-jobs")?.[0].trim() === "▸ 2 jobs  first wait, second wait");
 	const jobsLine = pi.ui.widgets.get("background-jobs");
 	jobsLine.handleMouse({ type: "click", button: "left", x: 2, y: 0 });
 	await until(() => {
@@ -78,7 +78,7 @@ test("/bg scrolls output, kills a running job on double-tap x or /bg kill, and r
 		return lines?.[0].trim() === "▾ 2 jobs" && lines.filter((line) => /^ {2}▸ (first|second) wait {2}bg[23] · waiting +\ds$/.test(line)).length === 2;
 	});
 	jobsLine.handleMouse({ type: "click", button: "left", x: 2, y: 0 });
-	assert.deepEqual(pi.ui.widget("background-jobs")!.map((line) => line.trim()), ["▸ 2 jobs", ""]);
+	assert.deepEqual(pi.ui.widget("background-jobs")!.map((line) => line.trim()), ["▸ 2 jobs  first wait, second wait", ""]);
 
 	// Open bg1 (40 lines) and test scrolling + back-to-list -> pick bg2 -> double-tap x to kill
 	const bgCommand = pi.command("/bg bg1");

@@ -246,6 +246,16 @@ test("an edit shows each place it changed under the function it's in, and says w
 	const rows = pi.runner.resolveToolRenderers("edit", () => undefined)!.renderResult!({ content: [], details: { diff: "-1 def b(x):\n+1 @cached\n+2 def b(x, y):" } } as any, { expanded: false, isPartial: false }, theme, { args: {}, state: {} } as any).render(80);
 	assert.deepEqual(rows.map((line) => new Set(line.match(/\x1b\[48;[\d;]*m/g)).size), [1, 1, 2]);
 
+	// Nor does a changed indent stand out beside them
+	const moved = pi.runner.resolveToolRenderers("edit", () => undefined)!.renderResult!({ content: [], details: { diff: "-1         f(x, 1)\n+1     f(x, 2)" } } as any, { expanded: false, isPartial: false }, theme, { args: {}, state: {} } as any).render(80);
+	// The text in the second background color of a line, which marks its changed words
+	const marked = (line: string) => {
+		const parts = line.split(/(?=\x1b\[48;)/).map((part) => [/^\x1b\[48;[\d;]*m/.exec(part)?.[0], plain([part])[0]]);
+		const [band] = parts.find(([color]) => color)!;
+		return parts.filter(([color]) => color && color !== band).map(([, text]) => text);
+	};
+	assert.deepEqual(moved.map(marked), [["1"], ["2"]]);
+
 	// A long line starts at its changed words, and wraps once it's opened
 	const long = ["-1 ", "+1 "].map((sign, i) => `${sign}${"word ".repeat(30)}was ${i} here`);
 	assert.deepEqual(shows("edit", long).slice(1).map((line) => /^1 . …word .* was \d here$/.test(line)), [true, true]);

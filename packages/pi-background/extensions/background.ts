@@ -571,12 +571,11 @@ export default function (pi: ExtensionAPI) {
 					rowTargets = [live[0].id];
 					lines = [row(live[0])];
 				} else if (live.length > 1) {
-					// Several jobs share one line with the count, the time left and the job that takes longest, or a warning when
+					// Several jobs share one line with the count, the time left and their names, or a warning when
 					// some have gone quiet, since they may be stuck. A click on it unfolds a row per job, and another folds them
 					const silent = live.filter((job) => silentFor(job) >= SILENT_AFTER_MS);
 					const left = timeLeft(live);
-					const longest = left ? live.reduce((a, b) => ((remaining(b) ?? 0) > (remaining(a) ?? 0) ? b : a)) : undefined;
-					const detail = silent.length > 1 ? theme.fg("warning", `  ${silent.length} silent for ${SILENT_AFTER_MS / 60_000}m+`) : silent.length ? theme.fg("warning", `  ${jobName(silent[0])}: no output for ${duration(silentFor(silent[0]))}`) : !jobsOpen && longest ? theme.fg("dim", `  ${jobName(longest)}`) : "";
+					const detail = silent.length > 1 ? theme.fg("warning", `  ${silent.length} silent for ${SILENT_AFTER_MS / 60_000}m+`) : silent.length ? theme.fg("warning", `  ${jobName(silent[0])}: no output for ${duration(silentFor(silent[0]))}`) : !jobsOpen ? theme.fg("dim", `  ${live.map(jobName).join(", ")}`) : "";
 					const head = theme.fg("muted", jobsOpen ? "▾ " : "▸ ") + theme.fg("toolTitle", `${live.length} jobs`) + detail;
 					rowTargets = ["", ...(jobsOpen ? live.map((job) => job.id) : [])];
 					lines = [spread(head, theme.fg("dim", left ?? "")), ...(jobsOpen ? live.map((job) => row(job, "  ")) : [])];

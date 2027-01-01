@@ -461,7 +461,10 @@ function changedSpans(before: string, after: string): [Span[], Span[]] | undefin
 		}
 	}
 	if (same < 0.3 * Math.max(before.trim().length, after.trim().length)) return undefined;
-	return [removed, added];
+	// A changed indent only stands out when nothing else changed
+	if (before.trim() === after.trim()) return [removed, added];
+	const pastIndent = (spans: Span[], line: string) => spans.map(([from, to]): Span => [Math.max(from, indentOf(line)), to]).filter(([from, to]) => from < to);
+	return [pastIndent(removed, before), pastIndent(added, after)];
 }
 
 function withBackground(line: string, spans: Span[], on: string, off: string): string {
