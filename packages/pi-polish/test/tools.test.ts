@@ -27,30 +27,43 @@ test("the summary row names what failed and the job it started, and opens a JSON
 	await run("m1", "mcp__code__find", { query: "q" }, JSON.stringify({ code: 'say("a")\n\tb' }));
 	await run("j1", "bg_run", { command: "make" }, "Started bg7");
 	const shown = (expanded: boolean) => plain(row(pi, "bash", "b1", { command: "false" }, expanded).render(120));
-	const head = "● Ran 1 shell command, called 1 MCP tool, started bg7 · 1 shell command failed";
-	assert.deepEqual(shown(false), [head]);
+	const head = "● Ran 1 shell command, called 1 MCP tool, started bg7 · 1 failed";
+	assert.deepEqual(shown(false), [head, "  $ false · no"]);
 	assert.deepEqual(shown(true).slice(4, 9), ['  │   {', '  │     "code": "say("a")', '  │         b"', "  │   }", "  └ $ make"]);
 	await run("m2", "mcp__code__find", { query: "q" }, '{"id": 9007199254740993}');
 	assert.match(shown(true).join(), /: 9007199254740993\}/);
 	await pi.dispose();
 });
 
-test("a shell command that only searches counts as a search, and finding nothing isn't a failure", async () => {
+test("a running command shows its latest output after its name, which takes up to half the line", async () => {
+	const pi = await startPi({ extensions });
+	await new Promise((resolve) => setTimeout(resolve, 0));
+	const command = "node train.js --epochs 20 --data data/orders.csv";
+	await pi.runner.emit({ type: "tool_execution_start", toolCallId: "b1", toolName: "bash", args: { command } } as any);
+	const below = (width: number) => plain(row(pi, "bash", "b1", { command }).render(width))[1];
+	assert.equal(below(60), `  $ ${command}`);
+	await pi.runner.emit({ type: "tool_execution_update", toolCallId: "b1", toolName: "bash", args: { command }, partialResult: { content: [{ type: "text", text: "epoch 1\nepoch 2\n" }] } } as any);
+	assert.equal(below(120), `  $ ${command} · epoch 2`);
+	assert.equal(below(60), "  $ node train.js --epochs 20… · epoch 2");
+	await pi.dispose();
+});
+
+test("a shell command that only searches counts as a search, finding nothing isn't a failure, and a failure says why", async () => {
 	const pi = await startPi({ extensions });
 	await new Promise((resolve) => setTimeout(resolve, 0));
 	const nothing = "(no output)\n\nCommand exited with code 1";
-	for (const [command, text, expected] of [
+	for (const [command, text, ...expected] of [
 		["rg -n 'a|b; c' src", nothing, "  Searched for 1 pattern"],
 		["cd src && grep -rn x . 2>/dev/null | head -5", nothing, "  Searched for 1 pattern"],
-		["rg x nowhere", "rg: nowhere: No such file\n\nCommand exited with code 2", "● Searched for 1 pattern · 1 failed"],
-		["rg x src && make", nothing, "● Ran 1 shell command · 1 failed"],
-		['rg "$(make)" src', nothing, "● Ran 1 shell command · 1 failed"],
-		["test -f a", nothing, "● Ran 1 shell command · 1 failed"],
-	]) {
+		["rg x nowhere", "rg: nowhere: No such file\n\nCommand exited with code 2", "● Searched for 1 pattern · 1 failed", "  $ rg x nowhere · exited with code 2"],
+		["rg x src && make", nothing, "● Ran 1 shell command · 1 failed", "  $ rg x src && make · exited with code 1"],
+		['rg "$(make)" src', nothing, "● Ran 1 shell command · 1 failed", '  $ rg "$(make)" src · exited with code 1'],
+		["pytest", "E   assert 1 == 2\nFAILED tests/a/test_b.py::test_c - assert 1 == 2\n1 failed\n\nCommand exited with code 1", "● Ran 1 shell command · 1 failed", "  $ pytest · FAILED test_c - assert 1 == 2"],
+	] as [string, string, ...string[]][]) {
 		await pi.runner.emit({ type: "agent_start" });
 		await pi.runner.emit({ type: "tool_execution_start", toolCallId: command, toolName: "bash", args: { command } } as any);
 		await pi.runner.emit({ type: "tool_execution_end", toolCallId: command, toolName: "bash", result: { content: [{ type: "text", text }] }, isError: true } as any);
-		assert.deepEqual(plain(row(pi, "bash", command, { command }).render(80)), [expected]);
+		assert.deepEqual(plain(row(pi, "bash", command, { command }).render(80)), expected);
 	}
 	await pi.dispose();
 });
@@ -168,20 +181,25 @@ test("a click on the failed count opens only the calls that failed, and one on t
 	const pi = await startPi({ extensions, replies: [fauxAssistantMessage(calls), fauxAssistantMessage("Done.")] });
 	await pi.session.prompt("run them");
 	const first = () => row(pi, "bash", "b0", calls[0].arguments);
-	const shows = () => plain(first().render(80)).filter((line) => line.includes("$ ")).map((line) => line.split("$ ")[1]);
+	const shows = () => plain(first().render(80)).filter((line) => /[├└].*\$ /.test(line)).map((line) => line.split("$ ")[1]);
 	const head = "● Ran 3 shell commands · 1 failed";
 	const clickAt = (x: number, y = 0) => (first() as any).handleMouse({ type: "click", button: "left", x, y });
 	const [failed, rest] = [head.indexOf("1 failed"), 5];
 	const all = ["echo one", "echo oops; exit 1", "echo two"];
 
-	assert.deepEqual(plain(first().render(80)), [head]);
+	assert.deepEqual(plain(first().render(80)), [head, "  $ echo oops; exit 1 · exited with code 1"]);
 	for (const [x, shown] of [[failed, [all[1]]], [rest, all], [failed, [all[1]]], [failed, []], [rest, all], [rest, []]] as const) {
 		clickAt(x);
 		assert.deepEqual(shows(), shown);
 	}
-	clickAt(failed);
-	clickAt(failed, 1);
+	clickAt(rest, 1);
+	assert.deepEqual(shows(), [all[1]]);
+	clickAt(rest, 1);
 	assert.deepEqual(shows(), []);
+	// Only the latest turn says why
+	pi.faux.setResponses([fauxAssistantMessage("Hi.")]);
+	await pi.session.prompt("thanks");
+	assert.deepEqual(plain(first().render(80)), [head]);
 	await pi.dispose();
 });
 

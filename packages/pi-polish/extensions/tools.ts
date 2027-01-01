@@ -255,17 +255,30 @@ const groupState = (group: Group) => ({ running: group.members.some((m) => !m.do
 // Only failures get a dot, so they stand out while scrolling
 const failMark = (theme: any, failed: unknown) => (failed ? theme.fg("error", "● ") : "  ");
 const failNote = (theme: any, text: string) => (text ? theme.fg("dim", " · ") + theme.bold(theme.fg("error", text)) : "");
-/** How many calls failed, and which when the group has other kinds too: "1 failed", "2 shell commands failed". */
-function failText({ members }: Group): string {
-	const failed = members.filter((m) => m.error);
-	const [, , one, many] = VERBS[failed[0]?.kind ?? "bash"];
-	const isMixed = members.some((m) => m.kind !== failed[0]?.kind) && failed.every((m) => m.kind === failed[0].kind);
-	return failed.length ? `${failed.length}${isMixed ? ` ${failed.length === 1 ? one : many}` : ""} failed` : "";
+const failText = ({ members }: Group) => {
+	const failed = members.filter((m) => m.error).length;
+	return failed ? `${failed} failed` : "";
+};
+
+/** The line of a failed call's output that says what went wrong, or else its last one, such as "Command exited with code 2". */
+function reason(result: Result): { text: string; isError: boolean } {
+	const lines = stripTerminalSequences(resultText(result)).split("\n").map((line) => line.replace(/^E\s+/, "").replace(/[\x00-\x1f\x7f]/g, " ").trim()).filter(Boolean);
+	const error = lines.filter((line) => /^(?:[\w.]*(?:Error|Exception)|error(?:\[\w+\])?|ERROR|FAILED|fatal|panic)\b[^:]{0,40}:?\s\S/.test(line) && !/^error:? command exited/i.test(line)).at(-1);
+	// The test's name says more than its path, and Node's error codes only repeat the error's name
+	const short = error?.replace(/^FAILED \S*::/, "FAILED ").replace(/^(\w+) \[ERR_\w+\]/, "$1");
+	return { text: short ?? lines.at(-1)?.replace(/^Command exited/, "exited") ?? "", isError: Boolean(error) };
 }
 
 /** Whether a call ended because the user pressed escape, which Pi reports as an error. */
 const wasStopped = (result?: Result) => /(?:^|\n)(?:Operation|Command) aborted$/.test(result ? resultText(result).trimEnd() : "");
 const stopNote = (theme: any, group: Group) => (group.members.some((m) => m.stopped) ? theme.fg("dim", " · stopped") : "");
+
+/** A call and what it printed, on one line. A long call leaves half the line to its output. */
+function callLine(theme: any, call: Member, output: string, width: number): string {
+	const name = theme.fg("toolOutput", `  ${call.kind === "fetch" ? page(call.args?.url) : call.label}`);
+	const more = theme.fg("muted", "…");
+	return truncateToWidth(visibleWidth(output) ? `${truncateToWidth(name, Math.floor(width / 2), more)}${theme.fg("dim", " · ")}${output}` : name, width, more);
+}
 
 const seconds = (group: Group) => Math.round(((group.ended ?? Date.now()) - group.started) / 1000);
 
@@ -993,7 +1006,6 @@ export default async function (pi: ExtensionAPI) {
 	const redraw = (earlier: Work) => earlier.ids.forEach((id) => rowInvalidate.get(id)?.());
 	const foldEarlier = () => {
 		work = undefined;
-		if (!foldsEarlier) return;
 		for (const earlier of new Set(workOf.values())) {
 			if (earlier.isEarlier) continue;
 			earlier.isEarlier = true;
@@ -1177,12 +1189,14 @@ export default async function (pi: ExtensionAPI) {
 			// pi-background marks commands that its shortcut (ctrl+b unless set otherwise) can move to the background
 			const moveKey = (globalThis as any)[Symbol.for("pi-background.moveKey")]?.() ?? "ctrl+b";
 			const movable = (globalThis as any)[Symbol.for("pi-background.movable")]?.has(active.id) ? [theme.fg("muted", `  (${moveKey} to run in background)`)] : [];
-			const below = [theme.fg("muted", `  ${active.latest ?? (active.kind === "fetch" ? page(active.args?.url) : active.label)}`), ...movable];
-			return { invalidate() {}, render: (width) => [spread(groupHead(group, theme), took(group, theme), width), ...below.map((l) => truncateToWidth(l, width, theme.fg("muted", "…")))] };
+			return { invalidate() {}, render: (width) => [spread(groupHead(group, theme), took(group, theme), width), callLine(theme, active, theme.fg("muted", active.latest ?? ""), width), ...movable.map((l) => truncateToWidth(l, width, theme.fg("muted", "…")))] };
 		}
 		// Always the summary, even for one call ("Ran 1 shell command"), like Claude Code; a click or ctrl+o shows each one
 		const text = summary(group, false);
-		return clickable(group, { invalidate() {}, render: (width) => [spread(failMark(theme, failed) + theme.fg("dim", text) + failNote(theme, failText(group)) + stopNote(theme, group), "", width)] }, context.expanded);
+		// Until the next message, the last failure also gets a line that says which call it was and what went wrong
+		const last = workOf.get(toolCallId)?.isEarlier ? undefined : group.members.filter((m) => m.error).at(-1);
+		const why = last?.result && reason(last.result);
+		return clickable(group, { invalidate() {}, render: (width) => [spread(failMark(theme, failed) + theme.fg("dim", text) + failNote(theme, failText(group)) + stopNote(theme, group), "", width), ...(why ? [callLine(theme, last, theme.fg(why.isError ? "error" : "muted", why.text), width)] : [])] }, context.expanded);
 	};
 
 	/** Whether a group shows as a tree: ctrl+o's state, unless a click changed it since ctrl+o was last toggled. */
@@ -1197,7 +1211,7 @@ export default async function (pi: ExtensionAPI) {
 	const clickable = (group: Group, row: Component, expanded?: boolean): Component =>
 		new MouseRegion(row, (event) => {
 			if (event.type !== "click" || event.button !== "left") return undefined;
-			const failedOnly = onFailed(group, event);
+			const failedOnly = onFailed(group, event) || (event.y === 1 && !shown(group, expanded));
 			// A click on the other part of the line switches between all calls and the failed ones
 			group.open = !shown(group, expanded) || (event.y === 0 && failedOnly !== showsFailed(group, expanded));
 			group.failedOnly = failedOnly;
@@ -1208,7 +1222,7 @@ export default async function (pi: ExtensionAPI) {
 
 	const changedFiles = ({ files }: Work) => files.filter((file) => file.result && !file.isError);
 	/** Without changed files, work is already one line. */
-	const folds = (earlier?: Work): earlier is Work => Boolean(earlier?.isEarlier && changedFiles(earlier).length);
+	const folds = (earlier?: Work): earlier is Work => Boolean(foldsEarlier && earlier?.isEarlier && changedFiles(earlier).length);
 	/** "Edited 5 files +16 -11, ran 5 shell commands" */
 	const workSummary = (earlier: Work, theme: any): string => {
 		const changed = changedFiles(earlier);
