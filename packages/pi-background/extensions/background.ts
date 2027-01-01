@@ -33,6 +33,9 @@ const TAIL_BYTES = 64 * 1024;
 const AUTO_BACKGROUND_SECS = 120;
 const WAKE_DEBOUNCE_MS = 1000;
 const MAX_WAKES = 10;
+// Longer lines, such as JSON without line breaks, are cut in what Pi gets to read
+const MAX_LINE = 2000;
+const cut = (line: string, from = 0) => (line.length > MAX_LINE ? `${from ? "…" : ""}${line.slice(from, from + MAX_LINE)}…` : line);
 // A running job silent this long shows how long it has been quiet, since it may be stuck, and wakes Pi to check on it
 const SILENT_AFTER_MS = 10 * 60_000;
 // Finished jobs listed by /bg; older ones stay reachable as /bg <id>
@@ -130,9 +133,11 @@ function tail(path: string, lines: number): string {
 		// Start on a full line when the read began mid-line
 		if (start > 0) {
 			const nl = text.indexOf("\n");
-			if (nl >= 0) text = text.slice(nl + 1);
+			// Unless that line is all there is
+			if (text.slice(nl + 1).trim()) text = text.slice(nl + 1);
 		}
-		return text.trimEnd().split("\n").slice(-lines).join("\n") || "(no output)";
+		// A progress bar redrawn on one line gets long too, and only its latest state matters
+		return text.trimEnd().split("\n").slice(-lines).map((line) => (line.length > MAX_LINE ? cut(cleanLine(line)) : line)).join("\n") || "(no output)";
 	} finally {
 		closeSync(fd);
 	}
@@ -449,7 +454,7 @@ export default function (pi: ExtensionAPI) {
 			if (wakes >= MAX_WAKES) return;
 			const lines = (partial + data.toString("utf8")).split(/\r?\n|\r/);
 			partial = lines.pop() ?? "";
-			const hits = lines.filter((line) => pattern.test(line));
+			const hits = lines.filter((line) => pattern.test(line)).map((line) => cut(line, Math.max(0, line.search(pattern) - 100)));
 			if (hits.length === 0) return;
 			pending.push(...hits);
 			timer ??= setTimeout(flush, WAKE_DEBOUNCE_MS);

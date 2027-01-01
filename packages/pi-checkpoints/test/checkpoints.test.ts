@@ -41,6 +41,16 @@ test("going back in the tree puts files back as they were there, and removes the
 	await pi.dispose();
 });
 
+test("a file that changes while the restore dialog is open isn't overwritten", async () => {
+	const { pi, file, afterFirstRun } = await twoRuns();
+	pi.ui.answers.push(true);
+	pi.ui.answers.shift = () => (writeFileSync(file, "mine\n"), true);
+	await pi.session.navigateTree(afterFirstRun.id);
+	assert.equal(readFileSync(file, "utf8"), "mine\n");
+	assert.match(pi.ui.notes.at(-1)!.message, /^Nothing restored: .* changed in the meantime$/);
+	await pi.dispose();
+});
+
 test("a change made outside Pi is called out, and declining leaves the file alone", async () => {
 	const { pi, file, afterFirstRun } = await twoRuns();
 	writeFileSync(file, "mine\n");

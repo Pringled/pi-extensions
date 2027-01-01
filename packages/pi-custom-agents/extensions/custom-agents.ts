@@ -326,8 +326,13 @@ export default function (pi: ExtensionAPI) {
 			}
 		});
 		child.stderr.setEncoding("utf8").on("data", (chunk: string) => (stderr += chunk));
-		const code = await new Promise<number | null>((resolve) => child.on("close", resolve).on("error", () => resolve(null)));
-		const failed = code !== 0 || !report || !!error;
+		// A stopped agent may still be writing, so its worktree is saved only once it has exited, by force after 2 seconds
+		const code = await new Promise<number | null>((resolve) => {
+			let kill: NodeJS.Timeout | undefined;
+			child.on("error", () => (kill = setTimeout(() => child.kill("SIGKILL"), 2000)));
+			child.on("close", (code) => (clearTimeout(kill), resolve(code)));
+		});
+		const failed = entry.controller.signal.aborted || code !== 0 || !report || !!error;
 		const text = failed ? `The agent failed (exit ${code}${entry.controller.signal.aborted ? ", stopped" : ""}): ${(error || stderr || report).trim().slice(-800)}` : report;
 		return { id, text, failed };
 	}

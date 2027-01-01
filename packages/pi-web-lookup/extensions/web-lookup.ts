@@ -12,14 +12,16 @@ const HONEST = "pi-web-lookup (+https://github.com/pringled/pi-extensions)";
 
 const ENTITIES: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " ", mdash: "—", ndash: "–", hellip: "…", rsquo: "’", lsquo: "‘", rdquo: "”", ldquo: "“", copy: "©" };
 const decode = (text: string) =>
-	text.replace(/&(#x[\da-f]+|#\d+|\w+);/gi, (whole, code: string) =>
-		code[0] === "#" ? String.fromCodePoint(Number.parseInt(code.slice(code[1] === "x" || code[1] === "X" ? 2 : 1), code[1] === "x" || code[1] === "X" ? 16 : 10)) : (ENTITIES[code.toLowerCase()] ?? whole),
-	);
+	text.replace(/&(#x[\da-f]+|#\d+|\w+);/gi, (whole, code: string) => {
+		if (code[0] !== "#") return ENTITIES[code.toLowerCase()] ?? whole;
+		const point = Number(code.slice(1).replace(/^x/i, "0x"));
+		return point <= 0x10ffff ? String.fromCodePoint(point) : whole;
+	});
 
 /** Turns a page's HTML into markdown: the main content's headings, paragraphs, lists, links, tables and code, without menus or scripts. */
 export function toMarkdown(html: string, base: string): string {
 	// A ">" inside a quoted attribute would end the tag early for the patterns below, so escape it first
-	html = html.replace(/<!--[^]*?-->/g, "").replace(/="[^"]*"/g, (value) => value.replace(/</g, "&lt;").replace(/>/g, "&gt;"));
+	html = html.replace(/<!--[^]*?-->/g, "").replace(/=("[^"]*"|'[^']*')/g, (value) => value.replace(/</g, "&lt;").replace(/>/g, "&gt;"));
 	const title = decode(/<title[^>]*>([^]*?)<\/title>/i.exec(html)?.[1]?.trim() ?? "");
 	// The page's own main content when it marks it, so menus and footers stay out
 	let body = /<main[^>]*>([^]*?)<\/main>/i.exec(html)?.[1] ?? /<article[^>]*>([^]*?)<\/article>/i.exec(html)?.[1] ?? /<body[^>]*>([^]*?)<\/body>/i.exec(html)?.[1] ?? html;
@@ -27,7 +29,7 @@ export function toMarkdown(html: string, base: string): string {
 		.replace(/<(script|style|noscript|svg|nav|header|footer|aside|form|iframe|template|button)\b[^]*?<\/\1>/gi, "")
 		.replace(/<pre[^>]*>([^]*?)<\/pre>/gi, (_, code: string) => `\n\n\`\`\`\n${decode(code.replace(/<[^>]+>/g, "")).trim()}\n\`\`\`\n\n`)
 		.replace(/<h([1-6])[^>]*>([^]*?)<\/h\1>/gi, (_, level: string, text: string) => `\n\n${"#".repeat(Number(level))} ${text.replace(/<[^>]+>/g, "").trim()}\n\n`)
-		.replace(/<a\b[^>]*href="([^"]*)"[^>]*>([^]*?)<\/a>/gi, (_, href: string, text: string) => {
+		.replace(/<a\b[^>]*href=(["'])(.*?)\1[^>]*>([^]*?)<\/a>/gi, (_, _quote: string, href: string, text: string) => {
 			const label = text.replace(/<[^>]+>/g, "").trim();
 			if (!label || href.startsWith("#") || href.startsWith("javascript:")) return label;
 			try {
@@ -113,7 +115,13 @@ export default function (pi: ExtensionAPI) {
 				if ((size += chunk.length) > MAX_DOWNLOAD) throw new Error(`${url} is larger than ${formatSize(MAX_DOWNLOAD)}`);
 				chunks.push(chunk);
 			}
-			const body = Buffer.concat(chunks).toString("utf8");
+			let decoder = new TextDecoder();
+			try {
+				decoder = new TextDecoder(/charset="?([^";\s]+)/i.exec(type)?.[1]);
+			} catch {
+				// A charset that doesn't exist is read as UTF-8
+			}
+			const body = decoder.decode(Buffer.concat(chunks));
 			const html = /html/.test(type) || (!type && /^\s*<(!doctype|html)/i.test(body));
 			const text = html ? toMarkdown(body, response.url) : /json/.test(type) ? indented(body) : /<(urlset|sitemapindex)\b/.test(body) ? sitemap(body) : body;
 			const cut = truncateHead(text);

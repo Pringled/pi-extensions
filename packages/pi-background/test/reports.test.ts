@@ -33,6 +33,22 @@ for (const [command, wake, rows] of [
 	});
 }
 
+test("a very long output line reaches Pi cut short, around what wake_on matched", async () => {
+	for (const [command, wake_on, line] of [
+		["printf '%070000d\\n' 7", undefined, /Last lines:\n0{2000}…$/],
+		["for i in $(seq 1 400); do printf '\\rstep %d/400' $i; done", undefined, /Last lines:\nstep 400\/400$/],
+		["printf '%06000d READY %06000d\\n' 0 0; sleep 30", "READY", /\n…0+ READY 0+…$/],
+	] as const) {
+		const pi = await bgRun(command, []);
+		pi.faux.setResponses([fauxAssistantMessage(fauxToolCall("bg_run", { command, ...(wake_on && { wake_on }) })), fauxAssistantMessage("Started it."), fauxAssistantMessage("Seen it.")]);
+		await pi.session.prompt("run the job");
+		const report = text(await until(() => pi.session.messages.find((m: any) => m.customType === "background-job")));
+		assert.match(report, line);
+		assert.ok(report.length < 2500);
+		await pi.dispose();
+	}
+});
+
 test("jobs that are stopped together share a row", async () => {
 	const run = (name: string) => fauxToolCall("bg_run", { command: "echo on; sleep 30", name });
 	const pi = await startPi({ extensions, replies: [fauxAssistantMessage([run("server"), run("watcher")]), fauxAssistantMessage([fauxToolCall("bg_kill", { id: "bg1" }), fauxToolCall("bg_kill", { id: "bg2" })]), fauxAssistantMessage("Stopped.")] });

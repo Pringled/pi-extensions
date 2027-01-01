@@ -12,6 +12,7 @@ const pages: Record<string, [string, string]> = {
 		"text/html",
 		`<html><head><title>Docs</title><script>track()</script></head><body><nav><a href="/">Home</a></nav><main><h2>Install</h2><p>Run <code>pi install</code> &amp; <a href="/next">read on</a>.</p><ul><li><p>one</p></li><li></li><li>two</li></ul><pre><code>a &lt; b</code></pre></main><footer>©</footer></body></html>`,
 	],
+	"/odd": ["text/html", "<p>&#65; &#999999999; <a href='/next?x=1>0'>read on</a></p>"],
 	"/notes.md": ["text/markdown", "# Notes\n\nPlain text comes back as it is."],
 	"/long": ["text/plain", Array.from({ length: 3000 }, (_, i) => `line ${i + 1}`).join("\n")],
 	"/file.pdf": ["application/pdf", "%PDF-1.7"],
@@ -22,6 +23,7 @@ const pages: Record<string, [string, string]> = {
 
 async function fetchPage(path: string) {
 	const server = createServer((req, res) => {
+		if (req.url === "/latin1") return res.writeHead(200, { "content-type": "text/plain; charset=ISO-8859-1" }).end(Buffer.from("café", "latin1"));
 		// Streamed without a content-length, so only counting while it downloads catches it
 		if (req.url === "/huge") {
 			res.writeHead(200, { "content-type": "text/plain" });
@@ -50,6 +52,8 @@ test("an HTML page comes back as markdown of its main content, without menus or 
 });
 
 for (const [path, expected] of [
+	["/odd", /^A &#999999999; \[read on\]\(http.*\/next\?x=1%3E0\)$/],
+	["/latin1", /^café$/],
 	["/notes.md", /^# Notes\n\nPlain text comes back as it is\.$/],
 	["/file.pdf", /is application\/pdf, which can't be read as text/],
 	["/missing", /^404 Not Found/],

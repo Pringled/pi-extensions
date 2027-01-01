@@ -89,6 +89,8 @@ export default function (pi: ExtensionAPI) {
 	});
 
 	pi.on("model_select", async (event, ctx) => {
+		// Another session may have saved since
+		state = loadState();
 		const k = key(event.model);
 		state.recents = [k, ...state.recents.filter((r) => r !== k)].slice(0, MAX_RECENTS);
 		saveState(state);
@@ -111,6 +113,7 @@ export default function (pi: ExtensionAPI) {
 
 	// Returns whether the model is now a favorite
 	function toggleFavorite(k: string): boolean {
+		state = loadState();
 		const added = !state.favorites.includes(k);
 		state.favorites = added ? [...state.favorites, k] : state.favorites.filter((f) => f !== k);
 		saveState(state);
@@ -147,6 +150,7 @@ export default function (pi: ExtensionAPI) {
 	}
 
 	async function showPicker(ctx: ExtensionContext) {
+		state = loadState();
 		const available = ctx.modelRegistry.getAvailable();
 		if (available.length === 0) {
 			ctx.ui.notify("No available models found.", "warning");
@@ -190,10 +194,12 @@ export default function (pi: ExtensionAPI) {
 				listContainer.clear();
 
 				const curIdx = rows.findIndex((r) => r.model && key(r.model) === selectedKey);
-				let startIndex = Math.max(0, Math.min(curIdx - Math.floor(MAX_VISIBLE_ROWS / 2), rows.length - MAX_VISIBLE_ROWS));
+				// The rest of the picker takes 10 lines
+				const visible = Math.max(3, Math.min(MAX_VISIBLE_ROWS, tui.terminal.rows - 10));
+				let startIndex = Math.max(0, Math.min(curIdx - Math.floor(visible / 2), rows.length - visible));
 				// The search already has an empty line under it
 				if (rows[startIndex] && !rows[startIndex].model && !rows[startIndex].header) startIndex++;
-				const endIndex = Math.min(startIndex + MAX_VISIBLE_ROWS, rows.length);
+				const endIndex = Math.min(startIndex + visible, rows.length);
 
 				// Columns line up across all listed models, not only the visible ones, so they don't shift while scrolling
 				const listed = modelRows().map((r) => r.model as Model<Api>);
@@ -228,7 +234,7 @@ export default function (pi: ExtensionAPI) {
 					listContainer.addChild(new Text(isSelected ? theme.bg("selectedBg", line + " ".repeat(Math.max(0, width - visibleWidth(line)))) : line, 0, 0));
 				}
 
-				if (rows.length > MAX_VISIBLE_ROWS) {
+				if (rows.length > visible) {
 					const total = modelRows().length;
 					const pos = modelRows().findIndex((r) => key(r.model as Model<Api>) === selectedKey) + 1;
 					listContainer.addChild(new Text(theme.fg("dim", `  (${pos}/${total})`), 0, 0));

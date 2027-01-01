@@ -43,6 +43,26 @@ test("/pick lists favorites and recents first, filters as you type and switches 
 	await pi.dispose();
 });
 
+test("a favorite added in another session stays, and the picker fits a short terminal", async () => {
+	rmSync(join(getAgentDir(), "model-picker-state.json"), { force: true });
+	const models = Array.from({ length: 30 }, (_, i) => `model-${i}`);
+	const [first, second] = [await startPi({ extensions, models }), await startPi({ extensions, models })];
+	await first.command("/fav");
+	await second.session.setModel(second.faux.getModel("model-1")!);
+	assert.deepEqual(read("model-picker-state.json").favorites, ["faux/model-0"]);
+
+	second.ui.tui.terminal.rows = 16;
+	const picking = second.command("/pick");
+	const picker = await until(() => second.ui.open?.component);
+	picker.handleInput("\x1b[A"); // up, to the last model
+	const lines = plain(picker.render(100));
+	assert.ok(lines.length <= 16);
+	assert.ok(lines.some((line) => line.startsWith("→ ")));
+	picker.handleInput("\x1b");
+	await picking;
+	for (const pi of [first, second]) await pi.dispose();
+});
+
 test("the model picked last becomes the default for new sessions, unless rememberLast is off", async () => {
 	for (const rememberLast of [true, false]) {
 		rmSync(join(getAgentDir(), "settings.json"), { force: true });
