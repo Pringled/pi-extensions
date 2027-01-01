@@ -96,3 +96,23 @@ for (const perReply of [false, true]) {
 		await pi.dispose();
 	});
 }
+
+test("a job reports to the branch that started it, once the user is back there", async () => {
+	for (const reloads of [false, true]) {
+		const pi = await bgRun("./scripts/job.sh", ["Started it.", "It finished."]);
+		await pi.session.prompt("run it");
+		const { sessionManager } = pi.session;
+		const [start, started] = [sessionManager.getBranch().find((entry: any) => entry.message?.role === "user")!.id, sessionManager.getLeafId()!];
+		const reports = () => sessionManager.getEntries().filter((entry: any) => entry.customType === "background-job");
+		await pi.session.navigateTree(start);
+		await until(() => pi.ui.notes.some(({ message }) => /^bg1 finished\. Pi gets its result/.test(message)));
+		if (reloads) await pi.session.reload();
+		assert.equal(reports().length, 0);
+
+		await pi.session.navigateTree(started);
+		await until(() => text(last(pi, "assistant")) === "It finished.");
+		assert.equal(reports().length, 1);
+		assert.ok(sessionManager.getBranch().some((entry) => entry.id === started));
+		await pi.dispose();
+	}
+});
