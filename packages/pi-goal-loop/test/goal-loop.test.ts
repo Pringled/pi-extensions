@@ -164,8 +164,9 @@ test("the goal pauses when Pi needs the user or stops using tools, and carries o
 	await pi.dispose();
 });
 
-test("at a usage limit the goal pauses, or with waitForReset waits and carries on after the reset, checking on the model that ran out", async (t) => {
-	const limited = fauxAssistantMessage("", { stopReason: "error", errorMessage: "Codex error: The usage limit has been reached" });
+test("at a usage limit the goal pauses, or with retryOnUsageLimit waits and carries on after the reset, checking on the model that ran out", async (t) => {
+	const failed = (errorMessage: string) => fauxAssistantMessage("", { stopReason: "error", errorMessage });
+	const limited = failed("Codex error: The usage limit has been reached");
 	const waits: (() => void)[] = [];
 	const timer = globalThis.setTimeout;
 	// The waits for a reset end when the test says so, and the short retries at once
@@ -185,8 +186,8 @@ test("at a usage limit the goal pauses, or with waitForReset waits and carries o
 	const pi = await startPi({
 		extensions,
 		models: ["main", "careful"],
-		settings: { goal: { ...settings, waitForReset: true } },
-		replies: [limited, check(limited), check(limited), check(fauxAssistantMessage("NOT MET: the tests weren't run.")), fauxAssistantMessage("12 passed."), check(fauxAssistantMessage("MET: 12 passed."))],
+		settings: { goal: { ...settings, retryOnUsageLimit: true } },
+		replies: [limited, ...Array(4).fill(check(limited)), ...Array(4).fill(check(failed("429 quota exceeded"))), check(fauxAssistantMessage("NOT MET: the tests weren't run.")), fauxAssistantMessage("12 passed."), check(fauxAssistantMessage("MET: 12 passed."))],
 	});
 	await pi.command("/goal the tests pass");
 	await until(() => waits.length === 1);
@@ -195,11 +196,11 @@ test("at a usage limit the goal pauses, or with waitForReset waits and carries o
 	await until(() => waits.length === 2);
 	waits[1]();
 	await until(() => goalMessages(pi).some((m) => m.startsWith("Goal met")));
-	assert.deepEqual(checkedBy, ["main", "main", "main", "careful"]);
+	assert.deepEqual(checkedBy, [...Array(9).fill("main"), "careful"]);
 	assert.ok(!goalMessages(pi).some((m) => m.startsWith("Goal paused")));
 
 	// Clearing the goal ends the wait
-	pi.faux.setResponses([limited, limited]);
+	pi.faux.setResponses(Array(5).fill(limited));
 	await pi.command("/goal the docs are written");
 	await until(() => waits.length === 3);
 	await pi.command("/goal clear");

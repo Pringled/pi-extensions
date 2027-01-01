@@ -42,8 +42,9 @@ const judgePrompt = (condition: string) =>
 const QUIET_RUNS = 3;
 // Waits before trying a failed check again
 const RETRY_DELAYS = [10_000, 30_000, 90_000];
-// A subscription that has run out, such as "The usage limit has been reached", and how often a goal that waits for it looks again
-const USAGE_LIMIT = /usage.?limit/i;
+// How providers say that the usage has run out, such as "The usage limit has been reached" or "429 quota exceeded", and how
+// long a goal then waits between tries
+const USAGE_LIMIT = /(usage|rate|session|daily|weekly|monthly).?limit|quota|too many requests|\b429\b/i;
 const LIMIT_WAIT = 10 * 60_000;
 
 export default function (pi: ExtensionAPI) {
@@ -61,9 +62,9 @@ export default function (pi: ExtensionAPI) {
 		const n = (pi.getSettings() as { goal?: { maxTurns?: unknown } }).goal?.maxTurns;
 		return typeof n === "number" && n > 0 ? n : MAX_TURNS;
 	};
-	// Off unless settings.json sets "goal": { "waitForReset": true }, since Pi then goes on by itself, maybe hours later
+	// Off unless settings.json sets "goal": { "retryOnUsageLimit": true }, since Pi then goes on by itself, maybe hours later
 	const waitsFor = (error: string | undefined) =>
-		(pi.getSettings() as { goal?: { waitForReset?: unknown } }).goal?.waitForReset === true && USAGE_LIMIT.test(error ?? "");
+		(pi.getSettings() as { goal?: { retryOnUsageLimit?: unknown } }).goal?.retryOnUsageLimit === true && USAGE_LIMIT.test(error ?? "");
 	const elapsed = (g: Goal) => Date.now() - g.since;
 	const dollars = (n: number) => `$${n < 10 ? n.toFixed(2) : Math.round(n)}`;
 	// Cost and time, each out of its limit when one is set. The cost only shows when the model has a price
@@ -267,7 +268,7 @@ export default function (pi: ExtensionAPI) {
 			try {
 				return await run();
 			} catch (error) {
-				if (signal.aborted || attempt >= RETRY_DELAYS.length || waitsFor((error as Error).message)) throw error;
+				if (signal.aborted || attempt >= RETRY_DELAYS.length) throw error;
 				await new Promise((resolve) => setTimeout(resolve, RETRY_DELAYS[attempt]));
 				if (signal.aborted) throw error;
 			}
