@@ -885,6 +885,7 @@ export default async function (pi: ExtensionAPI) {
 	const assign = (id: string, toolName: string, args: unknown, done = false, error = false, result?: Result): Group => {
 		current ??= { members: [], started: Date.now() };
 		current.members.push({ id, kind: kindOf(toolName)!, toolName, args, label: label(toolName, args, cwd), done, error: error && !wasStopped(result), stopped: error && wasStopped(result), result });
+		if (!done) current.ended = undefined;
 		groupOf.set(id, current);
 		return current;
 	};

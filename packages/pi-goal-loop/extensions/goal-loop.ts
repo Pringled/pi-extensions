@@ -18,7 +18,7 @@ function setWidgetInOrder(ui: { setWidget(key: string, content: any): void }, ke
 
 // Cost is what Pi's model calls toward the goal cost in dollars, turns counts the checks that sent Pi back to work, and
 // since is when the goal was set, and warned whether Pi was told to wrap up
-type Goal = { condition: string; turns: number; maxTurns: number; cost: number; maxCost?: number; since: number; maxTime?: number; warned?: boolean };
+type Goal = { condition: string; turns: number; maxTurns?: number; cost: number; maxCost?: number; since: number; maxTime?: number; warned?: boolean };
 
 // Checks that may send Pi back before the goal stops, unless /goal --turns or settings.json's "goal": { "maxTurns": ... }
 // says otherwise. A backstop for a goal that has no cost or time limit and keeps being judged unmet
@@ -58,9 +58,12 @@ export default function (pi: ExtensionAPI) {
 	// pi-heads-up leaves its second look to the goal check while a goal is active
 	(globalThis as any)[Symbol.for("pi-goal-loop.active")] = () => Boolean(goal);
 
-	const maxTurns = () => {
+	// Local models and some subscriptions have no price, so their cost stays at 0
+	const free = (ctx: ExtensionContext) => !ctx.model?.cost?.input && !ctx.model?.cost?.output;
+	// Looked up each time, since a cost limit no longer stops the goal once you switch to a model without a price
+	const maxTurns = (g: Goal, ctx: ExtensionContext) => {
 		const n = (pi.getSettings() as { goal?: { maxTurns?: unknown } }).goal?.maxTurns;
-		return typeof n === "number" && n > 0 ? n : MAX_TURNS;
+		return g.maxTurns ?? (typeof n === "number" && n > 0 ? n : g.maxTime || (g.maxCost && !free(ctx)) ? Infinity : MAX_TURNS);
 	};
 	// Off unless settings.json sets "goal": { "retryOnUsageLimit": true }, since Pi then goes on by itself, maybe hours later
 	const waitsFor = (error: string | undefined) =>
@@ -71,8 +74,8 @@ export default function (pi: ExtensionAPI) {
 	const usage = (g: Goal) =>
 		`${g.cost || g.maxCost ? `${dollars(g.cost)}${g.maxCost ? `/${dollars(g.maxCost)}` : ""} · ` : ""}${clock(elapsed(g))}${g.maxTime ? `/${clock(g.maxTime)}` : ""}`;
 	// The limit the goal has reached, if any
-	const limit = (g: Goal) =>
-		g.maxCost && g.cost >= g.maxCost ? "its cost limit" : g.maxTime && elapsed(g) >= g.maxTime ? "its time limit" : g.turns >= g.maxTurns ? `${g.turns} ${g.turns === 1 ? "check" : "checks"}` : undefined;
+	const limit = (g: Goal, ctx: ExtensionContext) =>
+		g.maxCost && g.cost >= g.maxCost ? "its cost limit" : g.maxTime && elapsed(g) >= g.maxTime ? "its time limit" : g.turns >= maxTurns(g, ctx) ? `${g.turns} ${g.turns === 1 ? "check" : "checks"}` : undefined;
 	// The limit the goal is close to, if any
 	const near = (g: Goal) => (g.maxCost && g.cost >= WRAP_UP * g.maxCost ? "cost" : g.maxTime && elapsed(g) >= WRAP_UP * g.maxTime ? "time" : undefined);
 	// pi-tasklist shows the goal on its card
@@ -133,16 +136,22 @@ export default function (pi: ExtensionAPI) {
 		},
 	}));
 
-	// A check still running when Pi reloads can't answer to the session it was started in, so the new copy runs it again
+	// pi-background wakes Pi when a job ends, and pi-custom-agents when an agent reports, so the check waits for that
+	let waiting = false;
+	const waits = () => (waiting = ["pi-background.running", "pi-custom-agents.running"].some((name) => (globalThis as any)[Symbol.for(name)]?.()));
+
+	// A check still running when Pi reloads can't answer to the session it was started in, so the new copy runs it again. One
+	// that waits for an agent is run too, since a reload stops the agent without a report
 	const RECHECK = Symbol.for("pi-goal-loop.recheck");
 	pi.on("session_shutdown", async (event) => {
-		if (checking && !checking.signal.aborted && event.reason === "reload") (globalThis as any)[RECHECK] = true;
+		if ((waiting || (checking && !checking.signal.aborted)) && event.reason === "reload") (globalThis as any)[RECHECK] = true;
 		checking?.abort();
 	});
 	const restore = async (event: { type: string; reason?: string }, ctx: ExtensionContext) => {
 		checking?.abort();
 		goal = undefined;
 		quiet = 0;
+		paused = false;
 		lastRequest = undefined;
 		lastReply = undefined;
 		const recheck = event.reason === "reload" && (globalThis as any)[RECHECK] === true;
@@ -156,7 +165,7 @@ export default function (pi: ExtensionAPI) {
 			goal.since ??= Date.now();
 		}
 		status(ctx);
-		if (recheck && goal) start(ctx, goal);
+		if (recheck && goal && !waits()) start(ctx, goal);
 	};
 	pi.on("session_start", restore);
 	pi.on("session_tree", restore);
@@ -183,11 +192,10 @@ export default function (pi: ExtensionAPI) {
 				return ctx.ui.notify("Goal cleared.", "info");
 			}
 			quiet = 0;
+			paused = false;
 			unfolded = false;
-			// Local models and some subscriptions have no price, so their cost stays at 0
-			const price = ctx.model?.cost;
-			if (limits.cost && price && !price.input && !price.output) ctx.ui.notify(`${ctx.model!.id} has no price, so --cost won't stop the goal; use --time.`, "warning");
-			save(ctx, { condition, turns: 0, maxTurns: limits.turns ?? maxTurns(), cost: 0, maxCost: limits.cost, since: Date.now(), maxTime: limits.time });
+			if (limits.cost && ctx.model && free(ctx)) ctx.ui.notify(`${ctx.model.id} has no price, so --cost won't stop the goal; use --time.`, "warning");
+			save(ctx, { condition, turns: 0, maxTurns: limits.turns, cost: 0, maxCost: limits.cost, since: Date.now(), maxTime: limits.time });
 			say(`Goal: ${condition}`, { kind: "set" }, true);
 		},
 	});
@@ -230,6 +238,7 @@ export default function (pi: ExtensionAPI) {
 	// A new run, such as the user's next message, makes a check still in flight out of date: that run's own end is checked
 	// instead. A continuation the goal sent itself starts only after its check is done, so aborting it then changes nothing
 	pi.on("agent_start", async (_event, ctx) => {
+		waiting = false;
 		checking?.abort();
 		status(ctx);
 	});
@@ -253,9 +262,14 @@ export default function (pi: ExtensionAPI) {
 		const worked = event.messages.some((m) => m.role === "assistant" && m.content.some((part) => part.type === "toolCall"));
 		quiet = worked ? 0 : quiet + 1;
 	});
-	// Paused, the goal stays set and is checked again after the user's next message
+	// Paused, the goal stays set and is checked again after the user's next message, not after a job or an agent wakes Pi
+	let paused = false;
+	pi.on("input", async (event) => {
+		if (event.source !== "extension") paused = false;
+	});
 	const pause = (ctx: ExtensionContext, why: string) => {
 		quiet = 0;
+		paused = true;
 		// Saved with the cost so far, so a limit still holds after /resume
 		if (goal) save(ctx, goal);
 		status(ctx, "paused");
@@ -311,12 +325,14 @@ export default function (pi: ExtensionAPI) {
 	// Once Pi has fully stopped, check the goal and send it back to work if it isn't met
 	pi.on("agent_settled", async (event, ctx) => {
 		// Escape hands control back to the user; the goal is checked again after their next message
-		if (!goal || event.aborted || !ctx.model || ctx.hasPendingMessages()) return;
+		if (!goal || !ctx.model || ctx.hasPendingMessages()) return;
+		if (event.aborted) paused = true;
+		if (paused) return status(ctx, "paused");
 		next(ctx, goal);
 	});
 	function next(ctx: ExtensionContext, current: Goal) {
 		// Before waiting for jobs, since Pi may keep one running all the time. Jobs still running carry on, but Pi isn't sent back
-		const hit = limit(current);
+		const hit = limit(current, ctx);
 		if (hit) {
 			save(ctx, undefined);
 			return say(`Goal stopped at ${hit} (${usage(current)}) without being met: ${current.condition}`, { kind: "stopped" });
@@ -327,9 +343,7 @@ export default function (pi: ExtensionAPI) {
 			save(ctx, { ...current, warned: true });
 			return say(`Goal near its ${close} limit (${usage(current)}): wrap up. Commit the work and write down the results and what's left, since the goal stops at the limit.`, { kind: "continue" }, true);
 		}
-		// pi-background wakes Pi when a job ends, so the check waits for that
-		const running = (globalThis as any)[Symbol.for("pi-background.running")] as (() => number) | undefined;
-		if (running?.()) return;
+		if (waits()) return;
 
 		if (quiet >= QUIET_RUNS) return pause(ctx, `Pi used no tools in its last ${quiet} turns.`);
 

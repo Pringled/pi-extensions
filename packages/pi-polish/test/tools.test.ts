@@ -53,6 +53,21 @@ test("consecutive reads, commands and fetches fold into one summary row, which a
 	server.close();
 });
 
+test("a call that joins a finished group keeps its time counting", async (t) => {
+	const pi = await startPi({ extensions });
+	// pi-polish redraws once right after the start
+	await new Promise((resolve) => setTimeout(resolve, 0));
+	const emit = (type: string, toolCallId: string, toolName: string, args: unknown) => pi.runner.emit({ type, toolCallId, toolName, args, result: { content: [] }, isError: false } as any);
+	await emit("tool_execution_start", "r1", "read", { path: "a.txt" });
+	await emit("tool_execution_end", "r1", "read", { path: "a.txt" });
+	await emit("tool_execution_start", "b1", "bash", { command: "make" });
+	const later = Date.now() + 30_000;
+	t.mock.method(Date, "now", () => later);
+	assert.match(plain(row(pi, "read", "r1", { path: "a.txt" }).render(80))[0], / 30s$/);
+	await emit("tool_execution_end", "b1", "bash", { command: "make" });
+	await pi.dispose();
+});
+
 test("a call that's stopped with escape isn't a failure, and a failed edit says so", async () => {
 	const pi = await startPi({ extensions, mode: "print" });
 	const shows = (tool: string, text: string) => {

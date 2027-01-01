@@ -177,6 +177,8 @@ function pointsOf(text: string): { line: string; more: boolean }[] {
 
 export default function (pi: ExtensionAPI) {
 	const runs = new Set<Run>();
+	// So a pi-goal-loop goal waits for the report instead of sending Pi back to work
+	(globalThis as any)[Symbol.for("pi-custom-agents.running")] = () => runs.size;
 	let stopped = false;
 	let redraw = () => {};
 	let ticker: ReturnType<typeof setInterval> | undefined;

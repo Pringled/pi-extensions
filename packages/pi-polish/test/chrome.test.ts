@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { AssistantMessageComponent, CompactionSummaryMessageComponent, ToolExecutionComponent, UserMessageComponent } from "@earendil-works/pi-coding-agent";
 import { Text, TruncatedText, TuiAltScreen } from "@earendil-works/pi-tui";
-import { fauxAssistantMessage, plain, startPi, theme } from "../../../test/harness.mts";
+import { fauxAssistantMessage, plain, startPi, theme, until } from "../../../test/harness.mts";
 // Pi doesn't export the row that it draws an extension's entry in
 import { CustomEntryComponent } from "../../../node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/components/custom-entry.js";
 import { fade, shimmer } from "../extensions/look.ts";
@@ -98,6 +98,21 @@ test("each run leaves a line under the reply that says how long it took, except 
 	}
 	new UserMessageComponent("next");
 	assert.equal(note().render(40).length, 2);
+	await pi.dispose();
+});
+
+test("the indicator keeps naming a command that still runs when a call beside it is done", async () => {
+	const pi = await startPi({ extensions });
+	const emit = (type: string, toolCallId?: string, toolName?: string) => pi.runner.emit({ type, toolCallId, toolName } as any);
+	// The test theme writes the color before each letter
+	const shows = () => pi.ui.indicator!.replaceAll("accent", "");
+	await emit("agent_start");
+	await emit("tool_execution_start", "b1", "bash");
+	await emit("tool_execution_start", "r1", "read");
+	assert.match(shows(), /Reading/);
+	await emit("tool_execution_end", "r1", "read");
+	await until(() => !shows().includes("Reading"));
+	assert.match(shows(), /Running/);
 	await pi.dispose();
 });
 

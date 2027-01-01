@@ -48,16 +48,22 @@ async function restore(path: string, { blob, newDirs = [] }: Target) {
 
 // What each file should become when moving from one point in the session tree to another:
 // undo the checkpoints only on the old branch, then replay the ones only on the new branch.
-// A checkpoint is saved right after a run's last message, so it counts as on a branch when that message is.
+// A checkpoint is saved after a run's last message, so it counts as on a branch when that message is. Other extensions may
+// have saved entries of their own in between.
 // Also returns what pi last left each of those files as, to spot changes made since outside pi.
 function filesToRestore(entries: SessionEntry[], from: SessionEntry[], to: SessionEntry[]) {
 	const fromIds = new Set(from.map((e) => e.id));
 	const toIds = new Set(to.map((e) => e.id));
-	const checkpoints = entries.filter(
-		(e): e is CustomEntry<Checkpoint> => e.type === "custom" && e.customType === ENTRY_TYPE && e.parentId !== null,
-	);
-	const only = (on: Set<string>, off: Set<string>) =>
-		checkpoints.filter((e) => on.has(e.parentId!) && !off.has(e.parentId!)).map((e) => e.data!);
+	const byId = new Map(entries.map((e) => [e.id, e]));
+	const messageOf = (e: SessionEntry) => {
+		let id = e.parentId;
+		while (id && byId.get(id)?.type === "custom") id = byId.get(id)!.parentId;
+		return id ?? "";
+	};
+	const checkpoints = entries
+		.filter((e): e is CustomEntry<Checkpoint> => e.type === "custom" && e.customType === ENTRY_TYPE)
+		.map((e) => ({ data: e.data!, message: messageOf(e) }));
+	const only = (on: Set<string>, off: Set<string>) => checkpoints.filter((e) => on.has(e.message) && !off.has(e.message)).map((e) => e.data);
 
 	const files = new Map<string, Target>();
 	for (const cp of only(fromIds, toIds).reverse()) for (const f of cp.files) files.set(f.path, { blob: f.before, newDirs: f.newDirs });
@@ -65,7 +71,7 @@ function filesToRestore(entries: SessionEntry[], from: SessionEntry[], to: Sessi
 
 	const lastLeft = new Map<string, Blob>();
 	for (const cp of only(toIds, fromIds).reverse()) for (const f of cp.files) lastLeft.set(f.path, f.before);
-	for (const cp of checkpoints.filter((e) => fromIds.has(e.parentId!))) for (const f of cp.data!.files) lastLeft.set(f.path, f.after);
+	for (const cp of checkpoints.filter((e) => fromIds.has(e.message))) for (const f of cp.data.files) lastLeft.set(f.path, f.after);
 	return { files, lastLeft };
 }
 

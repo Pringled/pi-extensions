@@ -49,7 +49,7 @@ export class FakeUI {
 	context(): any {
 		const methods = Object.getOwnPropertyNames(FakeUI.prototype).filter((name) => name !== "constructor");
 		const noop = () => undefined;
-		const rest = ["input", "setStatus", "setWorkingVisible", "setWorkingIndicator", "setHiddenThinkingLabel", "setHeader", "setTitle", "pasteToEditor", "setEditorText", "getEditorText", "addAutocompleteProvider", "getAllThemes", "getTheme", "setTheme", "getToolsExpanded", "setToolsExpanded"];
+		const rest = ["input", "setStatus", "setWorkingVisible", "setHiddenThinkingLabel", "setHeader", "setTitle", "pasteToEditor", "setEditorText", "getEditorText", "addAutocompleteProvider", "getAllThemes", "getTheme", "setTheme", "getToolsExpanded", "setToolsExpanded"];
 		return {
 			...Object.fromEntries(rest.map((name) => [name, noop])),
 			...Object.fromEntries(methods.map((name) => [name, (this as any)[name].bind(this)])),
@@ -109,6 +109,11 @@ export class FakeUI {
 	working?: string;
 	setWorkingMessage(message?: string) {
 		this.working = message;
+	}
+	/** The first frame of the working indicator */
+	indicator?: string;
+	setWorkingIndicator(options?: { frames?: string[] }) {
+		this.indicator = options?.frames && plain(options.frames)[0];
 	}
 	getEditorComponent() {
 		return this.editor;

@@ -25,9 +25,11 @@ export function toMarkdown(html: string, base: string): string {
 	const title = decode(/<title[^>]*>([^]*?)<\/title>/i.exec(html)?.[1]?.trim() ?? "");
 	// The page's own main content when it marks it, so menus and footers stay out
 	let body = /<main[^>]*>([^]*?)<\/main>/i.exec(html)?.[1] ?? /<article[^>]*>([^]*?)<\/article>/i.exec(html)?.[1] ?? /<body[^>]*>([^]*?)<\/body>/i.exec(html)?.[1] ?? html;
+	// Code is kept aside, since the steps below would take out its indentation and what looks like a tag in it
+	const blocks: string[] = [];
 	body = body
 		.replace(/<(script|style|noscript|svg|nav|header|footer|aside|form|iframe|template|button)\b[^]*?<\/\1>/gi, "")
-		.replace(/<pre[^>]*>([^]*?)<\/pre>/gi, (_, code: string) => `\n\n\`\`\`\n${decode(code.replace(/<[^>]+>/g, "")).trim()}\n\`\`\`\n\n`)
+		.replace(/<pre[^>]*>([^]*?)<\/pre>/gi, (_, code: string) => `\n\n\0${blocks.push(decode(code.replace(/<[^>]+>/g, "")).replace(/^\s*\n|\s+$/g, "")) - 1}\0\n\n`)
 		.replace(/<h([1-6])[^>]*>([^]*?)<\/h\1>/gi, (_, level: string, text: string) => `\n\n${"#".repeat(Number(level))} ${text.replace(/<[^>]+>/g, "").trim()}\n\n`)
 		.replace(/<a\b[^>]*href=(["'])(.*?)\1[^>]*>([^]*?)<\/a>/gi, (_, _quote: string, href: string, text: string) => {
 			const label = text.replace(/<[^>]+>/g, "").trim();
@@ -55,7 +57,8 @@ export function toMarkdown(html: string, base: string): string {
 		.replace(/^-$/gm, "")
 		.replace(/^(- .*)\n{2,}(?=- )/gm, "$1\n")
 		.replace(/\n{3,}/g, "\n\n")
-		.trim();
+		.trim()
+		.replace(/\0(\d+)\0/g, (_, i: string) => `\`\`\`\n${blocks[Number(i)]}\n\`\`\``);
 	return title && !text.startsWith(`# ${title}`) ? `# ${title}\n\n${text}` : text;
 }
 
