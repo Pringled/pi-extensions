@@ -42,7 +42,10 @@ const GOAL_LINES = 4;
 const STALE_PROMPTS = 2;
 
 // The time since the item in progress started, once it's a minute
-const minutes = (since?: number) => (since && Date.now() - since >= 60_000 ? ` · ${Math.floor((Date.now() - since) / 60_000)}m` : "");
+const minutes = (since?: number) => {
+	const m = since ? Math.floor((Date.now() - since) / 60_000) : 0;
+	return m < 1 ? "" : ` · ${m < 60 ? `${m}m` : `${Math.floor(m / 60)}h${m % 60}m`}`;
+};
 
 // Pending items shown after the ones in progress; the rest fold into "N more"
 const PENDING_SHOWN = 3;
@@ -60,7 +63,7 @@ function items(theme: Theme, todos: Todo[], width: number, since?: number, unfol
 		...pending.slice(0, pending.length - more).map((todo, i) => ({ text: `${theme.fg("dim", MARKS.pending)} ${theme.fg("muted", todo.content)}`, fold: folds && i >= PENDING_SHOWN ? ("more" as const) : undefined })),
 		...(more ? [{ text: theme.fg("dim", `${MARKS.pending} ${more} more`), fold: "more" as const }] : []),
 	];
-	return rows.map((row, i) => ({ ...row, text: truncateToWidth(theme.fg("dim", i === rows.length - 1 ? "  └ " : "  ├ ") + row.text, width) }));
+	return rows.map((row, i) => ({ ...row, text: truncateToWidth(theme.fg("dim", i === rows.length - 1 ? "  └ " : "  ├ ") + row.text, width, theme.fg("dim", "…")) }));
 }
 
 const TITLE = "Tasks";

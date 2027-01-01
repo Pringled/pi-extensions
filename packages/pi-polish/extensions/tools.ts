@@ -81,9 +81,9 @@ const MAX_REWRITE_BYTES = 300_000;
 const SECRETS = /(?:^|[\\/])(?:\.[^.\\/]|auth\.json$)|secret|credential|\.(?:pem|key)$/i;
 const BG_RESET = "\x1b[49m";
 
-type Kind = "bash" | "read" | "search" | "list" | "tools" | "mcp" | "code" | "fetch" | "start" | "status" | "kill";
+type Kind = "bash" | "read" | "search" | "list" | "tools" | "mcp" | "code" | "fetch" | "lookup" | "web" | "start" | "status" | "kill";
 // bg_run, bg_status and bg_kill are pi-background's, and join the group like shell commands when both are loaded
-const KIND_OF: Record<string, Kind> = { bash: "bash", read: "read", grep: "search", find: "search", ls: "list", tool_search: "tools", codemode: "code", web_fetch: "fetch", bg_run: "start", bg_status: "status", bg_kill: "kill" };
+const KIND_OF: Record<string, Kind> = { bash: "bash", read: "read", grep: "search", find: "search", ls: "list", tool_search: "tools", codemode: "code", web_fetch: "fetch", fetch_content: "fetch", get_search_content: "lookup", web_enable: "tools", bg_run: "start", bg_status: "status", bg_kill: "kill" };
 const firstString = (args: any) => Object.values(args ?? {}).find((v) => typeof v === "string") as string | undefined;
 const sourceOf = (toolName: string, args: any) => (toolName === "bash" || toolName === "bg_run" ? args?.command : toolName === "codemode" ? args?.code : undefined);
 // Pi names MCP tools mcp__<server>__<tool>
@@ -97,6 +97,9 @@ const VERBS: Record<Kind, [done: string, running: string, one: string, many: str
 	mcp: ["Called", "Calling", "MCP tool", "MCP tools"],
 	code: ["Ran", "Running", "codemode script", "codemode scripts"],
 	fetch: ["Fetched", "Fetching", "page", "pages"],
+	lookup: ["Read", "Reading", "web page", "web pages"],
+	// Only the ones that failed: a search that worked has a row of its own
+	web: ["Tried", "Trying", "web search", "web searches"],
 	start: ["Started", "Starting", "background job", "background jobs"],
 	status: ["Checked", "Checking", "background job", "background jobs"],
 	kill: ["Stopped", "Stopping", "background job", "background jobs"],
@@ -160,6 +163,9 @@ function fileName(theme: any, path: string, room: number): string {
 	return theme.fg("dim", folder) + strong(theme, name);
 }
 
+/** The pages a fetch asks for. pi-web-access takes several at once. */
+const urlsOf = (args: any): string[] => (Array.isArray(args?.urls) && args.urls.length ? args.urls : [args?.url ?? ""]).map(String);
+
 /** A page's site and path. The query is left out, since it's often long and encoded; the opened row shows the whole address. */
 const page = (url: unknown) => String(url ?? "").replace(/^https?:\/\/(www\.)?/, "").replace(/[/?#]*(\?.*|#.*)?$/, "");
 
@@ -174,7 +180,14 @@ function label(toolName: string, args: any, cwd: string): string {
 		case "find":
 			return `Find "${args?.pattern ?? ""}"${args?.path ? ` in ${shortPath(args.path, cwd)}` : ""}`;
 		case "web_fetch":
-			return `Fetch ${args?.url ?? ""}`;
+		case "fetch_content":
+			return `Fetch ${urlsOf(args).join(", ")}`;
+		case "get_search_content":
+			return `Read web page${args?.findText ? ` and find "${args.findText}"` : ""}`;
+		case "web_search":
+			return `Search the web for ${queriesOf(args).map((query) => `"${query}"`).join(", ")}`;
+		case "web_enable":
+			return "Turn on web search";
 		case "bg_run":
 			return `Background ${String(args?.name ?? "").trim() || `$ ${shortCommand(String(args?.command ?? ""), cwd)}`}`;
 		case "bg_status":
@@ -199,15 +212,36 @@ function label(toolName: string, args: any, cwd: string): string {
 	}
 }
 
+const queriesOf = (args: any): string[] => (Array.isArray(args?.queries) && args.queries.length ? args.queries : [args?.query ?? ""]).map(String);
+
 function summary(group: Group, running: boolean): string {
 	const counts = new Map<Kind, number>();
-	for (const m of group.members) counts.set(m.kind, (counts.get(m.kind) ?? 0) + 1);
+	for (const m of group.members) counts.set(m.kind, (counts.get(m.kind) ?? 0) + (m.kind === "fetch" ? urlsOf(m.args).length : 1));
 	const parts = [...counts].map(([kind, n]) => {
 		const [done, active, one, many] = VERBS[kind];
+		// One job goes by its name or id, as its report will
+		const job = kind === "start" && n === 1 && !running ? group.members.find((m) => m.kind === kind) : undefined;
+		const name = String(job?.args?.name ?? "").trim();
+		const id = job?.result && /\bbg\d+\b/.exec(resultText(job.result))?.[0];
+		if (name || id) return `started ${name ? `"${truncateToWidth(name, 50, "…")}"` : id}`;
 		return `${(running ? active : done).toLowerCase()} ${n} ${n === 1 ? one : many}`;
 	});
 	const text = parts.join(", ");
 	return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
+/** A JSON answer with a line per value, and the text in it with its own lines instead of \\n. */
+function readableJson(text: string): string[] | undefined {
+	try {
+		const value = JSON.parse(text);
+		if (!value || typeof value !== "object") return undefined;
+		return JSON.stringify(value, null, 2).split("\n").flatMap((line) => {
+			const indent = /^ */.exec(line)![0] + "  ";
+			return line.replace(/\\(.)/g, (all, c) => (c === "n" ? `\n${indent}` : c === "t" ? "  " : c === "u" || c === "r" ? all : c)).split("\n");
+		});
+	} catch {
+		return undefined;
+	}
 }
 
 function clip(lines: string[]): [shown: string, more: string] {
@@ -217,7 +251,14 @@ function clip(lines: string[]): [shown: string, more: string] {
 const groupState = (group: Group) => ({ running: group.members.some((m) => !m.done), failed: group.members.filter((m) => m.error).length });
 // Only failures get a dot, so they stand out while scrolling
 const failMark = (theme: any, failed: unknown) => (failed ? theme.fg("error", "● ") : "  ");
-const failNote = (theme: any, failed: number) => (failed ? theme.fg("dim", " · ") + theme.bold(theme.fg("error", `${failed} failed`)) : "");
+const failNote = (theme: any, text: string) => (text ? theme.fg("dim", " · ") + theme.bold(theme.fg("error", text)) : "");
+/** How many calls failed, and which when the group has other kinds too: "1 failed", "2 web searches failed". */
+function failText({ members }: Group): string {
+	const failed = members.filter((m) => m.error);
+	const [, , one, many] = VERBS[failed[0]?.kind ?? "bash"];
+	const isMixed = members.some((m) => m.kind !== failed[0]?.kind) && failed.every((m) => m.kind === failed[0].kind);
+	return failed.length ? `${failed.length}${isMixed ? ` ${failed.length === 1 ? one : many}` : ""} failed` : "";
+}
 
 /** Whether a call ended because the user pressed escape, which Pi reports as an error. */
 const wasStopped = (result?: Result) => /(?:^|\n)(?:Operation|Command) aborted$/.test(result ? resultText(result).trimEnd() : "");
@@ -227,7 +268,7 @@ const seconds = (group: Group) => Math.round(((group.ended ?? Date.now()) - grou
 
 function groupHead(group: Group, theme: any): string {
 	const { running, failed } = groupState(group);
-	return failMark(theme, failed) + theme.fg("toolTitle", `${summary(group, running)}${running ? "…" : ""}`) + failNote(theme, failed) + stopNote(theme, group);
+	return failMark(theme, failed) + theme.fg("toolTitle", `${summary(group, running)}${running ? "…" : ""}`) + failNote(theme, failText(group)) + stopNote(theme, group);
 }
 
 /** How long a group took, at the end of its line while it runs or is open. Unknown for calls from before Pi started. */
@@ -492,15 +533,18 @@ function withoutCodeBlocks(code: string[]): string[] {
 	});
 }
 
-/** What a new text is about: its first headings, or else its first lines, without the numbers and colors of a diff. */
+/** What a new text is about: its first headings, or else its first lines, drawn like the unchanged lines of a diff. */
 function outline(theme: any, text: string, path: string): Component {
 	const lines = text.trimEnd().split("\n");
-	const filled = lines.filter((line) => line.trim());
-	const headings = isMarkdown(path) ? withoutCodeBlocks(lines).filter((line) => HEADING.test(line)) : [];
-	const isLong = filled.length > NEW_TEXT_ROWS + 1;
-	const rows = isLong ? (headings.length > 1 ? headings : filled).slice(0, NEW_TEXT_ROWS) : filled;
-	const more = isLong ? [theme.fg("dim", `    ⋯ ${lines.length - rows.length} lines hidden`)] : [];
-	return { invalidate() {}, render: (width) => [...rows.map((row) => truncateToWidth(theme.fg("muted", `    ${row}`), width, theme.fg("dim", "…"))), ...more] };
+	const prose = isMarkdown(path) ? withoutCodeBlocks(lines) : lines;
+	const filled = range(0, lines.length).filter((i) => lines[i].trim());
+	const headings = isMarkdown(path) ? filled.filter((i) => HEADING.test(prose[i] ?? "")) : [];
+	const rows: Array<number | string> = filled.length > NEW_TEXT_ROWS + 1 ? (headings.length > 1 ? headings : filled).slice(0, NEW_TEXT_ROWS) : filled;
+	if (rows.length < filled.length) rows.push(`⋯ ${lines.length - rows.length} lines hidden`);
+	const width = String(lines.length).length;
+	// Only highlights a long text as far as it shows
+	const last = Math.max(0, ...rows.filter((row) => typeof row === "number"));
+	return new DiffView(lines.slice(0, last + 1).map((line, i) => ` ${String(i + 1).padStart(width)} ${line}`), theme, path, true, rows);
 }
 
 /** What a long new file has in it: its functions or classes, or else its first lines. */
@@ -557,6 +601,13 @@ function scopeAbove(code: string[], indent: number, headings: boolean): number {
 	}
 	return -1;
 }
+
+/** A diff without the lines that were only replaced by themselves, as the last line is when text is added after it. */
+const withoutSame = (diff: string[]) =>
+	diff.flatMap((line, i) => {
+		const isSame = (old?: string, now?: string) => old?.[0] === "-" && now?.[0] === "+" && codeOf(old) === codeOf(now);
+		return isSame(line, diff[i + 1]) ? [` ${line.slice(1)}`] : isSame(diff[i - 1], line) ? [] : [line];
+	});
 
 /** Pi gives unchanged lines their old number, which seems to run backward after an added line. */
 function withNewNumbers(diff: string[]): string[] {
@@ -882,6 +933,8 @@ export default async function (pi: ExtensionAPI) {
 	const cwd = process.cwd();
 	const groupOf = new Map<string, Group>();
 	const rowInvalidate = new Map<string, () => void>();
+	// The running web searches, with what they ask
+	const searches = new Map<string, unknown>();
 	let current: Group | undefined;
 	let live = false;
 	// False until session_start has grouped the history; pi draws old rows before that event
@@ -902,7 +955,7 @@ export default async function (pi: ExtensionAPI) {
 
 	const assign = (id: string, toolName: string, args: unknown, done = false, error = false, result?: Result): Group => {
 		current ??= { members: [], started: Date.now() };
-		current.members.push({ id, kind: kindOf(toolName)!, toolName, args, label: label(toolName, args, cwd), done, error: error && !wasStopped(result), stopped: error && wasStopped(result), result });
+		current.members.push({ id, kind: kindOf(toolName) ?? "web", toolName, args, label: label(toolName, args, cwd), done, error: error && !wasStopped(result), stopped: error && wasStopped(result), result });
 		if (!done) current.ended = undefined;
 		groupOf.set(id, current);
 		return current;
@@ -938,7 +991,7 @@ export default async function (pi: ExtensionAPI) {
 				if (part.type === "text" && part.text.trim()) current = undefined;
 				if (part.type !== "toolCall") continue;
 				const result = results.get(part.id);
-				if (kindOf(part.name)) assign(part.id, part.name, part.arguments, true, Boolean(result?.isError), result);
+				if (kindOf(part.name) || (part.name === "web_search" && result?.isError)) assign(part.id, part.name, part.arguments, true, Boolean(result?.isError), result);
 				// pi-tasklist's todo calls neither join nor end a group
 				else if (part.name !== "todo") current = undefined;
 			}
@@ -974,7 +1027,9 @@ export default async function (pi: ExtensionAPI) {
 		// Calls a codemode script makes show inside its own row, so they don't join or end a group
 		if (event.parentToolCallId || event.toolName === "todo") return;
 		if (!kindOf(event.toolName)) {
-			current = undefined;
+			// A search joins the group if it fails
+			if (event.toolName === "web_search") searches.set(event.toolCallId, event.args);
+			else current = undefined;
 			return;
 		}
 		const group = assign(event.toolCallId, event.toolName, event.args);
@@ -993,6 +1048,13 @@ export default async function (pi: ExtensionAPI) {
 		if (latest) member.latest = latest;
 	});
 	pi.on("tool_execution_end", async (event) => {
+		if (event.toolName === "web_search" && !event.parentToolCallId) {
+			if (event.isError) {
+				refresh(assign(event.toolCallId, event.toolName, searches.get(event.toolCallId), true, true, event.result));
+			} else current = undefined;
+			searches.delete(event.toolCallId);
+			return;
+		}
 		const group = groupOf.get(event.toolCallId);
 		const member = group?.members.find((m) => m.id === event.toolCallId);
 		if (!group || !member) return;
@@ -1016,6 +1078,8 @@ export default async function (pi: ExtensionAPI) {
 		const [shown, more] = clip(commandLines);
 		const lines = wrapTextWithAnsi(theme.fg("toolTitle", shown + (more && `\n${more}`)), width);
 		if (!m.result) return m.latest ? [...lines, ...wrapTextWithAnsi(theme.fg("muted", m.latest), width)] : lines;
+		const json = m.kind === "mcp" && !m.result.content.some((c) => c.type !== "text") ? readableJson(resultText(m.result)) : undefined;
+		if (json) return [...lines, ...json.flatMap((line) => wrapTextWithAnsi(theme.fg("toolOutput", line), width))];
 		const pis = pisResult.get(m.toolName);
 		if (pis) {
 			const context = { args: m.args, toolCallId: m.id, invalidate() {}, lastComponent: undefined, state: {}, cwd, executionStarted: true, argsComplete: true, isPartial: false, expanded: true, showImages: true, isError: m.error, outputPad: 0 };
@@ -1062,12 +1126,12 @@ export default async function (pi: ExtensionAPI) {
 			// pi-background marks commands that its shortcut (ctrl+b unless set otherwise) can move to the background
 			const moveKey = (globalThis as any)[Symbol.for("pi-background.moveKey")]?.() ?? "ctrl+b";
 			const movable = (globalThis as any)[Symbol.for("pi-background.movable")]?.has(active.id) ? [theme.fg("muted", `  (${moveKey} to run in background)`)] : [];
-			const below = [theme.fg("muted", `  ${active.latest ?? (active.kind === "fetch" ? page(active.args?.url) : active.label)}`), ...movable];
+			const below = [theme.fg("muted", `  ${active.latest ?? (active.kind === "fetch" ? page(urlsOf(active.args)[0]) : active.label)}`), ...movable];
 			return { invalidate() {}, render: (width) => [spread(groupHead(group, theme), took(group, theme), width), ...below.map((l) => truncateToWidth(l, width, theme.fg("muted", "…")))] };
 		}
 		// Always the summary, even for one call ("Ran 1 shell command"), like Claude Code; a click or ctrl+o shows each one
 		const text = summary(group, false);
-		return clickable(group, { invalidate() {}, render: (width) => [spread(failMark(theme, failed) + theme.fg("dim", text) + failNote(theme, failed) + stopNote(theme, group), "", width)] }, context.expanded);
+		return clickable(group, { invalidate() {}, render: (width) => [spread(failMark(theme, failed) + theme.fg("dim", text) + failNote(theme, failText(group)) + stopNote(theme, group), "", width)] }, context.expanded);
 	};
 
 	/** Whether a group shows as a tree: ctrl+o's state, unless a click changed it since ctrl+o was last toggled. */
@@ -1077,7 +1141,7 @@ export default async function (pi: ExtensionAPI) {
 	const onFailed = (group: Group, { x, y }: { x: number; y: number }) => {
 		const { running, failed } = groupState(group);
 		const from = visibleWidth(`  ${summary(group, running)}${running ? "…" : ""} · `);
-		return failed > 0 && y === 0 && x >= from && x < from + `${failed} failed`.length;
+		return failed > 0 && y === 0 && x >= from && x < from + failText(group).length;
 	};
 	const clickable = (group: Group, row: Component, expanded?: boolean): Component =>
 		new MouseRegion(row, (event) => {
@@ -1122,7 +1186,7 @@ export default async function (pi: ExtensionAPI) {
 		},
 	});
 
-	const editLines = (result: any) => withNewNumbers(String(result.details?.diff ?? "").split("\n").filter(Boolean));
+	const editLines = (result: any) => withNewNumbers(withoutSame(String(result.details?.diff ?? "").split("\n").filter(Boolean)));
 	// Pi's write tool doesn't say what it replaced, so the old text is read before it runs and the diff kept with the result
 	const replaced = new Map<string, string>();
 	const oldText = (path: string) => {
@@ -1194,20 +1258,33 @@ export default async function (pi: ExtensionAPI) {
 	const webSearch: ToolRenderers = {
 		renderShell: "self",
 		renderCall(args: any, theme, context) {
-			const queries: string[] = Array.isArray(args?.queries) ? args.queries.map(String) : [String(args?.query ?? "")];
+			rowInvalidate.set(context.toolCallId, context.invalidate);
+			const group = groupOf.get(context.toolCallId);
+			if (group) return renderGrouped(context.toolCallId, theme, context)!;
+			const queries = queriesOf(args);
 			return { invalidate() {}, render(width) {
-				const { sources } = (context as any).state;
-				const head = `${context.isError ? "Couldn't search" : finished(context) ? "Searched" : "Searching"} the web · ${queries.length} ${queries.length === 1 ? "query" : "queries"}${sources ? ` · ${sources} sources` : ""}`;
-				return [failMark(theme, context.isError) + theme.fg(finished(context) ? "dim" : "toolTitle", head), ...queries.map((query) => theme.fg("dim", `    ${query}`))].map((line) => truncateToWidth(line, width, theme.fg("dim", "…")));
+				const { sites = [], failed = 0 } = (context as any).state;
+				const done = finished(context);
+				const from = sites.length ? theme.fg("dim", " · ") + theme.fg("muted", sites.slice(0, 4).join(", ") + (sites.length > 4 ? ` and ${sites.length - 4} more` : "")) : "";
+				const head = failMark(theme, context.isError) + theme.fg(done ? "dim" : "toolTitle", `${done ? "Searched" : "Searching"} the web`) + from + failNote(theme, failed ? (queries.length > 1 ? `${failed} of ${queries.length} failed` : "failed") : "");
+				return [head, ...queries.map((query) => theme.fg("dim", `    ${query}`))].map((line) => truncateToWidth(line, width, theme.fg("dim", "…")));
 			} };
 		},
 		renderResult(result, { expanded, isPartial }, theme, context) {
-			if (isPartial) return empty();
-			(context as any).state.sources = (result.details as any)?.totalResults;
-			if (context.isError) return errorText(theme, resultText(result as Result), expanded);
-			return expanded ? new Text(expandedBody(theme, resultText(result as Result)), 0, 0) : empty();
+			if (isPartial || groupOf.has(context.toolCallId)) return empty();
+			const text = resultText(result as Result);
+			const { queryCount = 0, successfulQueries = queryCount } = (result.details ?? {}) as { queryCount?: number; successfulQueries?: number };
+			Object.assign((context as any).state, { sites: [...new Set([...text.matchAll(/https?:\/\/(?:www\.)?([^/\s)\]"?]+)/g)].map(([, site]) => site))], failed: queryCount - successfulQueries });
+			return expanded ? new Text(expandedBody(theme, text), 0, 0) : empty();
 		},
 	};
+
+	// What it says when the pages of a search have been fetched: "Content fetched for 24/27 URLs [id]. ..."
+	pi.registerMessageRenderer("web-search-content-ready", (message, { expanded }, theme) => {
+		const text = typeof message.content === "string" ? message.content : resultText(message as unknown as Result);
+		const [, n, of] = /(\d+)\/(\d+) URLs/.exec(text) ?? [];
+		return new Text(theme.fg("dim", n && !expanded ? `Fetched ${n === of ? n : `${n} of ${of}`} ${of === "1" ? "page" : "pages"}` : text), 2, 0);
+	});
 
 	const renderers: Record<string, ToolRenderers> = {
 		bash: groupedTool("bash"),

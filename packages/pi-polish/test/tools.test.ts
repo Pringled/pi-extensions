@@ -16,16 +16,36 @@ function row(pi: Pi, name: string, id: string, args: unknown, expanded = false) 
 }
 const click = (component: any) => component.handleMouse({ type: "click", button: "left", x: 0, y: 0 });
 
-test("a web search shows its queries and how many sources it found", async () => {
+test("a web search shows the sites that answered and how many of its queries failed", async () => {
 	const pi = await startPi({ extensions });
 	const context = { args: { queries: ["a", "b"] }, state: {}, isError: false, isPartial: false, executionStarted: true } as any;
 	const { renderCall, renderResult } = pi.runner.resolveToolRenderers("web_search", () => undefined)!;
 	const header = renderCall!(context.args, theme, context);
-	const body = (expanded: boolean) => plain(renderResult!({ content: [{ type: "text", text: "Found it" }], details: { totalResults: 9 } } as any, { expanded, isPartial: false }, theme, context).render(60));
-	assert.deepEqual([body(false), body(true).join("").includes("Found it")], [[], true]);
-	assert.deepEqual(plain(header.render(60)), ["  Searched the web · 2 queries · 9 sources", "    a", "    b"]);
+	const result = { content: [{ type: "text", text: "Found [it](https://www.a.com/x) and [more](https://b.org)" }], details: { queryCount: 2, successfulQueries: 1 } } as any;
+	const body = (expanded: boolean) => plain(renderResult!(result, { expanded, isPartial: false }, theme, context).render(60));
+	assert.deepEqual([body(false), body(true).join("").includes("Found")], [[], true]);
+	assert.deepEqual(plain(header.render(60)), ["  Searched the web · a.com, b.org · 1 of 2 failed", "    a", "    b"]);
 	// pi-polish's first redraw comes right after the start
 	await new Promise((resolve) => setTimeout(resolve, 0));
+	await pi.dispose();
+});
+
+test("failed searches, page lookups and JSON answers go in the summary row", async () => {
+	const pi = await startPi({ extensions });
+	await new Promise((resolve) => setTimeout(resolve, 0));
+	const run = async (id: string, toolName: string, args: unknown, text: string, isError = false) => {
+		await pi.runner.emit({ type: "tool_execution_start", toolCallId: id, toolName, args } as any);
+		await pi.runner.emit({ type: "tool_execution_end", toolCallId: id, toolName, result: { content: [{ type: "text", text }] }, isError } as any);
+	};
+	await run("s1", "web_search", { query: "a" }, "No such model", true);
+	await run("f1", "fetch_content", { urls: ["a.com", "b.org"] }, "ok");
+	await run("g1", "get_search_content", { findText: "x" }, "ok");
+	await run("m1", "mcp__code__find", { query: "q" }, JSON.stringify({ code: 'say("a")\n\tb' }));
+	await run("j1", "bg_run", { command: "make" }, "Started bg7");
+	const shown = (expanded: boolean) => plain(row(pi, "web_search", "s1", { query: "a" }, expanded).render(120));
+	const head = "● Tried 1 web search, fetched 2 pages, read 1 web page, called 1 MCP tool, started bg7 · 1 web search failed";
+	assert.deepEqual(shown(false), [head]);
+	assert.deepEqual(shown(true).slice(8, 13), ['  │   {', '  │     "code": "say("a")', '  │         b"', "  │   }", "  └ $ make"]);
 	await pi.dispose();
 });
 
@@ -139,7 +159,7 @@ test("with pi-background, starting and checking jobs joins the summary row, and 
 	pi.faux.setResponses([fauxAssistantMessage(calls), fauxAssistantMessage("Started.")]);
 	await pi.session.prompt("train it");
 	const first = () => plain(row(pi, "bash", "b1", calls[0].arguments).render(80));
-	assert.deepEqual(first(), ["  Ran 1 shell command, started 1 background job, checked 1 background job"]);
+	assert.deepEqual(first(), ['  Ran 1 shell command, started "train", checked 1 background job']);
 	assert.deepEqual(plain(row(pi, "bg_run", "j1", calls[1].arguments).render(80)), []);
 	click(row(pi, "bash", "b1", calls[0].arguments));
 	assert.deepEqual(first().filter((line) => line.includes("$ ")), ["  ├ $ echo hi", "  ├ $ echo trained"]);
@@ -264,9 +284,9 @@ test("an edit shows each place it changed under the function it's in, and says w
 	// Or what's in it
 	assert.deepEqual(shows("write", ["import os", "", "class A:", "    def b(self):", ...body, "    def c(self):"]).slice(1), ["3 + class A:", "4 +     def b(self):", "14 +     def c(self):", "⋯ 11 lines hidden"]);
 	// A new text shows its headings, or its first lines, without numbers
-	assert.deepEqual(shows("write", ["# A", "```sh", "# run", "```", ...body, "## B"], false, "a.md"), ["+14", "# A", "## B", "⋯ 12 lines hidden"]);
-	assert.deepEqual(shows("write", body, false, "a.txt"), ["+9", ...body.slice(0, 5), "⋯ 4 lines hidden"]);
-	assert.deepEqual(shows("write", ["# A", "", "b"], false, "a.md"), ["+3", "# A", "b"]);
+	assert.deepEqual(shows("write", ["# A", "```sh", "# run", "```", ...body, "## B"], false, "a.md"), ["+14", "1   # A", "14   ## B", "⋯ 12 lines hidden"]);
+	assert.deepEqual(shows("write", body, false, "a.txt"), ["+9", ...body.slice(0, 5).map((line, i) => `${i + 1}   ${line}`), "⋯ 4 lines hidden"]);
+	assert.deepEqual(shows("write", ["# A", "", "b"], false, "a.md"), ["+3", "1   # A", "3   b"]);
 	const path = (expanded: boolean) => plain(row(pi, "write", "w1", { path: "/a/b/c/notes/new/ideas/d.md" }, expanded).render(80))[0].trim();
 	assert.deepEqual([path(false), path(true)], ["Writing /…/notes/new/ideas/d.md", "Writing /a/b/c/notes/new/ideas/d.md"]);
 	assert.deepEqual(shows("write", ["<!doctype html>", "<head>", "<title>A</title>", ...body, "<h1>B</h1>"], false, "a.html").slice(1), ["3 + <title>A</title>", "13 + <h1>B</h1>", "⋯ 11 lines hidden"]);

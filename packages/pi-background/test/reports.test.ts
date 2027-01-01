@@ -18,6 +18,8 @@ test("a bg_run job shows in the jobs line while it runs and wakes Pi with its re
 // In the chat a report is one line with the job's last line, except a failure, which keeps that line under a red row
 for (const [command, wake, rows] of [
 	["./scripts/job.sh", undefined, [/^ {2}bg1 {2}done in \ds · finished$/]],
+	// A crash in a command that still exits 0
+	["echo 'TypeError: no'", undefined, [/^ {2}bg1 {2}ended after \ds \(exit 0\) · TypeError: no$/]],
 	["./scripts/job.sh; exit 3", undefined, [/^● bg1 {2}failed after \ds \(exit 3\)$/, /^ {2}└ finished$/]],
 	["./scripts/job.sh; sleep 30", "step \\d", [/^ {2}bg1 {2}matched · step 1$/]],
 ] as const) {

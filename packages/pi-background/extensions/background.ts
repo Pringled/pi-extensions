@@ -620,10 +620,12 @@ export default function (pi: ExtensionAPI) {
 		// of output, often the result, which a failure keeps under its red row. A click or ctrl+o shows the whole report
 		const one = (r: Partial<Report>, text?: string) => {
 			// Reports from before 2027 start with the job's id
-			const how = (r.headline ?? "").replace(/^bg\d+ (exited 0 · )?/, (_, done) => (done ? "done in " : ""));
+			const last = (r.last ?? "").trim().replace(/\s+/g, " ");
+			const how = (r.headline ?? "")
+				.replace(/^bg\d+ (exited 0 · )?/, (_, done) => (done ? "done in " : ""))
+				.replace(/^done in (.*)/, (done, time) => (ERROR_LINE.test(last) ? `ended after ${time} (exit 0)` : done));
 			const title = `${r.error ? theme.fg("error", "● ") : "  "}${r.name ? `${theme.fg("toolTitle", r.name)}  ` : ""}${theme.fg("dim", how)}`;
 			if (text !== undefined || r.error) return branch(theme, text ?? r.last ?? "", title);
-			const last = (r.last ?? "").trim().replace(/\s+/g, " ");
 			const result = saysSomething(r.last ?? "") ? theme.fg("dim", " · ") + theme.fg(ERROR_LINE.test(last) ? "error" : "muted", truncateToWidth(last, MAX_LAST, "…")) : "";
 			return { invalidate() {}, render: (width: number) => [truncateToWidth(title + result, width, theme.fg("dim", "…"))] };
 		};
