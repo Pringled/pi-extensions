@@ -132,6 +132,9 @@ function forget(dir: string, name: unknown): boolean {
 	return reindex(dir, file);
 }
 
+// A long message is often a log or a document with what the user wants before or after it
+const ends = (text: string, max: number) => (text.length > max ? `${text.slice(0, max / 2)}\n…\n${text.slice(-max / 2)}` : text);
+
 export default function (pi: ExtensionAPI) {
 	let turn: { reply: string; prompt: string } | undefined;
 	let pending: Promise<void> | undefined;
@@ -204,8 +207,8 @@ export default function (pi: ExtensionAPI) {
 		const end = textOf([...event.messages].reverse().find((m) => m.role === "assistant" && textOf(m)));
 		const errors = event.messages.filter((m) => m.role === "toolResult" && m.isError).slice(0, 3).map((m) => textOf(m).replace(/\s+/g, " ").slice(0, 200));
 		// The prompt, and corrections sent while Pi was working, which arrive as more user messages in the same run
-		const said = event.messages.filter((m) => m.role === "user").map((m) => textOf(m).slice(0, 3000)).filter(Boolean).join("\n\n") || turn.prompt;
-		const ask = `Agent's reply before the user's message:\n${turn.reply.slice(-1500) || "(none)"}\n\nUser's message:\n${said.slice(0, 6000)}\n\nErrors during the turn:\n${errors.join("\n") || "(none)"}\n\nAgent's reply at the end of the turn:\n${end.slice(-2000) || "(none)"}\n\nMemories:\n${memoriesFor(dir) || "(empty)"}`;
+		const said = event.messages.filter((m) => m.role === "user").map((m) => ends(textOf(m), 3000)).filter(Boolean).join("\n\n") || turn.prompt;
+		const ask = `Agent's reply before the user's message:\n${turn.reply.slice(-1500) || "(none)"}\n\nUser's message:\n${said.slice(-6000)}\n\nErrors during the turn:\n${errors.join("\n") || "(none)"}\n\nAgent's reply at the end of the turn:\n${end.slice(-2000) || "(none)"}\n\nMemories:\n${memoriesFor(dir) || "(empty)"}`;
 		turn = undefined;
 		const level = pi.getThinkingLevel();
 		const check = (async () => {

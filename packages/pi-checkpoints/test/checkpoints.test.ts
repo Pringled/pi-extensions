@@ -1,10 +1,14 @@
 import assert from "node:assert/strict";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fauxAssistantMessage, fauxToolCall, startPi } from "../../../test/harness.mts";
 
-const extensions = ["packages/pi-checkpoints/extensions/checkpoints.ts"];
+// Another extension can save an entry of its own after a run, before the checkpoint
+const other = join(mkdtempSync(join(tmpdir(), "other-")), "other.ts");
+writeFileSync(other, 'export default (pi) => pi.on("agent_end", async () => pi.appendEntry("run-time", "1s"));');
+const extensions = [other, "packages/pi-checkpoints/extensions/checkpoints.ts"];
 
 /** A session where Pi first writes new/dir/notes.txt, then edits it in a second run. */
 async function twoRuns() {

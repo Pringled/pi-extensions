@@ -69,6 +69,16 @@ test("a compaction in the middle of a run keeps the index, so the next run doesn
 	await pi.dispose();
 });
 
+test("the check sees what the user wrote under a long paste", async () => {
+	const seen: string[] = [];
+	const pi = await startPi({ extensions });
+	pi.faux.setResponses([fauxAssistantMessage("Ok."), (context: any) => (seen.push(JSON.stringify(context)), fauxAssistantMessage('{"memories": []}'))]);
+	await pi.session.prompt(`This failed:\n${"error at line 1\n".repeat(500)}We always run these in Docker.`);
+	await until(() => seen.length);
+	assert.match(seen[0], /User's message:\\nThis failed:[^]*We always run these in Docker\./);
+	await pi.dispose();
+});
+
 test("the check sees the memories in full, so it can merge one into another and drop the one it replaces", async () => {
 	const seen: string[] = [];
 	const pi = await startPi({ extensions });

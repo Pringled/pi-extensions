@@ -146,6 +146,31 @@ test("a goal waiting for an agent is checked after a reload, which stops the age
 	await pi.dispose();
 });
 
+for (const [flags, checks] of [["", 20], ["--time 8h ", undefined], ["--time 8h --turns 5 ", 5], ["--cost 10 ", 20]] as const) {
+	test(`/goal ${flags}stops after ${checks ?? "any number of"} checks`, async () => {
+		// The test model has no price, so --cost alone would never stop it
+		const pi = await startPi({ extensions, replies: [fauxAssistantMessage("On it.")] });
+		await pi.command(`/goal ${flags}the tests pass`);
+		const saved: any = pi.session.sessionManager.getEntries().find((e: any) => e.customType === "goal");
+		assert.equal(saved.data.maxTurns, checks);
+		await pi.command("/goal clear");
+		await pi.dispose();
+	});
+}
+
+test("after escape the goal waits for the user's next message, also when a job or an agent wakes Pi in between", async () => {
+	const pi = await startPi({ extensions, replies: [fauxAssistantMessage(fauxToolCall("bash", { command: "sleep 5" })), fauxAssistantMessage("The review is in."), fauxAssistantMessage("Went on."), fauxAssistantMessage("MET: done.")] });
+	await pi.command("/goal the branch is reviewed");
+	await until(() => pi.session.messages.some((m: any) => m.role === "assistant"));
+	await pi.session.abort();
+	await pi.session.sendCustomMessage({ customType: "subagent", content: "agent review finished", display: true }, { triggerTurn: true });
+	await new Promise((resolve) => setTimeout(resolve, 100));
+	assert.equal(pi.faux.getPendingResponseCount(), 2);
+	await pi.session.prompt("go on");
+	await until(() => goalMessages(pi).at(-1) === "Goal met: done.");
+	await pi.dispose();
+});
+
 test("the goal pauses when Pi needs the user or stops using tools, and carries on after the user's reply", async () => {
 	const ran = fauxAssistantMessage(fauxToolCall("bash", { command: "echo deploy" }));
 	const pi = await startPi({

@@ -194,6 +194,8 @@ export default function (pi: ExtensionAPI) {
 		},
 	);
 	let phase = "Thinking";
+	// The phase of each tool call that's running, since several can run at once
+	const tools = new Map<string, string>();
 	let timer: NodeJS.Timeout | undefined;
 	const fmtTokens = (n: number) => (n < 1000 ? `${n}` : `${(n / 1000).toFixed(1)}k`);
 	// The phase that the indicator shows, set only when it changes, since setting the frames starts them over
@@ -225,6 +227,7 @@ export default function (pi: ExtensionAPI) {
 		tokens = 0;
 		streamed = 0;
 		phase = "Thinking";
+		tools.clear();
 		// Set for each run, so it follows a theme picked since
 		shown = undefined;
 		show(ctx);
@@ -254,10 +257,12 @@ export default function (pi: ExtensionAPI) {
 	pi.on("tool_execution_start", async (event, ctx) => {
 		if (!ctx.hasUI) return;
 		phase = toolPhase(event.toolName);
+		tools.set(event.toolCallId, phase);
 		show(ctx);
 	});
-	pi.on("tool_execution_end", async () => {
-		phase = "Thinking";
+	pi.on("tool_execution_end", async (event) => {
+		tools.delete(event.toolCallId);
+		phase = [...tools.values()].at(-1) ?? "Thinking";
 	});
 	// How long a run took and when it ended, under Pi's reply. The model doesn't see it. Runs under 30 seconds only show
 	// it with ctrl+o

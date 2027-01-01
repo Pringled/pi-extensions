@@ -18,7 +18,7 @@ function setWidgetInOrder(ui: { setWidget(key: string, content: any): void }, ke
 
 // Cost is what Pi's model calls toward the goal cost in dollars, turns counts the checks that sent Pi back to work, and
 // since is when the goal was set, and warned whether Pi was told to wrap up
-type Goal = { condition: string; turns: number; maxTurns: number; cost: number; maxCost?: number; since: number; maxTime?: number; warned?: boolean };
+type Goal = { condition: string; turns: number; maxTurns?: number; cost: number; maxCost?: number; since: number; maxTime?: number; warned?: boolean };
 
 // Checks that may send Pi back before the goal stops, unless /goal --turns or settings.json's "goal": { "maxTurns": ... }
 // says otherwise. A backstop for a goal that has no cost or time limit and keeps being judged unmet
@@ -58,9 +58,9 @@ export default function (pi: ExtensionAPI) {
 	// pi-heads-up leaves its second look to the goal check while a goal is active
 	(globalThis as any)[Symbol.for("pi-goal-loop.active")] = () => Boolean(goal);
 
-	const maxTurns = () => {
+	const maxTurns = (limited: boolean) => {
 		const n = (pi.getSettings() as { goal?: { maxTurns?: unknown } }).goal?.maxTurns;
-		return typeof n === "number" && n > 0 ? n : MAX_TURNS;
+		return typeof n === "number" && n > 0 ? n : limited ? undefined : MAX_TURNS;
 	};
 	// Off unless settings.json sets "goal": { "retryOnUsageLimit": true }, since Pi then goes on by itself, maybe hours later
 	const waitsFor = (error: string | undefined) =>
@@ -72,7 +72,7 @@ export default function (pi: ExtensionAPI) {
 		`${g.cost || g.maxCost ? `${dollars(g.cost)}${g.maxCost ? `/${dollars(g.maxCost)}` : ""} · ` : ""}${clock(elapsed(g))}${g.maxTime ? `/${clock(g.maxTime)}` : ""}`;
 	// The limit the goal has reached, if any
 	const limit = (g: Goal) =>
-		g.maxCost && g.cost >= g.maxCost ? "its cost limit" : g.maxTime && elapsed(g) >= g.maxTime ? "its time limit" : g.turns >= g.maxTurns ? `${g.turns} ${g.turns === 1 ? "check" : "checks"}` : undefined;
+		g.maxCost && g.cost >= g.maxCost ? "its cost limit" : g.maxTime && elapsed(g) >= g.maxTime ? "its time limit" : g.maxTurns && g.turns >= g.maxTurns ? `${g.turns} ${g.turns === 1 ? "check" : "checks"}` : undefined;
 	// The limit the goal is close to, if any
 	const near = (g: Goal) => (g.maxCost && g.cost >= WRAP_UP * g.maxCost ? "cost" : g.maxTime && elapsed(g) >= WRAP_UP * g.maxTime ? "time" : undefined);
 	// pi-tasklist shows the goal on its card
@@ -148,6 +148,7 @@ export default function (pi: ExtensionAPI) {
 		checking?.abort();
 		goal = undefined;
 		quiet = 0;
+		paused = false;
 		lastRequest = undefined;
 		lastReply = undefined;
 		const recheck = event.reason === "reload" && (globalThis as any)[RECHECK] === true;
@@ -188,11 +189,13 @@ export default function (pi: ExtensionAPI) {
 				return ctx.ui.notify("Goal cleared.", "info");
 			}
 			quiet = 0;
+			paused = false;
 			unfolded = false;
 			// Local models and some subscriptions have no price, so their cost stays at 0
 			const price = ctx.model?.cost;
-			if (limits.cost && price && !price.input && !price.output) ctx.ui.notify(`${ctx.model!.id} has no price, so --cost won't stop the goal; use --time.`, "warning");
-			save(ctx, { condition, turns: 0, maxTurns: limits.turns ?? maxTurns(), cost: 0, maxCost: limits.cost, since: Date.now(), maxTime: limits.time });
+			const free = !price?.input && !price?.output;
+			if (limits.cost && price && free) ctx.ui.notify(`${ctx.model!.id} has no price, so --cost won't stop the goal; use --time.`, "warning");
+			save(ctx, { condition, turns: 0, maxTurns: limits.turns ?? maxTurns(Boolean(limits.time || (limits.cost && !free))), cost: 0, maxCost: limits.cost, since: Date.now(), maxTime: limits.time });
 			say(`Goal: ${condition}`, { kind: "set" }, true);
 		},
 	});
@@ -259,9 +262,14 @@ export default function (pi: ExtensionAPI) {
 		const worked = event.messages.some((m) => m.role === "assistant" && m.content.some((part) => part.type === "toolCall"));
 		quiet = worked ? 0 : quiet + 1;
 	});
-	// Paused, the goal stays set and is checked again after the user's next message
+	// Paused, the goal stays set and is checked again after the user's next message, not after a job or an agent wakes Pi
+	let paused = false;
+	pi.on("input", async (event) => {
+		if (event.source !== "extension") paused = false;
+	});
 	const pause = (ctx: ExtensionContext, why: string) => {
 		quiet = 0;
+		paused = true;
 		// Saved with the cost so far, so a limit still holds after /resume
 		if (goal) save(ctx, goal);
 		status(ctx, "paused");
@@ -317,7 +325,9 @@ export default function (pi: ExtensionAPI) {
 	// Once Pi has fully stopped, check the goal and send it back to work if it isn't met
 	pi.on("agent_settled", async (event, ctx) => {
 		// Escape hands control back to the user; the goal is checked again after their next message
-		if (!goal || event.aborted || !ctx.model || ctx.hasPendingMessages()) return;
+		if (!goal || !ctx.model || ctx.hasPendingMessages()) return;
+		if (event.aborted) paused = true;
+		if (paused) return status(ctx, "paused");
 		next(ctx, goal);
 	});
 	function next(ctx: ExtensionContext, current: Goal) {

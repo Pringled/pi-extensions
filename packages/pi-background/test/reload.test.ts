@@ -3,7 +3,7 @@ import { chmodSync, existsSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { shortenTimers, startPi, until } from "../../../test/harness.mts";
+import { fauxAssistantMessage, fauxToolCall, shortenTimers, startPi, until } from "../../../test/harness.mts";
 import { bgRun, extensions, last, text } from "./helpers.mts";
 
 test("a running job carries on through /reload: the jobs line shows it again, and Pi gets its result", async () => {
@@ -60,7 +60,7 @@ test("quitting stops running jobs, and so does a reload when no new copy takes t
 	pi.session.dispose();
 });
 
-test("a reload stops jobs run through another extension's bash, which reloads with it", unix, async () => {
+const fakeBash = () => {
 	const fake = join(mkdtempSync(join(tmpdir(), "bash-ext-")), "bash.ts");
 	writeFileSync(fake, `import { spawn } from "node:child_process";
 export default (pi) => pi.registerTool({ name: "bash", label: "bash", description: "Runs a command", parameters: { type: "object", properties: { command: { type: "string" } }, required: ["command"] },
@@ -72,7 +72,20 @@ export default (pi) => pi.registerTool({ name: "bash", label: "bash", descriptio
 		child.on("close", (code) => resolve({ content: [{ type: "text", text: "Command exited with code " + code }], details: {} }));
 	}) });
 `);
-	const pi = await bgRun("./scripts/later.sh", ["Started it."], { extensions: [fake, ...extensions] });
+	return fake;
+};
+
+test("a job for a folder that doesn't exist doesn't run somewhere else, with another extension's bash", unix, async () => {
+	const pi = await startPi({ extensions: [fakeBash(), ...extensions], replies: [fauxAssistantMessage(fauxToolCall("bg_run", { command: "touch ran.txt", cwd: "missing" })), fauxAssistantMessage("Started it."), fauxAssistantMessage("It failed.")] });
+	await pi.session.prompt("run it");
+	await until(() => text(last(pi, "assistant")) === "It failed.");
+	assert.match(text(pi.session.messages.find((m: any) => m.customType === "background-job")), /exit 1/);
+	assert.ok(!existsSync(join(pi.cwd, "ran.txt")));
+	await pi.dispose();
+});
+
+test("a reload stops jobs run through another extension's bash, which reloads with it", unix, async () => {
+	const pi = await bgRun("./scripts/later.sh", ["Started it."], { extensions: [fakeBash(), ...extensions] });
 	assert.ok(await stops(pi, () => pi.session.reload()));
 	assert.ok(existsSync(join(pi.cwd, "used-fake-bash")));
 	await pi.dispose();

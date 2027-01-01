@@ -10,7 +10,12 @@ const extensions = ["packages/pi-web-lookup/extensions/web-lookup.ts"];
 const pages: Record<string, [string, string]> = {
 	"/page": [
 		"text/html",
-		`<html><head><title>Docs</title><script>track()</script></head><body><nav><a href="/">Home</a></nav><main><h2>Install</h2><p>Run <code>pi install</code> &amp; <a href="/next">read on</a>.</p><ul><li><p>one</p></li><li></li><li>two</li></ul><pre><code>a &lt; b</code></pre></main><footer>©</footer></body></html>`,
+		`<html><head><title>Docs</title><script>track()</script></head><body><nav><a href="/">Home</a></nav><main><h2>Install</h2><p>Run <code>pi install</code> &amp; <a href="/next">read on</a>.</p><ul><li><p>one</p></li><li></li><li>two</li></ul><pre><code>
+  def a():
+
+
+    return List&lt;T&gt;
+</code></pre></main><footer>©</footer></body></html>`,
 	],
 	"/odd": ["text/html", "<p>&#65; &#999999999; <a href='/next?x=1>0'>read on</a></p>"],
 	"/notes.md": ["text/markdown", "# Notes\n\nPlain text comes back as it is."],
@@ -48,7 +53,7 @@ async function fetchPage(path: string) {
 test("an HTML page comes back as markdown of its main content, without menus or scripts", async () => {
 	const { text, url } = await fetchPage("/page");
 	const base = url.replace("/page", "");
-	assert.equal(text, `# Docs\n\n## Install\n\nRun \`pi install\` & [read on](${base}/next).\n\n- one\n- two\n\n\`\`\`\na < b\n\`\`\``);
+	assert.equal(text, `# Docs\n\n## Install\n\nRun \`pi install\` & [read on](${base}/next).\n\n- one\n- two\n\n\`\`\`\n  def a():\n\n\n    return List<T>\n\`\`\``);
 });
 
 for (const [path, expected] of [

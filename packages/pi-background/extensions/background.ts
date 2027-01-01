@@ -920,7 +920,7 @@ export default function (pi: ExtensionAPI) {
 			const command = `export PYTHONUNBUFFERED=1; ${params.command}`;
 			const { id, log } = startJob(params.command, pattern, controller, (onData) =>
 				foreignBash
-					? throughBash(ctx, params.cwd ? `cd '${params.cwd.replace(/'/g, `'\\''`)}' && ${command}` : command, controller.signal, onData)
+					? throughBash(ctx, params.cwd ? `cd '${params.cwd.replace(/'/g, `'\\''`)}' || exit 1; ${command}` : command, controller.signal, onData)
 					: ops.exec(shellCommandPrefix ? `${shellCommandPrefix}\n${command}` : command, params.cwd ?? ctx.cwd, { onData, signal: controller.signal }),
 				!foreignBash,
 			);
