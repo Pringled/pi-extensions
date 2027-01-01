@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fauxAssistantMessage, fauxToolCall, plain, startPi, theme, until } from "../../../test/harness.mts";
@@ -160,6 +160,30 @@ test("a delayed memory check doesn't add a notice to a new session", async (t) =
 	finish(fauxAssistantMessage('{"memories": [{"name": "delayed", "hook": "A rule", "content": "A rule."}]}'));
 	await until(() => existsSync(join(memoryDir(pi.cwd), "delayed.md")));
 	assert.ok(!pi.session.sessionManager.getBranch().some((entry: any) => entry.customType === "remembered"));
+});
+
+test("waiting for another session's memory lock doesn't block the event loop", async (t) => {
+	let finish!: (reply: ReturnType<typeof fauxAssistantMessage>) => void;
+	let started = false;
+	const pi = await startPi({ extensions, replies: [fauxAssistantMessage("Done."), () => {
+		started = true;
+		return new Promise((resolve) => { finish = resolve; });
+	}] });
+	t.after(() => pi.dispose());
+	await pi.session.prompt("remember this");
+	await until(() => started);
+	const dir = memoryDir(pi.cwd);
+	const lock = join(dir, ".lock");
+	mkdirSync(lock, { recursive: true });
+	const released = new Promise<boolean>((resolve) => setTimeout(() => {
+		const alreadySaved = existsSync(join(dir, "rule.md"));
+		rmSync(lock, { recursive: true, force: true });
+		resolve(alreadySaved);
+	}, 20));
+	finish(fauxAssistantMessage('{"memories": [{"name": "rule", "hook": "A rule", "content": "A rule."}]}'));
+	assert.equal(await released, false);
+	await until(() => existsSync(join(dir, "rule.md")));
+	assert.equal(readFileSync(join(dir, "MEMORY.md"), "utf8"), "- A rule (rule.md)\n");
 });
 
 test("memories aren't changed when the index can't be locked", async (t) => {

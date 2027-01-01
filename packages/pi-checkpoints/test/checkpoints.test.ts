@@ -82,6 +82,16 @@ test("a missing checkpoint is reported without partially restoring files", async
 	await pi.dispose();
 });
 
+test("a file changed while the restore dialog is open isn't overwritten", async (t) => {
+	const { pi, file, afterFirstRun } = await twoRuns();
+	t.after(() => pi.dispose());
+	pi.ui.answers.push(true);
+	pi.ui.answers.shift = () => { writeFileSync(file, "new external edit\n"); return true; };
+	await pi.session.navigateTree(afterFirstRun.id);
+	assert.equal(readFileSync(file, "utf8"), "new external edit\n");
+	assert.match(pi.ui.notes.at(-1)?.message ?? "", /changed.*restore/i);
+});
+
 test("a change made outside Pi is called out, and declining leaves the file alone", async () => {
 	const { pi, file, afterFirstRun } = await twoRuns();
 	writeFileSync(file, "mine\n");

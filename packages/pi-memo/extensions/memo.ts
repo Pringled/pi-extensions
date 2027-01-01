@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync, renameSync, rmdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import { normalizeContext } from "@earendil-works/pi-ai";
 import { type ExtensionAPI, type ExtensionContext, getAgentDir } from "@earendil-works/pi-coding-agent";
@@ -77,7 +78,7 @@ const textOf = (message: AgentMessage | undefined) =>
 // Pi sessions in the same project can save at the same moment: they take turns with a lock folder (taken over when a
 // crashed session left it behind), and the index is replaced in one rename, so nobody reads it half written
 // Waits longer than a lock can go stale, so it only gives up (and skips the save) if the folder can't be locked at all
-function locked(dir: string, fn: () => void): boolean {
+async function locked(dir: string, fn: () => void): Promise<boolean> {
 	const lock = join(dir, ".lock");
 	const end = Date.now() + 6000;
 	for (;;) {
@@ -89,7 +90,7 @@ function locked(dir: string, fn: () => void): boolean {
 				if (Date.now() - statSync(lock).mtimeMs > 5000) rmdirSync(lock);
 			} catch {}
 			if (Date.now() > end) return false;
-			Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5);
+			await delay(5);
 		}
 	}
 	try {
@@ -115,7 +116,7 @@ function reindex(dir: string, file: string, line?: string) {
 	renameSync(tmp, join(dir, "MEMORY.md"));
 }
 
-function save(dir: string, memory: Memory): boolean {
+async function save(dir: string, memory: Memory): Promise<boolean> {
 	const file = fileOf(memory?.name);
 	if (!file || ![memory.hook, memory.content].every((v) => typeof v === "string" && v.trim())) return false;
 	mkdirSync(dir, { recursive: true });
@@ -125,16 +126,16 @@ function save(dir: string, memory: Memory): boolean {
 	});
 }
 
-function forget(dir: string, name: unknown): boolean {
+async function forget(dir: string, name: unknown): Promise<boolean> {
 	const file = fileOf(name);
 	if (!file || !readIndex(dir).split("\n").some((l) => l.endsWith(`(${file})`))) return false;
 	let found = false;
-	return locked(dir, () => {
+	return (await locked(dir, () => {
 		if (!readIndex(dir).split("\n").some((l) => l.endsWith(`(${file})`))) return;
 		found = true;
 		rmSync(join(dir, file), { force: true });
 		reindex(dir, file);
-	}) && found;
+	})) && found;
 }
 
 export default function (pi: ExtensionAPI) {
@@ -227,9 +228,13 @@ export default function (pi: ExtensionAPI) {
 				const json = textOf(answer).match(/\{[\s\S]*\}/)?.[0];
 				const found = json ? JSON.parse(json) : {};
 				const memories: Memory[] = Array.isArray(found.memories) ? found.memories : [];
-				const saved = memories.filter((memory) => save(dir, memory));
+				const saved: Memory[] = [];
+				for (const memory of memories) if (await save(dir, memory)) saved.push(memory);
 				// A memory just saved under that name is the merged one, not one to drop
-				const dropped = (Array.isArray(found.forget) ? found.forget : []).filter((name: unknown) => !saved.some((m) => fileOf(m.name) === fileOf(name)) && forget(dir, name));
+				const dropped: unknown[] = [];
+				for (const name of Array.isArray(found.forget) ? found.forget : []) {
+					if (!saved.some((m) => fileOf(m.name) === fileOf(name)) && await forget(dir, name)) dropped.push(name);
+				}
 				if (from === generation && saved.length) remembered(ctx, saved.map((m) => m.title || m.hook).join(", "));
 				if (from === generation && dropped.length && ctx.hasUI) ctx.ui.notify(`Forgot: ${dropped.join(", ")}`, "info");
 			} catch {

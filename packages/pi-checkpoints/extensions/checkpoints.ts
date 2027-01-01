@@ -74,10 +74,10 @@ function filesToRestore(entries: SessionEntry[], from: SessionEntry[], to: Sessi
 async function offerRestore(ctx: ExtensionContext, from: SessionEntry[], to: SessionEntry[]) {
 	if (!ctx.hasUI) return;
 	const { files, lastLeft } = filesToRestore(ctx.sessionManager.getEntries(), from, to);
-	const changes: [string, Target, boolean][] = [];
+	const changes: [string, Target, boolean, Blob][] = [];
 	for (const [path, target] of files) {
 		const now = await hashOf(path);
-		if (now !== target.blob) changes.push([path, target, now !== lastLeft.get(path)]);
+		if (now !== target.blob) changes.push([path, target, now !== lastLeft.get(path), now]);
 	}
 	if (changes.length === 0) return;
 	if (changes.some(([, target]) => target.blob !== null && !existsSync(join(BLOB_DIR, target.blob)))) {
@@ -91,6 +91,12 @@ async function offerRestore(ctx: ExtensionContext, from: SessionEntry[], to: Ses
 	const body = [back && `Put these back to how they were at this point:${back}`, gone && `Delete these, which didn't exist yet at this point:${gone}`].filter(Boolean).join("\n");
 	const noun = changes.length === 1 ? "file" : "files";
 	if (!(await ctx.ui.confirm(`Restore ${changes.length} ${noun}?`, body))) return;
+	for (const [path, , , observed] of changes) {
+		if (await hashOf(path) !== observed) {
+			ctx.ui.notify("Files changed while confirming; restore cancelled", "error");
+			return;
+		}
+	}
 	for (const [path, target] of changes) await restore(path, target);
 	ctx.ui.notify(`Restored ${changes.length} ${noun}`, "info");
 }
