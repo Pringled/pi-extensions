@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { AssistantMessageComponent, CompactionSummaryMessageComponent, ToolExecutionComponent, UserMessageComponent } from "@earendil-works/pi-coding-agent";
-import { Text, TruncatedText, TuiAltScreen } from "@earendil-works/pi-tui";
+import { Container, Text, TruncatedText, TuiAltScreen } from "@earendil-works/pi-tui";
 import { fauxAssistantMessage, plain, startPi, theme, until } from "../../../test/harness.mts";
 // Pi doesn't export the row that it draws an extension's entry in
 import { CustomEntryComponent } from "../../../node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/components/custom-entry.js";
@@ -34,6 +34,25 @@ test("messages, replies and the input get their markers", async () => {
 	assert.match(plain(compaction.render(60)).join("\n"), /\[compaction\][^]*All of it/);
 	assert.deepEqual(plain(new TruncatedText("Steering: also this", 1, 0).render(30)), ["  Steering: also this"]);
 	assert.deepEqual(plain(pi.ui.editor({}, {}, {}).render(12)), ["────────────", "❯ hi", ""]);
+	await pi.dispose();
+});
+
+test("short tool rows after each other are one block, and a click still opens the right one", async () => {
+	const pi = await startPi({ extensions });
+	const chat = new Container();
+	const tool = (name: string, lines: string[]) => {
+		const definition = { renderShell: "self", renderCall: () => new Text(lines.join("\n"), 0, 0), renderResult: (_result: any, { expanded }: any) => new Text(expanded ? "opened" : "", 0, 0) };
+		const row = new ToolExecutionComponent(name, name, {}, {}, definition as any, { requestRender() {} } as any, pi.cwd);
+		row.updateResult({ content: [], isError: false } as any);
+		return row;
+	};
+	const call = () => new AssistantMessageComponent(fauxAssistantMessage([{ type: "toolCall", id: "x", name: "x", arguments: {} }] as any) as any);
+	// Hidden rows and replies without text don't split them, but a diff or something Pi says does
+	for (const row of [tool("a", ["read"]), tool("b", []), call(), tool("c", ["edit", "+ diff"]), tool("d", ["run"]), new Text("hi", 0, 0), tool("e", ["run"])]) chat.addChild(row);
+	const shown = () => plain(chat.render(20)).map((line) => line.trim());
+	assert.deepEqual(shown(), ["", "read", "edit", "+ diff", "", "run", "hi", "", "run"]);
+	chat.handleMouse({ type: "click", button: "left", x: 0, y: 2, width: 20, height: 9 } as any);
+	assert.deepEqual(shown(), ["", "read", "edit", "+ diff", "opened", "", "run", "hi", "", "run"]);
 	await pi.dispose();
 });
 

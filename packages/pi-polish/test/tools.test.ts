@@ -250,7 +250,11 @@ test("an edit shows each place it changed under the function it's in, and says w
 	assert.deepEqual(shows("write", ["import os", "", "@cached", "def run():", "", "    go()", ...body]), ["+15", "4 + def run():", "6 +     go()", "7 + 1 x1", "⋯ 12 lines hidden"]);
 	// Or what's in it
 	assert.deepEqual(shows("write", ["import os", "", "class A:", "    def b(self):", ...body, "    def c(self):"]).slice(1), ["3 + class A:", "4 +     def b(self):", "14 +     def c(self):", "⋯ 11 lines hidden"]);
-	assert.deepEqual(shows("write", ["# A", "```sh", "# run", "```", ...body, "## B"], false, "a.md").slice(1), ["1 + # A", "14 + ## B", "⋯ 12 more lines"]);
+	// A new text only says how long it is until it's opened
+	assert.deepEqual([shows("write", ["# A", ...body], false, "a.md"), shows("write", ["# A", ...body], true, "a.md").length], [["+10"], 11]);
+	assert.deepEqual(shows("write", ["# A", "b"], false, "a.md"), ["+2", "1 + # A", "2 + b"]);
+	const path = (expanded: boolean) => plain(row(pi, "write", "w1", { path: "/a/b/notes/ideas/c.md" }, expanded).render(80))[0].trim();
+	assert.deepEqual([path(false), path(true)], ["Writing …/notes/ideas/c.md", "Writing /a/b/notes/ideas/c.md"]);
 	assert.deepEqual(shows("write", ["<!doctype html>", "<head>", "<title>A</title>", ...body, "<h1>B</h1>"], false, "a.html").slice(1), ["3 + <title>A</title>", "13 + <h1>B</h1>", "⋯ 11 lines hidden"]);
 	assert.deepEqual(shows("write", ["class A {", "  on<K extends keyof B>(key: K): this {", ...body], false, "a.ts").slice(1, 3), ["1 + class A {", "2 +   on<K extends keyof B>(key: K): this {"]);
 	const imports = ["#!/usr/bin/env python3", '"""Makes a plot.', "", 'From a file."""', "import csv", "from os import (", "    path,", ")", "", "# The input", "rows = 1", "a = 2", "b = 3", "c = 4"];

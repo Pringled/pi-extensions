@@ -50,6 +50,13 @@ function startsAnew(message: any) {
 	message[underReplySeen] = true;
 }
 
+/** Whether a tool's row comes right after another that takes one line, with nothing visible in between. */
+function isUnderRow(row: any) {
+	let above = row.rowAbove;
+	while (above?.drawn === 0) above = above.rowAbove;
+	return above instanceof ToolExecutionComponent && (above as any).drawn === 1;
+}
+
 /** Draws the lines under a reply as one block, without the empty line that Pi puts above each. */
 function joinRows(first: any) {
 	if (first.above) return;
@@ -114,6 +121,35 @@ export default function (pi: ExtensionAPI) {
 			function (this: any, result: any, ...rest: any[]) {
 				underReply.toolStopped = Boolean(result.isError) && /(?:Operation|Command) aborted$/.test(result.content?.at(-1)?.text ?? "");
 				return original.call(this, result, ...rest);
+			},
+		);
+
+		// Short tool rows after each other are one block, without the empty line that Pi puts above each
+		patchOnce(Container.prototype, "addChild", (original) =>
+			function (this: any, child: any) {
+				if (child instanceof ToolExecutionComponent || child instanceof AssistantMessageComponent) (child as any).rowAbove = this.children.at(-1);
+				return original.call(this, child);
+			},
+		);
+		patchOnce(AssistantMessageComponent.prototype, "render", (original) =>
+			function (this: any, width: number) {
+				const lines = original.call(this, width);
+				this.drawn = lines.length;
+				return lines;
+			},
+		);
+		patchOnce(ToolExecutionComponent.prototype, "render", (original) =>
+			function (this: any, width: number) {
+				const lines: string[] = original.call(this, width);
+				const hasGap = lines[0] === "" && this.getRenderShell() === "self";
+				this.drawn = lines.length - (hasGap ? 1 : 0);
+				this.isJoined = hasGap && isUnderRow(this);
+				return this.isJoined ? lines.slice(1) : lines;
+			},
+		);
+		patchOnce(ToolExecutionComponent.prototype, "handleMouse", (original) =>
+			function (this: any, event: any) {
+				return original.call(this, this.isJoined ? { ...event, y: event.y + 1 } : event);
 			},
 		);
 

@@ -604,27 +604,36 @@ export default function (pi: ExtensionAPI) {
 	});
 	pi.registerMessageRenderer("background-job", (message, { expanded }, theme) => {
 		const d = (message.details ?? {}) as Partial<Report>;
-		// Collapsed, a report is one dim line with its last output line after the headline; a failure keeps that line
-		// under its red row, and ctrl+o shows the whole report
+		let isOpen = expanded;
+		// Collapsed, a report is one dim line. Only a job that failed or still runs adds its last output line, since that
+		// line often says little. A click or ctrl+o shows the whole report
 		const one = (r: Partial<Report>, text?: string) => {
 			const title = `Background ${r.headline ?? ""}`;
-			if (text === undefined && !r.error) return { invalidate() {}, render: (width: number) => [truncateToWidth(`  ${theme.fg("dim", r.last ? `${title} · ${r.last}` : title)}`, width)] };
+			const last = isOpen || r.name === undefined ? r.last : "";
+			if (text === undefined && !r.error) return { invalidate() {}, render: (width: number) => [truncateToWidth(`  ${theme.fg("dim", last ? `${title} · ${last}` : title)}`, width)] };
 			return branch(theme, text ?? r.last ?? "", r.error ? theme.fg("error", "● ") + theme.fg("toolTitle", title) : `  ${theme.fg("dim", title)}`);
 		};
-		const own = one(d, expanded ? String(message.content) : undefined);
 		const all = [...(d.earlier ?? []), d];
 		const stopped = all.filter((r) => r.stopped);
 		const exited = all.filter((r) => r.name !== undefined && !r.error && !r.stopped);
-		// Collapsed, two or more jobs that ended the same way share a row ("3 background jobs exited 0 · train, eval, test")
-		const shared = expanded ? [] : [{ jobs: exited, how: "exited 0" }, { jobs: stopped, how: "stopped" }].filter(({ jobs }) => jobs.length > 1);
-		const rows = all.flatMap((r): Component[] => {
-			const group = shared.find(({ jobs }) => jobs.includes(r));
-			if (!group) return [r === d ? own : one(r)];
+		// Collapsed, two or more jobs that ended the same way share a row ("3 background jobs finished · train, eval, test")
+		const shared = [{ jobs: exited, how: "finished" }, { jobs: stopped, how: "stopped" }].filter(({ jobs }) => jobs.length > 1);
+		const rows = () => all.flatMap((r): Component[] => {
+			const group = isOpen ? undefined : shared.find(({ jobs }) => jobs.includes(r));
+			if (!group) return [one(r, r === d && isOpen ? String(message.content) : undefined)];
 			const { jobs, how } = group;
 			if (r !== jobs.at(-1)) return [];
 			return [{ invalidate() {}, render: (w) => [truncateToWidth(`  ${theme.fg("dim", `${jobs.length} background jobs ${how} · ${jobs.map((r) => r.name ?? r.headline).join(", ")}`)}`, w)] }];
 		});
-		return { invalidate() {}, render: (width: number) => rows.flatMap((r) => r.render(width)) };
+		return {
+			invalidate() {},
+			render: (width: number) => rows().flatMap((r) => r.render(width)),
+			handleMouse(event: TuiMouseEvent) {
+				if (event.type !== "click" || event.button !== "left") return undefined;
+				isOpen = !isOpen;
+				return { handled: true };
+			},
+		};
 	});
 	// One line, like pi-polish's shell rows; expanded (ctrl+o) shows the whole text, wrapped under the row
 	const row = (theme: any, text: string, context: any, full = text) => ({
@@ -756,7 +765,7 @@ export default function (pi: ExtensionAPI) {
 				out.end(() => {
 					job.reporting = false;
 					job.host.report(job, `Background job finished: ${summary(job)}\nLast lines:\n${tail(log, TAIL_LINES)}`, {
-						headline: `${id} ${job.status === "exited" ? `exited ${job.exitCode}` : isKilled ? "stopped" : job.status} · ${elapsed(job)}`,
+						headline: `${id} ${job.status === "exited" ? (job.exitCode === 0 ? "finished" : `exited ${job.exitCode}`) : isKilled ? "stopped" : job.status} · ${elapsed(job)}`,
 						last: isKilled ? "" : tail(log, 1),
 						error: !isKilled && (job.status !== "exited" || job.exitCode !== 0),
 						name: jobName(job),

@@ -15,9 +15,9 @@ test("a bg_run job shows in the jobs line while it runs and wakes Pi with its re
 	await pi.dispose();
 });
 
-// In the chat a report is one line with the job's last line, except a failure, which keeps that line under a red row
+// In the chat a report is one line. A failure and a job that still runs also show the job's last line
 for (const [command, wake, rows] of [
-	["./scripts/job.sh", undefined, [/^ {2}Background bg1 exited 0 · \ds · finished$/]],
+	["./scripts/job.sh", undefined, [/^ {2}Background bg1 finished · \ds$/]],
 	["./scripts/job.sh; exit 3", undefined, [/^● Background bg1 exited 3 · \ds$/, /^ {2}└ finished$/]],
 	["./scripts/job.sh; sleep 30", "step \\d", [/^ {2}Background bg1 matched · step 1$/]],
 ] as const) {
@@ -64,7 +64,7 @@ test("jobs that are stopped together share a row", async () => {
 
 // Pi may start the jobs in one reply or in one reply each; either way they share a row, also after /reload
 for (const perReply of [false, true]) {
-	test(`jobs started ${perReply ? "one per reply" : "in one reply"} share a row in the chat, and so do the ones that exit 0`, async () => {
+	test(`jobs started ${perReply ? "one per reply" : "in one reply"} share a row in the chat, and so do the ones that finish`, async () => {
 		const pi = await startPi({ extensions, replies: [] });
 		const calls = [["train", "0.2"], ["eval", "0.6"], ["test", "1"]].map(([name, wait]) => fauxToolCall("bg_run", { command: `echo ${name}; sleep ${wait}`, name }));
 		const starts = perReply ? calls.map((c) => fauxAssistantMessage(c)) : [fauxAssistantMessage(calls)];
@@ -83,8 +83,11 @@ for (const perReply of [false, true]) {
 		const reports: any[] = pi.session.messages.filter((m: any) => m.customType === "background-job");
 		assert.deepEqual(reports.map((m: any) => m.display), [false, false, true]);
 		const shown = (expanded: boolean) => plain(pi.runner.getMessageRenderer("background-job")!(reports[2], { expanded } as any, theme)!.render(100));
-		assert.deepEqual(shown(false), ["  3 background jobs exited 0 · train, eval, test"]);
+		assert.deepEqual(shown(false), ["  3 background jobs finished · train, eval, test"]);
 		assert.equal(shown(true).filter((line) => line.startsWith("  Background bg")).length, 3);
+		const row1 = pi.runner.getMessageRenderer("background-job")!(reports[2], { expanded: false } as any, theme)!;
+		row1.handleMouse!({ type: "click", button: "left", x: 2, y: 0 } as any);
+		assert.deepEqual(plain(row1.render(100)), shown(true));
 
 		await pi.session.reload();
 		assert.deepEqual(sent.map((c: any) => row(c)), grouped);

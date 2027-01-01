@@ -142,6 +142,9 @@ function shortPath(path: unknown, cwd: string): string {
 	return rel && !rel.startsWith("..") && !rel.startsWith("/") ? rel : p;
 }
 
+/** A path outside the project with only its last two folders. */
+const lastFolders = (path: string) => (/^([/\\~]|[A-Z]:)/i.test(path) ? path.replace(/^.+([/\\])((?:[^/\\]+[/\\]){2}[^/\\]+)$/, "…$1$2") : path);
+
 /** A file's path with its folder dim and its name bold. When there's no room for all of it, the folder loses its start. */
 function fileName(theme: any, path: string, room: number): string {
 	const at = Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\")) + 1;
@@ -472,6 +475,7 @@ const hasCode = (line: string) => codeOf(line).trim() !== "";
 const range = (from: number, to: number) => Array.from({ length: Math.max(0, to - from) }, (_, i) => from + i);
 const indentOf = (code: string) => /^\s*/.exec(code)![0].length;
 const isChange = (line: string) => /^[+-]/.test(line);
+const TEXT = /\.(mdx?|txt|rst)$/i;
 const isMarkdown = (path: string) => /\.mdx?$/i.test(path);
 const isSkip = (line: string) => /^\s+\.\.\.$/.test(line);
 
@@ -487,14 +491,14 @@ function withoutCodeBlocks(code: string[]): string[] {
 	});
 }
 
-/** What a long new file has in it: its functions, classes or headings, or else its first lines. */
+/** What a long new file has in it: its functions or classes, or else its first lines. */
 function previewOfFile(lines: string[], path: string): Array<number | string> {
 	const all = lines.map((_, i) => i);
 	if (lines.length <= MAX_FILE_ROWS) return all;
 	// "More" would sound like they all come after these rows
 	const more = (rows: number[]) => [...rows, `⋯ ${lines.length - rows.length} ${rows[0] > lines.findIndex(hasCode) ? "lines hidden" : "more lines"}`];
 	const codes = lines.map(codeOf);
-	const names = isMarkdown(path) ? withoutCodeBlocks(codes).flatMap((code, i) => (HEADING.test(code) ? [i] : [])) : all.filter((i) => DECLARATION.test(codes[i]) || (/\.html?$/i.test(path) && HTML_PART.test(codes[i])));
+	const names = all.filter((i) => DECLARATION.test(codes[i]) || (/\.html?$/i.test(path) && HTML_PART.test(codes[i])));
 	if (names.length > 1) return more(names.slice(0, MAX_FILE_NAMES));
 	const code = all.filter((i) => hasCode(lines[i]));
 	if (!names.length && PROGRAM.test(path)) {
@@ -1138,7 +1142,8 @@ export default async function (pi: ExtensionAPI) {
 				const failed = context.isError && !state.stopped;
 				const verb = state.stopped ? `Stopped ${active.toLowerCase()}` : failed ? `Couldn't ${active === "Editing" ? "edit" : "write"}` : state.changes === undefined ? active : state.isRewrite ? "Rewrote" : done;
 				const [head, tail] = [`${failMark(theme, failed)}${theme.fg("dim", verb)} `, `  ${state.changes ?? ""}`];
-				return [truncateToWidth(head + fileName(theme, shortPath(args?.path, cwd), width - visibleWidth(head + tail)) + tail, width)];
+				const path = shortPath(args?.path, cwd);
+				return [truncateToWidth(head + fileName(theme, context.expanded ? path : lastFolders(path), width - visibleWidth(head + tail)) + tail, width)];
 			} };
 		},
 		renderResult(result, { expanded, isPartial }, theme, context) {
@@ -1163,6 +1168,8 @@ export default async function (pi: ExtensionAPI) {
 				.filter(([n]) => n)
 				.map(([n, sign, color]) => theme.fg(color, sign + n))
 				.join(" ");
+			// Pi's reply says what's in a new text, so it takes one row until it's opened
+			if (!expanded && asFile && TEXT.test(path) && file.length > NEW_FILE_ROWS) return empty();
 			// Only highlights a long new file as far as it shows
 			const last = Math.max(0, ...(rows ?? []).filter((row: number | string) => typeof row === "number"));
 			const box = new Container();
