@@ -16,6 +16,19 @@ function row(pi: Pi, name: string, id: string, args: unknown, expanded = false) 
 }
 const click = (component: any) => component.handleMouse({ type: "click", button: "left", x: 0, y: 0 });
 
+test("a web search shows its queries and how many sources it found", async () => {
+	const pi = await startPi({ extensions });
+	const context = { args: { queries: ["a", "b"] }, state: {}, isError: false, isPartial: false, executionStarted: true } as any;
+	const { renderCall, renderResult } = pi.runner.resolveToolRenderers("web_search", () => undefined)!;
+	const header = renderCall!(context.args, theme, context);
+	const body = (expanded: boolean) => plain(renderResult!({ content: [{ type: "text", text: "Found it" }], details: { totalResults: 9 } } as any, { expanded, isPartial: false }, theme, context).render(60));
+	assert.deepEqual([body(false), body(true).join("").includes("Found it")], [[], true]);
+	assert.deepEqual(plain(header.render(60)), ["  Searched the web · 2 queries · 9 sources", "    a", "    b"]);
+	// pi-polish's first redraw comes right after the start
+	await new Promise((resolve) => setTimeout(resolve, 0));
+	await pi.dispose();
+});
+
 test("consecutive reads, commands and fetches fold into one summary row, which a click or ctrl+o opens", async () => {
 	// pi-web-lookup's web_fetch joins the group too, and pi-tasklist's todo calls don't split it
 	const server = createServer((_req, res) => res.writeHead(200, { "content-type": "text/plain" }).end("page"));
@@ -250,11 +263,12 @@ test("an edit shows each place it changed under the function it's in, and says w
 	assert.deepEqual(shows("write", ["import os", "", "@cached", "def run():", "", "    go()", ...body]), ["+15", "4 + def run():", "6 +     go()", "7 + 1 x1", "⋯ 12 lines hidden"]);
 	// Or what's in it
 	assert.deepEqual(shows("write", ["import os", "", "class A:", "    def b(self):", ...body, "    def c(self):"]).slice(1), ["3 + class A:", "4 +     def b(self):", "14 +     def c(self):", "⋯ 11 lines hidden"]);
-	// A new text only says how long it is until it's opened
-	assert.deepEqual([shows("write", ["# A", ...body], false, "a.md"), shows("write", ["# A", ...body], true, "a.md").length], [["+10"], 11]);
-	assert.deepEqual(shows("write", ["# A", "b"], false, "a.md"), ["+2", "1 + # A", "2 + b"]);
-	const path = (expanded: boolean) => plain(row(pi, "write", "w1", { path: "/a/b/notes/ideas/c.md" }, expanded).render(80))[0].trim();
-	assert.deepEqual([path(false), path(true)], ["Writing …/notes/ideas/c.md", "Writing /a/b/notes/ideas/c.md"]);
+	// A new text shows its headings, or its first lines, without numbers
+	assert.deepEqual(shows("write", ["# A", "```sh", "# run", "```", ...body, "## B"], false, "a.md"), ["+14", "# A", "## B", "⋯ 12 lines hidden"]);
+	assert.deepEqual(shows("write", body, false, "a.txt"), ["+9", ...body.slice(0, 5), "⋯ 4 lines hidden"]);
+	assert.deepEqual(shows("write", ["# A", "", "b"], false, "a.md"), ["+3", "# A", "b"]);
+	const path = (expanded: boolean) => plain(row(pi, "write", "w1", { path: "/a/b/c/notes/new/ideas/d.md" }, expanded).render(80))[0].trim();
+	assert.deepEqual([path(false), path(true)], ["Writing /…/notes/new/ideas/d.md", "Writing /a/b/c/notes/new/ideas/d.md"]);
 	assert.deepEqual(shows("write", ["<!doctype html>", "<head>", "<title>A</title>", ...body, "<h1>B</h1>"], false, "a.html").slice(1), ["3 + <title>A</title>", "13 + <h1>B</h1>", "⋯ 11 lines hidden"]);
 	assert.deepEqual(shows("write", ["class A {", "  on<K extends keyof B>(key: K): this {", ...body], false, "a.ts").slice(1, 3), ["1 + class A {", "2 +   on<K extends keyof B>(key: K): this {"]);
 	const imports = ["#!/usr/bin/env python3", '"""Makes a plot.', "", 'From a file."""', "import csv", "from os import (", "    path,", ")", "", "# The input", "rows = 1", "a = 2", "b = 3", "c = 4"];

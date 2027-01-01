@@ -1,6 +1,6 @@
 import { readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { relative, resolve } from "node:path";
+import { relative, resolve, sep } from "node:path";
 import {
 	getLanguageFromPath,
 	highlightCode,
@@ -63,6 +63,7 @@ const MIN_PLACE_ROWS = 6;
 const SMALL_EDIT = 6;
 const MAX_FILE_ROWS = 10;
 const NEW_FILE_ROWS = 3;
+const NEW_TEXT_ROWS = 5;
 const MAX_FILE_NAMES = 6;
 const HEADING = /^#{1,6} /;
 const CLOSING = /^\s*[)\]}]/;
@@ -139,11 +140,11 @@ function resultText(result: Result): string {
 function shortPath(path: unknown, cwd: string): string {
 	const p = String(path ?? "…");
 	const rel = relative(cwd, p);
-	return rel && !rel.startsWith("..") && !rel.startsWith("/") ? rel : p;
+	return rel && !rel.startsWith("..") && !rel.startsWith("/") ? rel : p.startsWith(homedir() + sep) ? `~${p.slice(homedir().length)}` : p;
 }
 
-/** A path outside the project with only its last two folders. */
-const lastFolders = (path: string) => (/^([/\\~]|[A-Z]:)/i.test(path) ? path.replace(/^.+([/\\])((?:[^/\\]+[/\\]){2}[^/\\]+)$/, "…$1$2") : path);
+/** A file outside the project with the start of its path and its last three folders, which say most about it. */
+const withoutMiddle = (path: string) => path.replace(/^(~?[/\\]|[a-z]:[/\\])(?:[^/\\]+[/\\]){2,}((?:[^/\\]+[/\\]){3}[^/\\]+)$/i, (_, start: string, end: string) => `${start}…${start.at(-1)}${end}`);
 
 /** A file's path with its folder dim and its name bold. When there's no room for all of it, the folder loses its start. */
 function fileName(theme: any, path: string, room: number): string {
@@ -491,6 +492,17 @@ function withoutCodeBlocks(code: string[]): string[] {
 	});
 }
 
+/** What a new text is about: its first headings, or else its first lines, without the numbers and colors of a diff. */
+function outline(theme: any, text: string, path: string): Component {
+	const lines = text.trimEnd().split("\n");
+	const filled = lines.filter((line) => line.trim());
+	const headings = isMarkdown(path) ? withoutCodeBlocks(lines).filter((line) => HEADING.test(line)) : [];
+	const isLong = filled.length > NEW_TEXT_ROWS + 1;
+	const rows = isLong ? (headings.length > 1 ? headings : filled).slice(0, NEW_TEXT_ROWS) : filled;
+	const more = isLong ? [theme.fg("dim", `    ⋯ ${lines.length - rows.length} lines hidden`)] : [];
+	return { invalidate() {}, render: (width) => [...rows.map((row) => truncateToWidth(theme.fg("muted", `    ${row}`), width, theme.fg("dim", "…"))), ...more] };
+}
+
 /** What a long new file has in it: its functions or classes, or else its first lines. */
 function previewOfFile(lines: string[], path: string): Array<number | string> {
 	const all = lines.map((_, i) => i);
@@ -732,7 +744,7 @@ function pairs(bodies: string[], removed: number[], added: number[]): Array<[num
 
 class DiffView implements Component {
 	private highlighted: string[];
-	/** For a replaced line, what comes before its first change, and the width of the longer side. */
+	/** For a replaced line, what comes before its first change, and how wide the longer side is up to its last one. */
 	private unchangedStart = new Map<number, { start: string; width: number }>();
 	private bands: ReturnType<typeof diffBands>;
 	private cachedRender?: { width: number; lines: string[] };
@@ -789,7 +801,9 @@ class DiffView implements Component {
 				let same = 0;
 				while (same < bodies[r].length && bodies[r][same] === bodies[a][same]) same++;
 				const width = Math.max(visibleWidth(bodies[r]), visibleWidth(bodies[a]));
-				[r, a].forEach((n) => this.unchangedStart.set(n, { start: bodies[r].slice(0, same), width }));
+				let rest = 0;
+				while (rest < Math.min(bodies[r].length, bodies[a].length) - same && bodies[r].at(-1 - rest) === bodies[a].at(-1 - rest)) rest++;
+				[r, a].forEach((n) => this.unchangedStart.set(n, { start: bodies[r].slice(0, same), width: width - rest }));
 				// Only a tab that became spaces, or the other way around
 				const indent: Span = [0, indentOf(bodies[r])];
 				const spans: [Span[], Span[]] | undefined = bodies[r] === bodies[a] && codeOf(lines[r]) !== codeOf(lines[a]) ? [[indent], [indent]] : changedSpans(bodies[r], bodies[a]);
@@ -832,7 +846,7 @@ class DiffView implements Component {
 	/** A line without its start when its first change would be cut off, with a few of the words before it. */
 	private fromChange(i: number, room: number): string {
 		const { start, width } = this.unchangedStart.get(i) ?? { start: "", width: 0 };
-		if (width <= room || visibleWidth(start) < room - 12) return this.highlighted[i];
+		if (width <= room || visibleWidth(start) < room / 2) return this.highlighted[i];
 		const target = start.length - Math.floor(room / 3);
 		const word = start.lastIndexOf(" ", target) + 1;
 		const from = visibleWidth(start.slice(0, target - word < room / 3 ? word : target));
@@ -1142,8 +1156,7 @@ export default async function (pi: ExtensionAPI) {
 				const failed = context.isError && !state.stopped;
 				const verb = state.stopped ? `Stopped ${active.toLowerCase()}` : failed ? `Couldn't ${active === "Editing" ? "edit" : "write"}` : state.changes === undefined ? active : state.isRewrite ? "Rewrote" : done;
 				const [head, tail] = [`${failMark(theme, failed)}${theme.fg("dim", verb)} `, `  ${state.changes ?? ""}`];
-				const path = shortPath(args?.path, cwd);
-				return [truncateToWidth(head + fileName(theme, context.expanded ? path : lastFolders(path), width - visibleWidth(head + tail)) + tail, width)];
+				return [truncateToWidth(head + fileName(theme, context.expanded ? shortPath(args?.path, cwd) : withoutMiddle(shortPath(args?.path, cwd)), width - visibleWidth(head + tail)) + tail, width)];
 			} };
 		},
 		renderResult(result, { expanded, isPartial }, theme, context) {
@@ -1168,8 +1181,7 @@ export default async function (pi: ExtensionAPI) {
 				.filter(([n]) => n)
 				.map(([n, sign, color]) => theme.fg(color, sign + n))
 				.join(" ");
-			// Pi's reply says what's in a new text, so it takes one row until it's opened
-			if (!expanded && asFile && TEXT.test(path) && file.length > NEW_FILE_ROWS) return empty();
+			if (!expanded && asFile && TEXT.test(path)) return outline(theme, String(args?.content ?? ""), path);
 			// Only highlights a long new file as far as it shows
 			const last = Math.max(0, ...(rows ?? []).filter((row: number | string) => typeof row === "number"));
 			const box = new Container();
@@ -1178,12 +1190,32 @@ export default async function (pi: ExtensionAPI) {
 		},
 	});
 
+	// pi-web-access's searches, in the style of the rows around them
+	const webSearch: ToolRenderers = {
+		renderShell: "self",
+		renderCall(args: any, theme, context) {
+			const queries: string[] = Array.isArray(args?.queries) ? args.queries.map(String) : [String(args?.query ?? "")];
+			return { invalidate() {}, render(width) {
+				const { sources } = (context as any).state;
+				const head = `${context.isError ? "Couldn't search" : finished(context) ? "Searched" : "Searching"} the web · ${queries.length} ${queries.length === 1 ? "query" : "queries"}${sources ? ` · ${sources} sources` : ""}`;
+				return [failMark(theme, context.isError) + theme.fg(finished(context) ? "dim" : "toolTitle", head), ...queries.map((query) => theme.fg("dim", `    ${query}`))].map((line) => truncateToWidth(line, width, theme.fg("dim", "…")));
+			} };
+		},
+		renderResult(result, { expanded, isPartial }, theme, context) {
+			if (isPartial) return empty();
+			(context as any).state.sources = (result.details as any)?.totalResults;
+			if (context.isError) return errorText(theme, resultText(result as Result), expanded);
+			return expanded ? new Text(expandedBody(theme, resultText(result as Result)), 0, 0) : empty();
+		},
+	};
+
 	const renderers: Record<string, ToolRenderers> = {
 		bash: groupedTool("bash"),
 		read: groupedTool("read"),
 		grep: groupedTool("grep"),
 		find: groupedTool("find"),
 		ls: groupedTool("ls"),
+		web_search: webSearch,
 		edit: fileTool("Editing", "Edited", editLines),
 		write: fileTool("Writing", "Wrote", (_result, args) => {
 			const lines = String(args?.content ?? "").replace(/\n$/, "").split("\n");

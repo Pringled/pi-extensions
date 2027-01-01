@@ -1,4 +1,4 @@
-import { AssistantMessageComponent, CompactionSummaryMessageComponent, CustomEditor, type ExtensionAPI, keyText, ToolExecutionComponent, UserMessageComponent } from "@earendil-works/pi-coding-agent";
+import { AssistantMessageComponent, CompactionSummaryMessageComponent, CustomEditor, CustomMessageComponent, type ExtensionAPI, keyText, ToolExecutionComponent, UserMessageComponent } from "@earendil-works/pi-coding-agent";
 import { currentTheme, drawInput, type InputLine, shimmer, strong } from "./look.ts";
 import { compositeTuiLine, Container, Loader, Markdown, MouseRegion, Spacer, stripTerminalSequences, Text, TruncatedText, truncateToWidth, TuiAltScreen, visibleWidth } from "@earendil-works/pi-tui";
 
@@ -50,11 +50,14 @@ function startsAnew(message: any) {
 	message[underReplySeen] = true;
 }
 
-/** Whether a tool's row comes right after another that takes one line, with nothing visible in between. */
-function isUnderRow(row: any) {
+const isJob = (row: any) => row instanceof CustomMessageComponent && (row as any).message.customType === "background-job" && !(row as any).message.details?.error;
+
+/** Whether an extension's message belongs to what's above it: a job that ended to the tools, and a goal to the lines under a reply. */
+function isJoined(row: any): boolean {
+	if (row.message.customType === "goal") return row.underReply.some((line: any) => line.hasContent() && !line.isHidden);
 	let above = row.rowAbove;
 	while (above?.drawn === 0) above = above.rowAbove;
-	return above instanceof ToolExecutionComponent && (above as any).drawn === 1;
+	return isJob(row) && above?.drawn === 1 && (above instanceof ToolExecutionComponent || isJob(above));
 }
 
 /** Draws the lines under a reply as one block, without the empty line that Pi puts above each. */
@@ -124,32 +127,27 @@ export default function (pi: ExtensionAPI) {
 			},
 		);
 
-		// Short tool rows after each other are one block, without the empty line that Pi puts above each
+		// Messages that belong to what's above them come without the empty line that Pi puts above each
 		patchOnce(Container.prototype, "addChild", (original) =>
 			function (this: any, child: any) {
-				if (child instanceof ToolExecutionComponent || child instanceof AssistantMessageComponent) (child as any).rowAbove = this.children.at(-1);
+				if (child instanceof CustomMessageComponent) (child as any).underReply = [...(underReply.rows ?? [])];
+				if ([ToolExecutionComponent, AssistantMessageComponent, CustomMessageComponent].some((kind) => child instanceof kind)) (child as any).rowAbove = this.children.at(-1);
 				return original.call(this, child);
 			},
 		);
-		patchOnce(AssistantMessageComponent.prototype, "render", (original) =>
-			function (this: any, width: number) {
-				const lines = original.call(this, width);
-				this.drawn = lines.length;
-				return lines;
-			},
-		);
-		patchOnce(ToolExecutionComponent.prototype, "render", (original) =>
-			function (this: any, width: number) {
-				const lines: string[] = original.call(this, width);
-				const hasGap = lines[0] === "" && this.getRenderShell() === "self";
-				this.drawn = lines.length - (hasGap ? 1 : 0);
-				this.isJoined = hasGap && isUnderRow(this);
-				return this.isJoined ? lines.slice(1) : lines;
-			},
-		);
-		patchOnce(ToolExecutionComponent.prototype, "handleMouse", (original) =>
+		for (const { prototype } of [AssistantMessageComponent, ToolExecutionComponent, CustomMessageComponent]) {
+			patchOnce(prototype, "render", (original) =>
+				function (this: any, width: number) {
+					const lines: string[] = original.call(this, width);
+					this.drawn = lines.length - (lines[0] === "" ? 1 : 0);
+					this.isJoined = this instanceof CustomMessageComponent && lines[0] === "" && isJoined(this);
+					return this.isJoined ? lines.slice(1) : lines;
+				},
+			);
+		}
+		patchOnce(CustomMessageComponent.prototype, "handleMouse", (original) =>
 			function (this: any, event: any) {
-				return original.call(this, this.isJoined ? { ...event, y: event.y + 1 } : event);
+				return original.call(this, this.isJoined ? { ...event, y: event.y + 1, height: event.height + 1 } : event);
 			},
 		);
 

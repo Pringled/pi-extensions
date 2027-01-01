@@ -13,8 +13,8 @@ test("/recap adds the model's recap to the conversation, and the model doesn't s
 	await pi.command("/recap");
 	const entry: any = pi.session.sessionManager.getBranch().find((e: any) => e.customType === "recap");
 	const lines = (width: number) => plain(pi.session.extensionRunner.getEntryRenderer("recap")!(entry, { expanded: false } as any, theme)!.render(width));
-	assert.deepEqual(lines(100), ["  Recap  Fixed parse(). Next: run the tests."]);
-	assert.deepEqual(lines(35), ["  Recap  Fixed parse(). Next: run", "         the tests."]);
+	assert.deepEqual(lines(100), ["  Recap       Fixed parse(). Next: run the tests."]);
+	assert.deepEqual(lines(35), ["  Recap       Fixed parse(). Next:", "              run the tests."]);
 
 	await pi.session.prompt("go on");
 	assert.doesNotMatch(sent, /Fixed parse/);

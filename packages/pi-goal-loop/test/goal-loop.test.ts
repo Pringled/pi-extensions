@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { fauxAssistantMessage, fauxToolCall, startPi, until } from "../../../test/harness.mts";
+import { fauxAssistantMessage, fauxToolCall, plain, startPi, theme, until } from "../../../test/harness.mts";
 
 const extensions = ["packages/pi-goal-loop/extensions/goal-loop.ts"];
 const goalMessages = (pi: any): string[] => pi.session.messages.filter((m: any) => m.role === "custom" && m.customType === "goal").map((m: any) => m.content);
@@ -19,6 +19,11 @@ test("Pi keeps working until a second look, on the model checkModel names, says 
 	});
 	await pi.command("/goal the tests pass");
 	await until(() => goalMessages(pi).some((m) => m.startsWith("Goal met")));
+	// The chat leaves out the goal that goes along to Pi, until a click
+	const row = pi.runner.getMessageRenderer("goal")!(pi.session.messages.filter((m: any) => m.customType === "goal")[1] as any, { expanded: false } as any, theme)!;
+	assert.deepEqual(plain(row.render(80)), ["  Goal unmet  The tests weren't run."]);
+	row.handleMouse!({ type: "click", button: "left", x: 2, y: 0 } as any);
+	assert.equal(plain(row.render(80))[1], "              Keep working toward the goal: the tests pass");
 	assert.deepEqual(goalMessages(pi), ["Goal: the tests pass", "Goal not met yet: The tests weren't run.\nKeep working toward the goal: the tests pass", "Goal met: pytest passed."]);
 	assert.deepEqual(checkedBy, ["careful", "careful"]);
 	await pi.dispose();
@@ -228,7 +233,7 @@ test("at a usage limit the goal pauses, or with retryOnUsageLimit waits and carr
 	const settings = { checkModel: "faux/careful" };
 	const off = await startPi({ extensions, models: ["main", "careful"], settings: { goal: settings }, replies: [limited, limited, limited, limited, limited] });
 	await off.command("/goal the tests pass");
-	await until(() => goalMessages(off).some((m) => m.startsWith("Goal paused: the check failed")));
+	await until(() => goalMessages(off).some((m) => m.startsWith("Goal paused: the usage limit was reached")));
 	assert.equal(waits.length, 0);
 	await off.dispose();
 

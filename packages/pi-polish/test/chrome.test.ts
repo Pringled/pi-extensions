@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { AssistantMessageComponent, CompactionSummaryMessageComponent, ToolExecutionComponent, UserMessageComponent } from "@earendil-works/pi-coding-agent";
+import { AssistantMessageComponent, CompactionSummaryMessageComponent, CustomMessageComponent, ToolExecutionComponent, UserMessageComponent } from "@earendil-works/pi-coding-agent";
 import { Container, Text, TruncatedText, TuiAltScreen } from "@earendil-works/pi-tui";
 import { fauxAssistantMessage, plain, startPi, theme, until } from "../../../test/harness.mts";
 // Pi doesn't export the row that it draws an extension's entry in
@@ -37,22 +37,21 @@ test("messages, replies and the input get their markers", async () => {
 	await pi.dispose();
 });
 
-test("short tool rows after each other are one block, and a click still opens the right one", async () => {
+test("a job that ends joins the tool row above it, and a click still opens the right one", async () => {
 	const pi = await startPi({ extensions });
-	const chat = new Container();
-	const tool = (name: string, lines: string[]) => {
-		const definition = { renderShell: "self", renderCall: () => new Text(lines.join("\n"), 0, 0), renderResult: (_result: any, { expanded }: any) => new Text(expanded ? "opened" : "", 0, 0) };
-		const row = new ToolExecutionComponent(name, name, {}, {}, definition as any, { requestRender() {} } as any, pi.cwd);
-		row.updateResult({ content: [], isError: false } as any);
-		return row;
-	};
+	const tool = (name: string, lines: string[]) => new ToolExecutionComponent(name, name, {}, {}, { renderShell: "self", renderCall: () => new Text(lines.join("\n"), 0, 0) } as any, { requestRender() {} } as any, pi.cwd);
 	const call = () => new AssistantMessageComponent(fauxAssistantMessage([{ type: "toolCall", id: "x", name: "x", arguments: {} }] as any) as any);
-	// Hidden rows and replies without text don't split them, but a diff or something Pi says does
-	for (const row of [tool("a", ["read"]), tool("b", []), call(), tool("c", ["edit", "+ diff"]), tool("d", ["run"]), new Text("hi", 0, 0), tool("e", ["run"])]) chat.addChild(row);
+	const job = (text: string, error = false) => new CustomMessageComponent({ customType: "background-job", content: "", details: { error } } as any, (() => {
+		let isOpen = false;
+		return { invalidate() {}, render: () => (isOpen ? [text, "output"] : [text]), handleMouse: () => ((isOpen = true), { handled: true }) };
+	}) as any);
+	const chat = new Container();
+	// Hidden rows and replies without text don't come in between, but a diff, other text and a failure do
+	for (const row of [tool("a", ["run"]), tool("b", []), call(), job("bg1"), job("bg2"), job("bg3", true), tool("c", ["edit", "+ diff"]), job("bg4")]) chat.addChild(row);
 	const shown = () => plain(chat.render(20)).map((line) => line.trim());
-	assert.deepEqual(shown(), ["", "read", "edit", "+ diff", "", "run", "hi", "", "run"]);
-	chat.handleMouse({ type: "click", button: "left", x: 0, y: 2, width: 20, height: 9 } as any);
-	assert.deepEqual(shown(), ["", "read", "edit", "+ diff", "opened", "", "run", "hi", "", "run"]);
+	assert.deepEqual(shown(), ["", "run", "bg1", "bg2", "", "bg3", "", "edit", "+ diff", "", "bg4"]);
+	chat.handleMouse({ type: "click", button: "left", x: 0, y: 2, width: 20, height: 11 } as any);
+	assert.deepEqual(shown().slice(0, 6), ["", "run", "bg1", "output", "", "bg2"]);
 	await pi.dispose();
 });
 

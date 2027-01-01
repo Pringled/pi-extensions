@@ -58,7 +58,7 @@ for (const [line, label, prompt, model] of [
 		await until(() => seen.length && !pi.session.isStreaming);
 		assert.match(seen[0], /^0 running, .*finished\. Check its report/);
 		const shown = (expanded: boolean) => plain(pi.runner.getMessageRenderer("subagent")!(message, { expanded } as any, theme)!.render(100));
-		assert.match(shown(false)[0], new RegExp(`^  ${label.replace("agent ", "")}  done in \\ds$`));
+		assert.match(shown(false)[0], new RegExp(`^  ${label.replace("agent ", "").replace("review ", "review  ")}  done in \\ds$`));
 		// The command that opens its session only shows with ctrl+o
 		assert.ok(!shown(false).join("\n").includes("pi --session"));
 		assert.equal(shown(true).at(-1), `  pi --session ${id}`);

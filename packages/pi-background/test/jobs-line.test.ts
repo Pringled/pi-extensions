@@ -95,7 +95,7 @@ test("a job that prints nothing for 10 minutes wakes Pi to check on it, once per
 	const silent = () => pi.session.messages.filter((m: any) => m.customType === "background-job" && /printed nothing/.test(text(m)));
 	await until(() => silent().length === 2 && !pi.session.isStreaming);
 	assert.match(text(silent()[0]), /^Background job bg1 is still running but has printed nothing for 10 minutes\. Check whether it's stuck/);
-	assert.deepEqual(shown(pi, silent()[0]), ["  Background bg1 silent for 10 minutes"]);
+	assert.deepEqual(shown(pi, silent()[0]), ["  bg1  silent for 10 minutes"]);
 	// No more without new output
 	await new Promise((r) => setTimeout(r, 600));
 	assert.equal(silent().length, 2);

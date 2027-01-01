@@ -16,6 +16,8 @@ const UNCOMMITTED = "Uncommitted changes";
 let queue: Promise<unknown> = Promise.resolve();
 
 /** What's needed to open a copy again where it was, since the agents' sessions belong to its folder */
+export const CHANGES_ON = "Its changes are on the branch";
+
 export interface SavedCopy {
 	root: string;
 	base: string;
@@ -63,7 +65,7 @@ export function openWorktree(cwd: string, saved?: SavedCopy) {
 						});
 					}
 					await git(cwd, "worktree", "remove", "--force", root);
-					text = changes ? `Its changes are on the branch ${branch}:\n\n${changes}` : "It didn't change any files.";
+					text = changes ? `${CHANGES_ON} ${branch}:\n\n${changes}` : "It didn't change any files.";
 					// Git refuses to merge a branch that has your uncommitted changes while you still have them
 					if (changes && (await git(cwd, "log", "-1", "--format=%s", base)) === UNCOMMITTED) text += `\n\nThe branch starts with the changes you hadn't committed. To get only the agent's: git cherry-pick ${base.slice(0, 10)}..${branch}`;
 				} catch (error) {
