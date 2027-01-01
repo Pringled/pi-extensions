@@ -38,6 +38,7 @@ Double-tap `x` in a job's output or in the `/bg` list, or run `/bg kill <id>`. Q
 
 - Pi can wait for a specific line, such as a dev server's `listening on`, without checking again and again.
 - Jobs started together are reported together, so Pi answers once when the last one finishes.
+- If you switch to another branch with `/tree`, a job's result waits until you're back on the branch that started it.
 - In `pi -p` and `--mode json`, Pi waits for running jobs and reads their results before it exits.
 
 ## Settings

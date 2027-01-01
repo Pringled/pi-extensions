@@ -93,6 +93,10 @@ interface Job {
 	reporting?: boolean;
 	// The copy of the extension the job reports to, which /reload replaces
 	host: Host;
+	// The entry in the session it was started at, which tells whether the user is still on its branch
+	entry: string | null;
+	// What it has to tell once the user is back on its branch, and only set while they're on another one
+	held?: ((host: Host) => void)[];
 }
 
 /** What a job calls on the extension that runs it, swapped for the new copy's on /reload. */
@@ -392,7 +396,7 @@ export default function (pi: ExtensionAPI) {
 			holds.delete(group);
 			const still = runningInGroup(group);
 			if (still.length === 0) return;
-			wake(`Background jobs from the same request are still running after ${GROUP_HOLD_MS / 60_000} minutes: ${still.map((other) => other.id).join(", ")}. The results of the ones that finished are above; you'll get a message when each of these finishes.`, withUnshown(group, {
+			still[0].host.wake(`Background jobs from the same request are still running after ${GROUP_HOLD_MS / 60_000} minutes: ${still.map((other) => other.id).join(", ")}. The results of the ones that finished are above; you'll get a message when each of these finishes.`, withUnshown(group, {
 				headline: `${still.map((other) => other.id).join(", ")} still running`,
 				last: "",
 				error: false,
@@ -523,11 +527,43 @@ export default function (pi: ExtensionAPI) {
 		},
 		changed: showJobs,
 	};
+	// On another branch than the one that started it, a job keeps what it has to tell
+	const away = (job: Job, notify: (text: string) => void = () => {}, changed = () => {}): Host => ({
+		// By the time the user is back, a job that ended only needs its report
+		wake: (content, details) => job.held?.push((next) => job.status === "running" && next.wake(content, details)),
+		report: (_job, content, details) => {
+			job.held?.push((next) => next.report(job, content, details));
+			if (job.status !== "killed") notify(`${shownAs(job)} ${details.error ? "failed" : "finished"}. Pi gets its result once you're back on the branch that started it`);
+		},
+		changed,
+	});
+	let leaf = (): string | null => null;
+	let placing: NodeJS.Timeout | undefined;
+	/** Connects each job to Pi or holds its messages, by whether the branch that started it is open. */
+	const place = (ctx: ExtensionContext) => {
+		const branch = new Set(ctx.sessionManager.getBranch().map((entry) => entry.id));
+		for (const job of jobs.values()) {
+			if (job.entry && !branch.has(job.entry)) {
+				job.held ??= [];
+				job.host = away(job, (text) => ctx.ui.notify(text, "info"), showJobs);
+				continue;
+			}
+			const held = job.held ?? [];
+			job.held = undefined;
+			job.host = host;
+			for (const call of held) call(host);
+		}
+	};
+	// Pi draws the chat again after this event, which a run that starts before then would be missing from
+	pi.on("session_tree", async (_event, ctx) => {
+		clearTimeout(placing);
+		placing = setTimeout(() => place(ctx), 0);
+	});
 	// Running bash commands that the move shortcut can push to the background now, by tool call id, once they have run for
 	// HINT_AFTER_MS. Shared so pi-polish can show the hint under the command's row instead of in the jobs line.
 	const hinted = new Map<string, () => void>();
 	(globalThis as any)[Symbol.for("pi-background.movable")] = hinted;
-	(globalThis as any)[Symbol.for("pi-background.running")] = () => running().length;
+	(globalThis as any)[Symbol.for("pi-background.running")] = () => running().filter((job) => !job.held).length;
 	(globalThis as any)[Symbol.for("pi-background.moveKey")] = moveKey;
 	// Whether the jobs line shows, so the agents' line above it leaves the empty line to this one
 	(globalThis as any)[Symbol.for("pi-background.shown")] = () => jobsLine() !== "off" && lined().length > 0;
@@ -719,7 +755,7 @@ export default function (pi: ExtensionAPI) {
 		mkdirSync(dir, { recursive: true });
 		const log = join(dir, `${process.pid}-${id}.log`);
 		const out = createWriteStream(log);
-		const job: Job = { id, command, log, started: earlier?.started ?? Date.now(), controller, status: "running", group: request, watched: Boolean(pattern), paces: new Map(), local, host };
+		const job: Job = { id, command, log, started: earlier?.started ?? Date.now(), controller, status: "running", group: request, watched: Boolean(pattern), paces: new Map(), local, host, entry: leaf() };
 		jobs.set(id, job);
 
 		const watch = pattern ? watcher(job, pattern) : undefined;
@@ -1229,6 +1265,7 @@ export default function (pi: ExtensionAPI) {
 
 	pi.on("session_start", async (_event, ctx) => {
 		isTui = ctx.mode === "tui";
+		leaf = () => ctx.sessionManager.getLeafId();
 		if (isTui) {
 			setWidgetInOrder(ctx.ui, "background-jobs", (tui, theme) => {
 				redrawJobs = () => tui.requestRender();
@@ -1274,6 +1311,7 @@ export default function (pi: ExtensionAPI) {
 			if (n >= next) next = n + 1;
 		}
 		takeOver();
+		place(ctx);
 	});
 
 	// After /reload, the jobs the previous copy left running report here, under the same ids and groups
@@ -1315,6 +1353,7 @@ export default function (pi: ExtensionAPI) {
 
 	pi.on("session_shutdown", async (event) => {
 		clearInterval(ticker);
+		clearTimeout(placing);
 		// Its ctx goes stale with the session, and the jobs it aborts below still end after that
 		tabProgress = () => {};
 		for (const timer of holds.values()) clearTimeout(timer);
@@ -1337,7 +1376,7 @@ export default function (pi: ExtensionAPI) {
 			report: (job, content, details) => queued.push((next) => next.report(job, content, details)),
 			changed: () => {},
 		};
-		for (const job of kept) job.host = waiting;
+		for (const job of kept) job.host = job.held ? away(job) : waiting;
 		const release = () => {
 			clearTimeout(timer);
 			process.off("exit", abandon);
