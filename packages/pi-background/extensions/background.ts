@@ -202,8 +202,9 @@ type Pace = { readings: { at: number; done: number }[]; resets: number };
 
 /** A counter in a line, such as "epoch 2/4 step 100/400" (read outer to inner) or "45%": its label, the words before it, and the share done. */
 function counterOf(line: string): { label: string; done: number } | undefined {
-	const pairs = [...line.matchAll(/(\d+)\s*\/\s*(\d+)/g)].filter((m) => Number(m[2]) > 1 && Number(m[1]) <= Number(m[2]));
-	const percent = line.match(/(\d+(?:\.\d+)?)\s?%/);
+	// Only from the start of a number, since trying every digit of a very long one takes seconds
+	const pairs = [...line.matchAll(/(?<!\d)(\d+)\s*\/\s*(\d+)/g)].filter((m) => Number(m[2]) > 1 && Number(m[1]) <= Number(m[2]));
+	const percent = line.match(/(?<!\d)(\d+(?:\.\d+)?)\s?%/);
 	const at = pairs.length ? pairs[0].index : percent && Number(percent[1]) <= 100 ? percent.index : undefined;
 	if (at === undefined) return undefined;
 	// Only the words, since a progress bar's blocks and timings before the count change with every update
