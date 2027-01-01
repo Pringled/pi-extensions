@@ -112,14 +112,18 @@ test("a long index shows Pi only its newest lines", async () => {
 	await pi.dispose();
 });
 
-test("a heads-up note isn't checked for memories, since the user didn't say it", async () => {
-	let requests = 0;
-	const pi = await startPi({ extensions });
-	pi.faux.setResponses([() => (requests++, fauxAssistantMessage("Good catch.")), () => (requests++, fauxAssistantMessage('{"memories": []}'))]);
-	await pi.session.prompt("✦ heads-up: The tests were never run.");
-	assert.equal(requests, 1);
-	await pi.dispose();
-});
+for (const [what, prompt, inside] of [["a heads-up note", "✦ heads-up: The tests were never run.", ""], ["an agent's prompt", "Review the branch for bugs.", "1"]]) {
+	test(`${what} isn't checked for memories, since the user didn't say it`, async (t) => {
+		process.env.PI_CUSTOM_AGENTS_INSIDE = inside;
+		t.after(() => delete process.env.PI_CUSTOM_AGENTS_INSIDE);
+		let requests = 0;
+		const pi = await startPi({ extensions });
+		pi.faux.setResponses([() => (requests++, fauxAssistantMessage("Good catch.")), () => (requests++, fauxAssistantMessage('{"memories": []}'))]);
+		await pi.session.prompt(prompt);
+		assert.equal(requests, 1);
+		await pi.dispose();
+	});
+}
 
 test("a memory saved while Pi works on your next message shows under that reply", async () => {
 	let answer = (_: any) => {};

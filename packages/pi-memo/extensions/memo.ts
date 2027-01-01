@@ -198,6 +198,8 @@ export default function (pi: ExtensionAPI) {
 		const last = event.messages.at(-1);
 		// A failed or cancelled turn has nothing settled to learn from
 		if (!turn || !model || last?.role !== "assistant" || last.stopReason !== "stop") return;
+		// In a pi-custom-agents agent the prompt is the agent's instructions, not something the user said
+		if (process.env.PI_CUSTOM_AGENTS_INSIDE) return;
 		const dir = memoryDir(ctx.cwd);
 		const end = textOf([...event.messages].reverse().find((m) => m.role === "assistant" && textOf(m)));
 		const errors = event.messages.filter((m) => m.role === "toolResult" && m.isError).slice(0, 3).map((m) => textOf(m).replace(/\s+/g, " ").slice(0, 200));

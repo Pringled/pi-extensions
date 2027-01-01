@@ -327,9 +327,8 @@ export default function (pi: ExtensionAPI) {
 			save(ctx, { ...current, warned: true });
 			return say(`Goal near its ${close} limit (${usage(current)}): wrap up. Commit the work and write down the results and what's left, since the goal stops at the limit.`, { kind: "continue" }, true);
 		}
-		// pi-background wakes Pi when a job ends, so the check waits for that
-		const running = (globalThis as any)[Symbol.for("pi-background.running")] as (() => number) | undefined;
-		if (running?.()) return;
+		// pi-background wakes Pi when a job ends, and pi-custom-agents when an agent reports, so the check waits for that
+		if (["pi-background.running", "pi-custom-agents.running"].some((name) => (globalThis as any)[Symbol.for(name)]?.())) return;
 
 		if (quiet >= QUIET_RUNS) return pause(ctx, `Pi used no tools in its last ${quiet} turns.`);
 

@@ -86,7 +86,7 @@ It tries again about every 10 minutes until the limit has reset, so keep Pi open
 
 ## How it works
 
-Each time Pi has fully stopped, the model gets the conversation and is asked whether the goal holds. That reuses Pi's prompt cache, so a check costs little. While a [pi-background](../pi-background) job runs, the check waits for it to finish.
+Each time Pi has fully stopped, the model gets the conversation and is asked whether the goal holds. That reuses Pi's prompt cache, so a check costs little. While a [pi-background](../pi-background) job or a [pi-custom-agents](../pi-custom-agents) agent runs, the check waits for it to finish.
 
 ## License
 

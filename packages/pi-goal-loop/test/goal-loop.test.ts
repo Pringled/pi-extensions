@@ -102,32 +102,34 @@ test("--tokens says what replaced it, --cost warns when the model has no price, 
 	await pi.dispose();
 });
 
-test("while a pi-background job runs, the check waits for it, Pi's replies to the job's updates don't count as turns without tools, and each run saves the goal with its cost so far", async () => {
-	let running = 1;
-	(globalThis as any)[Symbol.for("pi-background.running")] = () => running;
-	const pi = await startPi({
-		extensions,
-		replies: [fauxAssistantMessage("Started the benchmark in the background."), fauxAssistantMessage("Halfway there."), fauxAssistantMessage("The benchmark took 1.2s."), fauxAssistantMessage("MET: the benchmark ran in 1.2s.")],
+for (const name of ["pi-background.running", "pi-custom-agents.running"]) {
+	test(`while ${name} says something runs, the check waits for it, Pi's replies to the job's updates don't count as turns without tools, and each run saves the goal with its cost so far`, async () => {
+		let running = 1;
+		(globalThis as any)[Symbol.for(name)] = () => running;
+		const pi = await startPi({
+			extensions,
+			replies: [fauxAssistantMessage("Started the benchmark in the background."), fauxAssistantMessage("Halfway there."), fauxAssistantMessage("The benchmark took 1.2s."), fauxAssistantMessage("MET: the benchmark ran in 1.2s.")],
+		});
+		await pi.command("/goal the benchmark ran");
+		await until(() => pi.faux.getPendingResponseCount() === 3);
+		const wake = async (content: string) => {
+			const left = pi.faux.getPendingResponseCount();
+			await pi.session.sendCustomMessage({ customType: "background", content, display: true }, { triggerTurn: true });
+			await until(() => pi.faux.getPendingResponseCount() === left - 1 && !pi.session.isStreaming);
+		};
+		await wake("bg1: 50%");
+		assert.deepEqual(goalMessages(pi), ["Goal: the benchmark ran"]);
+		const saved: any[] = pi.session.sessionManager.getEntries().filter((e: any) => e.type === "custom" && e.customType === "goal");
+		// Once when it was set, then after each of the two runs
+		assert.equal(saved.length, 3);
+		running = 0;
+		await wake("bg1 exited 0");
+		await until(() => goalMessages(pi).length === 2);
+		assert.equal(goalMessages(pi)[1], "Goal met: the benchmark ran in 1.2s.");
+		delete (globalThis as any)[Symbol.for(name)];
+		await pi.dispose();
 	});
-	await pi.command("/goal the benchmark ran");
-	await until(() => pi.faux.getPendingResponseCount() === 3);
-	const wake = async (content: string) => {
-		const left = pi.faux.getPendingResponseCount();
-		await pi.session.sendCustomMessage({ customType: "background", content, display: true }, { triggerTurn: true });
-		await until(() => pi.faux.getPendingResponseCount() === left - 1 && !pi.session.isStreaming);
-	};
-	await wake("bg1: 50%");
-	assert.deepEqual(goalMessages(pi), ["Goal: the benchmark ran"]);
-	const saved: any[] = pi.session.sessionManager.getEntries().filter((e: any) => e.type === "custom" && e.customType === "goal");
-	// Once when it was set, then after each of the two runs
-	assert.equal(saved.length, 3);
-	running = 0;
-	await wake("bg1 exited 0");
-	await until(() => goalMessages(pi).length === 2);
-	assert.equal(goalMessages(pi)[1], "Goal met: the benchmark ran in 1.2s.");
-	delete (globalThis as any)[Symbol.for("pi-background.running")];
-	await pi.dispose();
-});
+}
 
 test("the goal pauses when Pi needs the user or stops using tools, and carries on after the user's reply", async () => {
 	const ran = fauxAssistantMessage(fauxToolCall("bash", { command: "echo deploy" }));

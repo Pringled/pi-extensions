@@ -42,8 +42,10 @@ for (const [line, label, prompt, model] of [
 ]) {
 	test(`${line} runs in the background and its report comes back`, async () => {
 		const seen: string[] = [];
-		const pi = await startPi({ extensions, replies: [(context: any) => (seen.push(JSON.stringify(context.messages.at(-1).content)), fauxAssistantMessage("I agree."))] });
+		const running = () => (globalThis as any)[Symbol.for("pi-custom-agents.running")]();
+		const pi = await startPi({ extensions, replies: [(context: any) => (seen.push(`${running()} running, ${JSON.stringify(context.messages.at(-1).content)}`), fauxAssistantMessage("I agree."))] });
 		await pi.command(line);
+		assert.equal(running(), 1);
 		assert.match(pi.ui.widget("subagents")![0], new RegExp(`^▸ ${label.replace("agent ", "")} +\\ds$`));
 		const message: any = await until(() => pi.session.messages.find((m: any) => m.customType === "subagent"));
 		const args = JSON.parse(message.content.split("\n\n")[1]);
@@ -54,7 +56,7 @@ for (const [line, label, prompt, model] of [
 		assert.match(message.content, new RegExp(`^${label} finished\\. Check its report[^\\n]*:[\\s\\S]*pi --session ${id}\\)$`));
 		// Pi was idle, and answers the report without a new prompt
 		await until(() => seen.length && !pi.session.isStreaming);
-		assert.match(seen[0], /finished\. Check its report/);
+		assert.match(seen[0], /^0 running, .*finished\. Check its report/);
 		const shown = (expanded: boolean) => plain(pi.runner.getMessageRenderer("subagent")!(message, { expanded } as any, theme)!.render(100));
 		assert.match(shown(false)[0], new RegExp(`^  ${label.replace("agent ", "")}  done in \\ds$`));
 		// The command that opens its session only shows with ctrl+o
