@@ -322,7 +322,9 @@ export default function (pi: ExtensionAPI) {
 				await new Promise((resolve) => setTimeout(resolve, LIMIT_WAIT).unref());
 				return signal.aborted || goal !== current ? undefined : next(ctx, current);
 			}
-			return pause(ctx, USAGE_LIMIT.test((error as Error).message) ? "the usage limit was reached." : `the check failed (${(error as Error).message}).`);
+			const { message } = error as Error;
+			const again = /try again in ~?\d+ ?\w+/i.exec(message)?.[0].toLowerCase();
+			return pause(ctx, USAGE_LIMIT.test(message) ? `the usage limit was reached${again ? `, ${again}` : ""}.` : `the check failed (${message}).`);
 		}
 		save(ctx, { ...current, turns: current.turns + 1 });
 		say(`Goal not met yet: ${reason}${KEEP_WORKING}${current.condition}`, { kind: "continue" }, true);

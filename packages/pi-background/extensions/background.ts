@@ -575,7 +575,7 @@ export default function (pi: ExtensionAPI) {
 					// some have gone quiet, since they may be stuck. A click on it unfolds a row per job, and another folds them
 					const silent = live.filter((job) => silentFor(job) >= SILENT_AFTER_MS);
 					const left = timeLeft(live);
-					const detail = silent.length > 1 ? theme.fg("warning", `  ${silent.length} silent for ${SILENT_AFTER_MS / 60_000}m+`) : silent.length ? theme.fg("warning", `  ${jobName(silent[0])}: no output for ${duration(silentFor(silent[0]))}`) : !jobsOpen ? theme.fg("dim", `  ${live.map(jobName).join(", ")}`) : "";
+					const detail = silent.length > 1 ? theme.fg("warning", `  ${silent.length} silent for ${SILENT_AFTER_MS / 60_000}m+`) : silent.length ? theme.fg("warning", `  ${jobName(silent[0])}: no output for ${duration(silentFor(silent[0]))}`) : !jobsOpen ? theme.fg("dim", `  ${live.map(shownAs).join(", ")}`) : "";
 					const head = theme.fg("muted", jobsOpen ? "▾ " : "▸ ") + theme.fg("toolTitle", `${live.length} jobs`) + detail;
 					rowTargets = ["", ...(jobsOpen ? live.map((job) => job.id) : [])];
 					lines = [spread(head, theme.fg("dim", left ?? "")), ...(jobsOpen ? live.map((job) => row(job, "  ")) : [])];
@@ -623,7 +623,8 @@ export default function (pi: ExtensionAPI) {
 			const how = (r.headline ?? "")
 				.replace(/^bg\d+ (exited 0 · )?/, (_, done) => (done ? "finished in " : ""))
 				.replace(/^finished in (.*)/, (done, time) => (ERROR_LINE.test(last) ? `ended after ${time} (exit 0)` : done));
-			const title = `${r.error ? theme.fg("error", "● ") : "  "}${r.name ? `${theme.fg("toolTitle", r.name)}  ` : ""}${theme.fg("dim", how)}`;
+			const name = r.name ?? /^bg\d+/.exec(r.headline ?? "")?.[0];
+			const title = `${r.error ? theme.fg("error", "● ") : "  "}${name ? `${theme.fg("toolTitle", name)}  ` : ""}${theme.fg("dim", how)}`;
 			if (text !== undefined || r.error) return branch(theme, text ?? r.last ?? "", title);
 			const result = saysSomething(r.last ?? "") ? theme.fg("dim", " · ") + theme.fg(ERROR_LINE.test(last) ? "error" : "muted", truncateToWidth(last, MAX_LAST, "…")) : "";
 			return { invalidate() {}, render: (width: number) => [truncateToWidth(title + result, width, theme.fg("dim", "…"))] };

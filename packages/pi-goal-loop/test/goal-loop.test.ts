@@ -220,7 +220,7 @@ test("the goal pauses when Pi needs the user or stops using tools, and carries o
 
 test("at a usage limit the goal pauses, or with retryOnUsageLimit waits and carries on after the reset, checking on the model that ran out", async (t) => {
 	const failed = (errorMessage: string) => fauxAssistantMessage("", { stopReason: "error", errorMessage });
-	const limited = failed("Codex error: The usage limit has been reached");
+	const limited = failed("You have hit your ChatGPT usage limit (plus plan). Try again in ~94 min.");
 	const waits: (() => void)[] = [];
 	const timer = globalThis.setTimeout;
 	// The waits for a reset end when the test says so, and the short retries at once
@@ -233,7 +233,7 @@ test("at a usage limit the goal pauses, or with retryOnUsageLimit waits and carr
 	const settings = { checkModel: "faux/careful" };
 	const off = await startPi({ extensions, models: ["main", "careful"], settings: { goal: settings }, replies: [limited, limited, limited, limited, limited] });
 	await off.command("/goal the tests pass");
-	await until(() => goalMessages(off).some((m) => m.startsWith("Goal paused: the usage limit was reached")));
+	await until(() => goalMessages(off).some((m) => m.startsWith("Goal paused: the usage limit was reached, try again in ~94 min. Reply")));
 	assert.equal(waits.length, 0);
 	await off.dispose();
 

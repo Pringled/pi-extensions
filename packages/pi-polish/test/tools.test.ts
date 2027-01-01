@@ -30,7 +30,59 @@ test("the summary row names what failed and the job it started, and opens a JSON
 	const head = "● Ran 1 shell command, called 1 MCP tool, started bg7 · 1 shell command failed";
 	assert.deepEqual(shown(false), [head]);
 	assert.deepEqual(shown(true).slice(4, 9), ['  │   {', '  │     "code": "say("a")', '  │         b"', "  │   }", "  └ $ make"]);
+	await run("m2", "mcp__code__find", { query: "q" }, '{"id": 9007199254740993}');
+	assert.match(shown(true).join(), /: 9007199254740993\}/);
 	await pi.dispose();
+});
+
+test("a shell command that only searches counts as a search, and finding nothing isn't a failure", async () => {
+	const pi = await startPi({ extensions });
+	await new Promise((resolve) => setTimeout(resolve, 0));
+	const nothing = "(no output)\n\nCommand exited with code 1";
+	for (const [command, text, expected] of [
+		["rg -n 'a|b; c' src", nothing, "  Searched for 1 pattern"],
+		["cd src && grep -rn x . 2>/dev/null | head -5", nothing, "  Searched for 1 pattern"],
+		["rg x nowhere", "rg: nowhere: No such file\n\nCommand exited with code 2", "● Searched for 1 pattern · 1 failed"],
+		["rg x src && make", nothing, "● Ran 1 shell command · 1 failed"],
+		['rg "$(make)" src', nothing, "● Ran 1 shell command · 1 failed"],
+		["test -f a", nothing, "● Ran 1 shell command · 1 failed"],
+	]) {
+		await pi.runner.emit({ type: "agent_start" });
+		await pi.runner.emit({ type: "tool_execution_start", toolCallId: command, toolName: "bash", args: { command } } as any);
+		await pi.runner.emit({ type: "tool_execution_end", toolCallId: command, toolName: "bash", result: { content: [{ type: "text", text }] }, isError: true } as any);
+		assert.deepEqual(plain(row(pi, "bash", command, { command }).render(80)), [expected]);
+	}
+	await pi.dispose();
+});
+
+test("with collapsePastToolCalls, the next message folds what an earlier turn did into one line that a click opens", async () => {
+	for (const collapsePastToolCalls of [true, false]) {
+		const pi = await startPi({ extensions, settings: { polish: { collapsePastToolCalls } } });
+		const write = (id: string, path: string) => fauxToolCall("write", { path, content: "one\ntwo\n" }, { id });
+		const calls = [fauxToolCall("bash", { command: "echo hi" }, { id: "b1" }), write("w1", "a.txt"), write("w2", "b.txt")];
+		pi.faux.setResponses([fauxAssistantMessage(calls), fauxAssistantMessage("Done."), fauxAssistantMessage([write("w3", "c.txt")]), fauxAssistantMessage("Done.")]);
+		const rows = () => [["b1", "bash"], ["w1", "write"], ["w2", "write"], ["w3", "write"]].map(([id, name]) => plain(row(pi, name, id, { path: `${id}.txt` }).render(80)));
+		await pi.session.prompt("write two files");
+		const before = rows().slice(0, 3);
+		assert.deepEqual(before.map((lines) => lines.length), [1, 1, 1]);
+		await pi.session.prompt("and another");
+		if (collapsePastToolCalls) {
+			assert.deepEqual(rows().slice(0, 3), [["▸ Wrote 2 files +4, ran 1 shell command"], [], []]);
+			const first = row(pi, "bash", "b1", {});
+			first.render(80);
+			(first as any).handleMouse({ type: "click", button: "left", x: 0, y: 0, width: 80, height: 1 });
+			assert.deepEqual(rows().slice(0, 3), [["▾ Wrote 2 files +4, ran 1 shell command", "", ...before[0]], before[1], before[2]]);
+		} else assert.deepEqual(rows().slice(0, 3), before);
+		assert.equal(rows()[3].length, 1);
+		// Reopened, it's the same, and a message that steered the last run folds nothing
+		pi.session.sessionManager.appendMessage({ role: "user", content: "go on", timestamp: 1 });
+		const branch: any[] = pi.session.sessionManager.getBranch();
+		pi.session.sessionManager.getBranch = () => branch.filter((_, i) => i !== branch.length - 2) as any;
+		await pi.runner.emit({ type: "session_start", reason: "resume" } as any);
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		assert.deepEqual([rows()[1].length, rows()[3][0].startsWith("▸")], [collapsePastToolCalls ? 0 : 1, false]);
+		await pi.dispose();
+	}
 });
 
 test("consecutive reads, commands and fetches fold into one summary row, which a click or ctrl+o opens", async () => {

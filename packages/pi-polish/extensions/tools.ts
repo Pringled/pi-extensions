@@ -10,7 +10,7 @@ import {
 	type ToolRenderers,
 	generateDiffString,
 } from "@earendil-works/pi-coding-agent";
-import { backgroundAnsi, colorToOklch, type Component, Container, MouseRegion, oklchColor, sliceByColumn, stripTerminalSequences, Text, truncateToWidth, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
+import { backgroundAnsi, colorToOklch, type Component, Container, MouseRegion, oklchColor, sliceByColumn, Spacer, stripTerminalSequences, Text, truncateToWidth, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 import { shortCommand } from "./command.ts";
 import { spread, strong } from "./look.ts";
 import bash from "@shikijs/langs/shellscript";
@@ -88,10 +88,18 @@ const firstString = (args: any) => Object.values(args ?? {}).find((v) => typeof 
 const sourceOf = (toolName: string, args: any) => (toolName === "bash" || toolName === "bg_run" ? args?.command : toolName === "codemode" ? args?.code : undefined);
 // Pi names MCP tools mcp__<server>__<tool>
 const kindOf = (toolName: string): Kind | undefined => KIND_OF[toolName] ?? (toolName.startsWith("mcp__") ? "mcp" : undefined);
+/** Whether a shell command only searches: one grep or rg, perhaps with its output cut or sorted. */
+function isSearch(command: unknown): boolean {
+	const bare = String(command ?? "").trim().replace(/^cd\s+(?:"[^"]*"|'[^']*'|[^\s;&|]+)\s*&&\s*/, "").replace(/'[^']*'|"(?:\\.|[^"\\$`])*"|\\./g, "Q").replace(/\s2>(?:&1|\/dev\/null)/g, "");
+	return /^(?:git grep|[ef]?grep|rg)\s[^;&<>`$\n|]*(?:\|\s*(?:head|tail|sort|uniq|wc|cut|[ef]?grep|rg)\b[^;&<>`$\n|]*)*$/.test(bare);
+}
+const memberKind = (toolName: string, args: any): Kind => (toolName === "bash" && isSearch(args?.command) ? "search" : kindOf(toolName)!);
+/** grep and rg exit with 1 when they find nothing, which Pi reports as an error. */
+const foundNothing = (kind: Kind, result?: Result) => kind === "search" && /^(?:\(no output\)\s*)?Command exited with code 1$/.test(result ? resultText(result).trim() : "");
 const VERBS: Record<Kind, [done: string, running: string, one: string, many: string]> = {
 	bash: ["Ran", "Running", "shell command", "shell commands"],
 	read: ["Read", "Reading", "file", "files"],
-	search: ["Searched", "Searching", "pattern", "patterns"],
+	search: ["Searched for", "Searching for", "pattern", "patterns"],
 	list: ["Listed", "Listing", "directory", "directories"],
 	tools: ["Ran", "Running", "tool search", "tool searches"],
 	mcp: ["Called", "Calling", "MCP tool", "MCP tools"],
@@ -126,6 +134,14 @@ interface Group {
 	openUnder?: boolean;
 	// Opened by a click on "2 failed", so it shows only those
 	failedOnly?: boolean;
+}
+
+/** The calls between two replies, which can fold into one line once the user sends their next message. */
+interface Work extends Pick<Group, "open" | "openUnder"> {
+	ids: string[];
+	groups: Set<Group>;
+	files: Array<{ id: string; toolName: string; args: any; result?: Result; isError?: boolean }>;
+	isEarlier?: boolean;
 }
 
 type Result = { content: Array<{ type: string; text?: string }>; details?: unknown };
@@ -217,6 +233,8 @@ function summary(group: Group, running: boolean): string {
 
 /** A JSON answer with a line per value, and the text in it with its own lines instead of \\n. */
 function readableJson(text: string): string[] | undefined {
+	// Parsing rounds numbers this long
+	if (/[:[,]\s*-?\d{16}/.test(text)) return undefined;
 	try {
 		const value = JSON.parse(text);
 		if (!value || typeof value !== "object") return undefined;
@@ -785,7 +803,7 @@ function pairs(bodies: string[], removed: number[], added: number[]): Array<[num
 
 class DiffView implements Component {
 	private highlighted: string[];
-	/** For a replaced line, what comes before its first change, and how wide the longer side is up to its last one. */
+	/** For a replaced line, what comes before its first change, and how wide the longer side is up to a bit after its last one. */
 	private unchangedStart = new Map<number, { start: string; width: number }>();
 	private bands: ReturnType<typeof diffBands>;
 	private cachedRender?: { width: number; lines: string[] };
@@ -844,7 +862,7 @@ class DiffView implements Component {
 				const width = Math.max(visibleWidth(bodies[r]), visibleWidth(bodies[a]));
 				let rest = 0;
 				while (rest < Math.min(bodies[r].length, bodies[a].length) - same && bodies[r].at(-1 - rest) === bodies[a].at(-1 - rest)) rest++;
-				[r, a].forEach((n) => this.unchangedStart.set(n, { start: bodies[r].slice(0, same), width: width - rest }));
+				[r, a].forEach((n) => this.unchangedStart.set(n, { start: bodies[r].slice(0, same), width: width - Math.max(0, rest - 12) }));
 				// Only a tab that became spaces, or the other way around
 				const indent: Span = [0, indentOf(bodies[r])];
 				const spans: [Span[], Span[]] | undefined = bodies[r] === bodies[a] && codeOf(lines[r]) !== codeOf(lines[a]) ? [[indent], [indent]] : changedSpans(bodies[r], bodies[a]);
@@ -900,6 +918,16 @@ class DiffView implements Component {
 }
 
 
+/** "+16 -11", in the colors of a diff. */
+const changeCount = (theme: any, lines: string[]): string =>
+	([["+", "toolDiffAdded"], ["-", "toolDiffRemoved"]] as const)
+		.map(([sign, color]) => [lines.filter((l) => l.startsWith(sign)).length, sign, color] as const)
+		.filter(([n]) => n)
+		.map(([n, sign, color]) => theme.fg(color, sign + n))
+		.join(" ");
+
+const isFileTool = (toolName: string) => toolName === "edit" || toolName === "write";
+
 function errorText(theme: any, text: string, expanded: boolean): Component {
 	const lines = text.trim().split("\n");
 	const body = expanded ? lines.join("\n") : lines[0] + (lines.length > 1 ? theme.fg("dim", `  (${keyText("app.tools.expand")} details)`) : "");
@@ -925,6 +953,11 @@ export default async function (pi: ExtensionAPI) {
 	const rowInvalidate = new Map<string, () => void>();
 	let current: Group | undefined;
 	let live = false;
+	// With "polish": { "collapsePastToolCalls": true }
+	let foldsEarlier = false;
+	let allOpen = () => false;
+	const workOf = new Map<string, Work>();
+	let work: Work | undefined;
 	// False until session_start has grouped the history; pi draws old rows before that event
 	let ready = false;
 
@@ -943,23 +976,45 @@ export default async function (pi: ExtensionAPI) {
 
 	const assign = (id: string, toolName: string, args: unknown, done = false, error = false, result?: Result): Group => {
 		current ??= { members: [], started: Date.now() };
-		current.members.push({ id, kind: kindOf(toolName)!, toolName, args, label: label(toolName, args, cwd), done, error: error && !wasStopped(result), stopped: error && wasStopped(result), result });
+		const kind = memberKind(toolName, args);
+		current.members.push({ id, kind, toolName, args, label: label(toolName, args, cwd), done, error: error && !wasStopped(result) && !foundNothing(kind, result), stopped: error && wasStopped(result), result });
 		if (!done) current.ended = undefined;
 		groupOf.set(id, current);
+		addWork(id).groups.add(current);
 		return current;
+	};
+
+	const addWork = (id: string): Work => {
+		work ??= { ids: [], groups: new Set(), files: [] };
+		work.ids.push(id);
+		workOf.set(id, work);
+		return work;
+	};
+	const redraw = (earlier: Work) => earlier.ids.forEach((id) => rowInvalidate.get(id)?.());
+	const foldEarlier = () => {
+		work = undefined;
+		if (!foldsEarlier) return;
+		for (const earlier of new Set(workOf.values())) {
+			if (earlier.isEarlier) continue;
+			earlier.isEarlier = true;
+			if (ready) redraw(earlier);
+		}
 	};
 
 	const reset = () => {
 		for (const g of new Set(groupOf.values())) if (g.timer) clearInterval(g.timer);
 		groupOf.clear();
-		current = undefined;
+		workOf.clear();
+		current = work = undefined;
 		ready = false;
 	};
 
 	pi.on("session_start", async (_event, ctx) => {
 		reset();
 		codeTheme = undefined;
-		const picked = (pi.getSettings() as { polish?: { codeTheme?: string } }).polish?.codeTheme;
+		const { codeTheme: picked, collapsePastToolCalls } = (pi.getSettings() as { polish?: { codeTheme?: string; collapsePastToolCalls?: boolean } }).polish ?? {};
+		foldsEarlier = collapsePastToolCalls === true;
+		allOpen = () => Boolean(ctx.hasUI && ctx.ui.getToolsExpanded());
 		if (picked && shiki) {
 			try {
 				codeTheme = await loadCodeTheme(picked, shiki);
@@ -970,21 +1025,30 @@ export default async function (pi: ExtensionAPI) {
 		const branch = ctx.sessionManager.getBranch();
 		// Tool results come after their calls, so collect them first
 		const results = new Map<string, any>(branch.flatMap((e: any) => (e.type === "message" && e.message.role === "toolResult" ? [[e.message.toolCallId, e.message]] : [])));
+		let before: string | undefined;
 		for (const entry of branch) {
 			if (entry.type !== "message") continue;
 			const msg = entry.message as any;
-			if (msg.role === "user") current = undefined;
+			if (msg.role === "user") {
+				current = work = undefined;
+				// A message right after a tool's result steered that run
+				if (before !== "toolResult") foldEarlier();
+			}
+			before = msg.role;
 			if (msg.role !== "assistant") continue;
 			for (const part of msg.content ?? []) {
-				if (part.type === "text" && part.text.trim()) current = undefined;
+				if (part.type === "text" && part.text.trim()) current = work = undefined;
 				if (part.type !== "toolCall") continue;
 				const result = results.get(part.id);
 				if (kindOf(part.name)) assign(part.id, part.name, part.arguments, true, Boolean(result?.isError), result);
 				// pi-tasklist's todo calls neither join nor end a group
-				else if (part.name !== "todo") current = undefined;
+				else if (isFileTool(part.name)) {
+					current = undefined;
+					addWork(part.id).files.push({ id: part.id, toolName: part.name, args: part.arguments, result, isError: result?.isError });
+				} else if (part.name !== "todo") current = work = undefined;
 			}
 		}
-		current = undefined;
+		current = work = undefined;
 		ready = true;
 		for (const invalidate of rowInvalidate.values()) invalidate();
 		// History rows were drawn before they were grouped; a full redraw clears their stale lines
@@ -1001,7 +1065,11 @@ export default async function (pi: ExtensionAPI) {
 
 	pi.on("agent_start", async () => {
 		live = true;
-		current = undefined;
+		current = work = undefined;
+	});
+	// Not for a message that steers a run, since its own changes are still the latest, nor when a job's report starts one
+	pi.on("before_agent_start", async (event) => {
+		if (event.messageType === "user") foldEarlier();
 	});
 	pi.on("agent_end", async () => {
 		live = false;
@@ -1009,13 +1077,15 @@ export default async function (pi: ExtensionAPI) {
 	});
 	pi.on("message_end", async (event) => {
 		const msg = event.message as any;
-		if (msg.role === "assistant" && (msg.content ?? []).some((c: any) => c.type === "text" && c.text.trim())) current = undefined;
+		if (msg.role === "assistant" && (msg.content ?? []).some((c: any) => c.type === "text" && c.text.trim())) current = work = undefined;
 	});
 	pi.on("tool_execution_start", async (event) => {
 		// Calls a codemode script makes show inside its own row, so they don't join or end a group
 		if (event.parentToolCallId || event.toolName === "todo") return;
 		if (!kindOf(event.toolName)) {
 			current = undefined;
+			if (isFileTool(event.toolName)) addWork(event.toolCallId).files.push({ id: event.toolCallId, toolName: event.toolName, args: event.args });
+			else work = undefined;
 			return;
 		}
 		const group = assign(event.toolCallId, event.toolName, event.args);
@@ -1024,7 +1094,7 @@ export default async function (pi: ExtensionAPI) {
 	});
 	pi.on("tool_execution_update", async (event) => {
 		const member = groupOf.get(event.toolCallId)?.members.find((m) => m.id === event.toolCallId);
-		if (!member || member.kind !== "bash") return;
+		if (!member || member.toolName !== "bash") return;
 		const text = (event.partialResult?.content ?? []).map((c: any) => c.text ?? "").join("");
 		const latest = text
 			.split("\n")
@@ -1034,12 +1104,14 @@ export default async function (pi: ExtensionAPI) {
 		if (latest) member.latest = latest;
 	});
 	pi.on("tool_execution_end", async (event) => {
+		const file = workOf.get(event.toolCallId)?.files.find((f) => f.id === event.toolCallId);
+		if (file) Object.assign(file, { result: event.result, isError: event.isError });
 		const group = groupOf.get(event.toolCallId);
 		const member = group?.members.find((m) => m.id === event.toolCallId);
 		if (!group || !member) return;
 		member.done = true;
 		member.stopped = event.isError && wasStopped(event.result);
-		member.error = event.isError && !member.stopped;
+		member.error = event.isError && !member.stopped && !foundNothing(member.kind, event.result);
 		member.result = event.result;
 		group.ended = group.members.every((m) => m.done) ? Date.now() : undefined;
 		tick(group);
@@ -1114,7 +1186,7 @@ export default async function (pi: ExtensionAPI) {
 	};
 
 	/** Whether a group shows as a tree: ctrl+o's state, unless a click changed it since ctrl+o was last toggled. */
-	const shown = (group: Group, expanded?: boolean) => (group.open !== undefined && group.openUnder === Boolean(expanded) ? group.open : Boolean(expanded));
+	const shown = (group: Pick<Group, "open" | "openUnder">, expanded?: boolean) => (group.open !== undefined && group.openUnder === Boolean(expanded) ? group.open : Boolean(expanded));
 	const showsFailed = (group: Group, expanded?: boolean) => Boolean(group.failedOnly && group.openUnder === Boolean(expanded));
 	/** Whether a click is on the "2 failed" at the end of a group's line. */
 	const onFailed = (group: Group, { x, y }: { x: number; y: number }) => {
@@ -1133,6 +1205,51 @@ export default async function (pi: ExtensionAPI) {
 			refresh(group);
 			return { handled: true };
 		});
+
+	const changedFiles = ({ files }: Work) => files.filter((file) => file.result && !file.isError);
+	/** Without changed files, work is already one line. */
+	const folds = (earlier?: Work): earlier is Work => Boolean(earlier?.isEarlier && changedFiles(earlier).length);
+	/** "Edited 5 files +16 -11, ran 5 shell commands" */
+	const workSummary = (earlier: Work, theme: any): string => {
+		const changed = changedFiles(earlier);
+		const paths = new Set(changed.map((file) => resolve(cwd, String(file.args?.path ?? ""))));
+		const hasDiff = (file: Work["files"][number]) => file.toolName === "edit" || typeof (file.result!.details as any)?.diff === "string";
+		const isNew = !changed.some(hasDiff);
+		const numbers = changeCount(theme, changed.flatMap((file) => (hasDiff(file) ? editLines(file.result) : newLines(file.args))));
+		const name = paths.size === 1 ? withoutMiddle(shortPath([...paths][0], cwd)) : `${paths.size} files`;
+		const calls = summary({ members: [...earlier.groups].flatMap((group) => group.members), started: 0 }, false);
+		return theme.fg("dim", `${isNew ? "Wrote" : "Edited"} ${name}`) + (numbers && ` ${numbers}`) + (calls && theme.fg("dim", `, ${calls.charAt(0).toLowerCase()}${calls.slice(1)}`));
+	};
+	/** Draws one line for an earlier turn's work in place of its first row, and none of the others until it's opened. */
+	const folded = (own: ToolRenderers): ToolRenderers => ({
+		...own,
+		renderCall(args, theme, context) {
+			const row = () => own.renderCall!(args, theme, context);
+			const earlier = workOf.get(context.toolCallId);
+			rowInvalidate.set(context.toolCallId, context.invalidate);
+			if (!folds(earlier)) return row();
+			const open = shown(earlier, allOpen());
+			if (earlier.ids[0] !== context.toolCallId) return open ? row() : empty();
+			const text = workSummary(earlier, theme);
+			const line = { invalidate() {}, render: (width: number) => [truncateToWidth(`${theme.fg("dim", open ? "▾" : "▸")} ${text}`, width, "…")] };
+			const box = new Container();
+			box.addChild(new MouseRegion(line, (event) => {
+				if (event.type !== "click" || event.button !== "left") return undefined;
+				Object.assign(earlier, { open: !open, openUnder: allOpen() });
+				redraw(earlier);
+				return { handled: true };
+			}));
+			if (open) {
+				box.addChild(new Spacer(1));
+				box.addChild(row());
+			}
+			return box;
+		},
+		renderResult(result, options, theme, context) {
+			const earlier = workOf.get(context.toolCallId);
+			return folds(earlier) && !shown(earlier, allOpen()) ? empty() : own.renderResult!(result, options, theme, context);
+		},
+	});
 
 	// Calls that are still being written or run are bright, and finished ones dim. History rows redrawn after /reload have
 	// no execution state, so they count as done
@@ -1166,6 +1283,11 @@ export default async function (pi: ExtensionAPI) {
 	});
 
 	const editLines = (result: any) => withNewNumbers(withoutSame(String(result.details?.diff ?? "").split("\n").filter(Boolean)));
+	const newLines = (args: any) => {
+		const lines = String(args?.content ?? "").replace(/\n$/, "").split("\n");
+		const width = String(lines.length).length;
+		return lines.map((line, i) => `+${String(i + 1).padStart(width)} ${line}`);
+	};
 	// Pi's write tool doesn't say what it replaced, so the old text is read before it runs and the diff kept with the result
 	const replaced = new Map<string, string>();
 	const oldText = (path: string) => {
@@ -1219,11 +1341,7 @@ export default async function (pi: ExtensionAPI) {
 			const asFile = isNew && (!state.isRewrite || (!expanded && kept < file.length / 4));
 			const path = String(args?.path ?? "");
 			const { lines, rows } = expanded ? { lines: all, rows: undefined } : asFile ? { lines: file, rows: previewOfFile(file, path) } : (state.preview ??= previewOfEdit(all, path, linesOf(resolve(context.cwd ?? cwd, path))));
-			state.changes = ([["+", "toolDiffAdded"], ["-", "toolDiffRemoved"]] as const)
-				.map(([sign, color]) => [all.filter((l) => l.startsWith(sign)).length, sign, color] as const)
-				.filter(([n]) => n)
-				.map(([n, sign, color]) => theme.fg(color, sign + n))
-				.join(" ");
+			state.changes = changeCount(theme, all);
 			if (!expanded && asFile && TEXT.test(path)) return outline(theme, String(args?.content ?? ""), path);
 			// Only highlights a long new file as far as it shows
 			const last = Math.max(0, ...(rows ?? []).filter((row: number | string) => typeof row === "number"));
@@ -1240,11 +1358,7 @@ export default async function (pi: ExtensionAPI) {
 		find: groupedTool("find"),
 		ls: groupedTool("ls"),
 		edit: fileTool("Editing", "Edited", editLines),
-		write: fileTool("Writing", "Wrote", (_result, args) => {
-			const lines = String(args?.content ?? "").replace(/\n$/, "").split("\n");
-			const width = String(lines.length).length;
-			return lines.map((line, i) => `+${String(i + 1).padStart(width)} ${line}`);
-		}, true),
+		write: fileTool("Writing", "Wrote", (_result, args) => newLines(args), true),
 	};
 	// Other extensions' tools keep their own drawing, without pi's colored box: indented under the status dot like
 	// the rows above. Their renderer gets back its own component, not the wrapper, to reuse.
@@ -1272,13 +1386,13 @@ export default async function (pi: ExtensionAPI) {
 
 	// Only the drawing changes: pi's own tools keep running, with their own schema and on/off state
 	pi.registerToolRenderer((toolName, next) => {
-		if (renderers[toolName]) return renderers[toolName];
+		if (renderers[toolName]) return folded(renderers[toolName]);
 		if (!kindOf(toolName)) {
 			const own = next();
 			// Tools that draw their own frame, like bg_run, already fit in
 			return own && own.renderShell !== "self" ? otherTool(toolName, own) : own;
 		}
-		const own = groupedTool(toolName);
+		const own = folded(groupedTool(toolName));
 		if (kindOf(toolName) !== "mcp" && kindOf(toolName) !== "code") return own;
 		// Expanded MCP and codemode results keep pi's own view, which shows images, limits long one-line JSON and
 		// lists a script's nested calls. It gets no lastComponent, since that may be the empty component drawn
