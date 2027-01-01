@@ -146,14 +146,21 @@ test("a goal waiting for an agent is checked after a reload, which stops the age
 	await pi.dispose();
 });
 
-for (const [flags, checks] of [["", 20], ["--time 8h ", undefined], ["--time 8h --turns 5 ", 5], ["--cost 10 ", 20]] as const) {
-	test(`/goal ${flags}stops after ${checks ?? "any number of"} checks`, async () => {
-		// The test model has no price, so --cost alone would never stop it
-		const pi = await startPi({ extensions, replies: [fauxAssistantMessage("On it.")] });
-		await pi.command(`/goal ${flags}the tests pass`);
-		const saved: any = pi.session.sessionManager.getEntries().find((e: any) => e.customType === "goal");
-		assert.equal(saved.data.maxTurns, checks);
-		await pi.command("/goal clear");
+for (const [what, limits, price, stops] of [
+	["without limits", {}, 1, true],
+	["with a time limit", { maxTime: 8 * 3_600_000 }, 0, false],
+	["with a time limit and --turns", { maxTime: 8 * 3_600_000, maxTurns: 5 }, 0, true],
+	["with a cost limit", { maxCost: 10 }, 1, false],
+	["with a cost limit, after switching to a model without a price", { maxCost: 10 }, 0, true],
+] as const) {
+	test(`a goal ${what} ${stops ? "stops" : "carries on"} after 20 checks`, async () => {
+		const pi = await startPi({ extensions, replies: [fauxAssistantMessage("On it."), fauxAssistantMessage("MET: done.")] });
+		pi.session.sessionManager.appendCustomEntry("goal", { condition: "the tests pass", turns: 20, cost: 0, since: Date.now(), ...limits });
+		await pi.session.reload();
+		pi.session.model!.cost = { ...pi.session.model!.cost, input: price, output: price };
+		await pi.session.prompt("carry on");
+		await until(() => goalMessages(pi).length);
+		assert.match(goalMessages(pi)[0], stops ? /^Goal stopped at 20 checks/ : /^Goal met/);
 		await pi.dispose();
 	});
 }

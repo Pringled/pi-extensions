@@ -58,9 +58,12 @@ export default function (pi: ExtensionAPI) {
 	// pi-heads-up leaves its second look to the goal check while a goal is active
 	(globalThis as any)[Symbol.for("pi-goal-loop.active")] = () => Boolean(goal);
 
-	const maxTurns = (limited: boolean) => {
+	// Local models and some subscriptions have no price, so their cost stays at 0
+	const free = (ctx: ExtensionContext) => !ctx.model?.cost?.input && !ctx.model?.cost?.output;
+	// Looked up each time, since a cost limit no longer stops the goal once you switch to a model without a price
+	const maxTurns = (g: Goal, ctx: ExtensionContext) => {
 		const n = (pi.getSettings() as { goal?: { maxTurns?: unknown } }).goal?.maxTurns;
-		return typeof n === "number" && n > 0 ? n : limited ? undefined : MAX_TURNS;
+		return g.maxTurns ?? (typeof n === "number" && n > 0 ? n : g.maxTime || (g.maxCost && !free(ctx)) ? Infinity : MAX_TURNS);
 	};
 	// Off unless settings.json sets "goal": { "retryOnUsageLimit": true }, since Pi then goes on by itself, maybe hours later
 	const waitsFor = (error: string | undefined) =>
@@ -71,8 +74,8 @@ export default function (pi: ExtensionAPI) {
 	const usage = (g: Goal) =>
 		`${g.cost || g.maxCost ? `${dollars(g.cost)}${g.maxCost ? `/${dollars(g.maxCost)}` : ""} · ` : ""}${clock(elapsed(g))}${g.maxTime ? `/${clock(g.maxTime)}` : ""}`;
 	// The limit the goal has reached, if any
-	const limit = (g: Goal) =>
-		g.maxCost && g.cost >= g.maxCost ? "its cost limit" : g.maxTime && elapsed(g) >= g.maxTime ? "its time limit" : g.maxTurns && g.turns >= g.maxTurns ? `${g.turns} ${g.turns === 1 ? "check" : "checks"}` : undefined;
+	const limit = (g: Goal, ctx: ExtensionContext) =>
+		g.maxCost && g.cost >= g.maxCost ? "its cost limit" : g.maxTime && elapsed(g) >= g.maxTime ? "its time limit" : g.turns >= maxTurns(g, ctx) ? `${g.turns} ${g.turns === 1 ? "check" : "checks"}` : undefined;
 	// The limit the goal is close to, if any
 	const near = (g: Goal) => (g.maxCost && g.cost >= WRAP_UP * g.maxCost ? "cost" : g.maxTime && elapsed(g) >= WRAP_UP * g.maxTime ? "time" : undefined);
 	// pi-tasklist shows the goal on its card
@@ -191,11 +194,8 @@ export default function (pi: ExtensionAPI) {
 			quiet = 0;
 			paused = false;
 			unfolded = false;
-			// Local models and some subscriptions have no price, so their cost stays at 0
-			const price = ctx.model?.cost;
-			const free = !price?.input && !price?.output;
-			if (limits.cost && price && free) ctx.ui.notify(`${ctx.model!.id} has no price, so --cost won't stop the goal; use --time.`, "warning");
-			save(ctx, { condition, turns: 0, maxTurns: limits.turns ?? maxTurns(Boolean(limits.time || (limits.cost && !free))), cost: 0, maxCost: limits.cost, since: Date.now(), maxTime: limits.time });
+			if (limits.cost && ctx.model && free(ctx)) ctx.ui.notify(`${ctx.model.id} has no price, so --cost won't stop the goal; use --time.`, "warning");
+			save(ctx, { condition, turns: 0, maxTurns: limits.turns, cost: 0, maxCost: limits.cost, since: Date.now(), maxTime: limits.time });
 			say(`Goal: ${condition}`, { kind: "set" }, true);
 		},
 	});
@@ -332,7 +332,7 @@ export default function (pi: ExtensionAPI) {
 	});
 	function next(ctx: ExtensionContext, current: Goal) {
 		// Before waiting for jobs, since Pi may keep one running all the time. Jobs still running carry on, but Pi isn't sent back
-		const hit = limit(current);
+		const hit = limit(current, ctx);
 		if (hit) {
 			save(ctx, undefined);
 			return say(`Goal stopped at ${hit} (${usage(current)}) without being met: ${current.condition}`, { kind: "stopped" });
