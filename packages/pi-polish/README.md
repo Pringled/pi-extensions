@@ -15,9 +15,9 @@ pi install npm:pi-polish
 
 **Tool calls**
 
-- Shell commands, file reads, searches, web fetches and MCP calls in a row fold into one line, such as `Ran 3 shell commands, read 2 files`. [pi-background](../pi-background) jobs fold in too.
+- Shell commands, file reads, searches, web fetches and MCP calls in a row fold into one line, such as `Ran 3 shell commands, read 2 files`. A command on its own goes by its name, and test results are shown: `Ran pytest · 12 passed`. [pi-background](../pi-background) jobs fold in too.
 - Click a row to see each command and its output, or press `ctrl+o` to open everything.
-- A red dot marks calls that failed, and the line below says which one and why. Click it to open only the calls that failed.
+- A red dot marks calls that failed and says which one and why, until the same command passes. Click the error to open only the calls that failed.
 
 **Edits**
 

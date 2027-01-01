@@ -120,6 +120,8 @@ interface Member {
 	error: boolean;
 	// By the user, with escape
 	stopped?: boolean;
+	// Failed, but the same command passed later in the turn
+	passedLater?: boolean;
 	latest?: string;
 	result?: Result;
 }
@@ -270,6 +272,30 @@ function reason(result: Result): string {
 	// The test's name says more than its path, and Node's error codes only repeat the error's name
 	return (error ?? lines.at(-1) ?? "").replace(/^FAILED \S*::/, "FAILED ").replace(/^(\w+) \[ERR_\w+\]/, "$1").replace(/^Command exited/, "exited");
 }
+
+/** What a test run or linter reported, such as "12 passed". A pipe such as "| tail" hides its failure from the exit code. */
+function outcome({ kind, result }: Member): { text: string; bad: boolean } | undefined {
+	if (kind !== "bash" || !result) return undefined;
+	for (const line of stripTerminalSequences(resultText(result).trimEnd().split("\n").slice(-12).join("\n")).split("\n").reverse()) {
+		const counts = [...line.matchAll(/\b(\d+) (passed|failed)\b/g)].filter(([, n]) => n !== "0");
+		if (counts.length) return { text: counts.map(([text]) => text).join(", "), bad: counts.some(([, , word]) => word === "failed") };
+		// Node prints its passes before its failures
+		const node = /^(?:ℹ|#) (pass|fail) ([1-9]\d*)$/.exec(line.trim());
+		if (node) return { text: `${node[2]} ${node[1]}ed`, bad: node[1] === "fail" };
+		const errors = /^Found (\d+ errors?)\b/.exec(line)?.[1];
+		if (errors) return { text: errors, bad: !errors.startsWith("0 ") };
+		if (/^All checks passed/.test(line)) return { text: "all checks passed", bad: false };
+	}
+	return undefined;
+}
+
+/** The words that tell whether two commands do the same, apart from flags and further files. Scripts in a command count whole. */
+const gist = ({ label }: Member) => (/<<|\s-[ce]\s/.test(label) ? label : label.slice(2).split(/[|&;<>]/)[0].split(/\s+/).filter((word) => word && !word.startsWith("-")).slice(0, 4).join(" "));
+
+const outcomeNote = (theme: any, members: Member[], folded = false): string => {
+	const last = members.map(outcome).filter((found) => found !== undefined).at(-1);
+	return last ? theme.fg("dim", " · ") + theme.fg(folded ? "dim" : last.bad ? "error" : "muted", last.text) : "";
+};
 
 /** Whether a call ended because the user pressed escape, which Pi reports as an error. */
 const wasStopped = (result?: Result) => /(?:^|\n)(?:Operation|Command) aborted$/.test(result ? resultText(result).trimEnd() : "");
@@ -996,6 +1022,7 @@ export default async function (pi: ExtensionAPI) {
 		if (!done) current.ended = undefined;
 		groupOf.set(id, current);
 		addWork(id).groups.add(current);
+		if (done) quietSolved(current.members.at(-1)!);
 		return current;
 	};
 
@@ -1004,6 +1031,15 @@ export default async function (pi: ExtensionAPI) {
 		work.ids.push(id);
 		workOf.set(id, work);
 		return work;
+	};
+	/** Once a command passes, its earlier failures this turn no longer stand out. */
+	const quietSolved = (passed: Member) => {
+		if (passed.kind !== "bash" || passed.error || passed.stopped || outcome(passed)?.bad) return;
+		for (const group of workOf.get(passed.id)?.groups ?? []) {
+			const solved = group.members.filter((m) => m.error && !m.passedLater && m.kind === "bash" && gist(m) === gist(passed));
+			for (const m of solved) m.passedLater = true;
+			if (solved.length && ready) refresh(group);
+		}
 	};
 	const redraw = (earlier: Work) => earlier.ids.forEach((id) => rowInvalidate.get(id)?.());
 	const foldEarlier = () => {
@@ -1130,6 +1166,7 @@ export default async function (pi: ExtensionAPI) {
 		group.ended = group.members.every((m) => m.done) ? Date.now() : undefined;
 		tick(group);
 		refresh(group);
+		quietSolved(member);
 	});
 	pi.on("session_shutdown", async () => reset());
 
@@ -1193,14 +1230,24 @@ export default async function (pi: ExtensionAPI) {
 			const movable = (globalThis as any)[Symbol.for("pi-background.movable")]?.has(active.id) ? [theme.fg("dim", `  (${moveKey} to run in background)`)] : [];
 			return { invalidate() {}, render: (width) => [spread(groupHead(group, theme), took(group, theme), width), callLine(theme, active, active.latest ? theme.fg("text", active.latest) : "", width, width / 2), ...movable.map((l) => truncateToWidth(l, width, theme.fg("muted", "…")))] };
 		}
-		// Always the summary, even for one call ("Ran 1 shell command"), like Claude Code; a click or ctrl+o shows each one
-		const text = summary(group, false);
-		// Until the next message, the last failure also gets a line that says which call it was and what went wrong
-		const last = workOf.get(toolCallId)?.isEarlier ? undefined : group.members.filter((m) => m.error).at(-1);
+		const more = theme.fg("muted", "…");
+		const only = group.members.length === 1 && group.members[0].kind === "bash" ? group.members[0] : undefined;
+		// Until the next message, the last failure also says which call it was and what went wrong
+		const unsolved = group.members.filter((m) => m.error && !m.passedLater);
+		const last = workOf.get(toolCallId)?.isEarlier ? undefined : unsolved.at(-1);
 		const why = last?.result && reason(last.result);
 		const kind = (why && ERROR.exec(why)?.[0]) || "";
 		const output = why && (kind && theme.fg("error", kind)) + theme.fg("text", why.slice(kind.length));
-		return clickable(group, { invalidate() {}, render: (width) => [spread(failMark(theme, failed) + theme.fg("dim", text) + failNote(theme, failText(group)) + stopNote(theme, group), "", width), ...(output ? [callLine(theme, last, output, width, Math.max(width / 3, width - visibleWidth(output) - 3))] : [])] }, context.expanded);
+		const note = (!failed && outcomeNote(theme, group.members)) || (only && output ? theme.fg("dim", " · ") + output : failed && !unsolved.length ? theme.fg("dim", ` · ${failText(group)}`) : failNote(theme, failText(group)));
+		return clickable(group, {
+			invalidate() {},
+			render(width) {
+				// A lone command goes by its name, cut short because most are long
+				const text = only ? `Ran ${truncateToWidth(only.label.replace(/^\$ /, ""), Math.min(60, Math.floor(width / 2)), "…")}` : summary(group, false);
+				const line = spread(failMark(theme, unsolved.length) + theme.fg("dim", text) + truncateToWidth(note, Math.max(0, width - visibleWidth(text) - 2), more) + stopNote(theme, group), "", width);
+				return output && !only ? [line, callLine(theme, last, output, width, Math.max(width / 3, width - visibleWidth(output) - 3))] : [line];
+			},
+		}, context.expanded);
 	};
 
 	/** Whether a group shows as a tree: ctrl+o's state, unless a click changed it since ctrl+o was last toggled. */
@@ -1237,8 +1284,9 @@ export default async function (pi: ExtensionAPI) {
 		const path = withoutMiddle(shortPath([...paths][0], cwd));
 		const at = Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\")) + 1;
 		const name = paths.size === 1 ? theme.fg("dim", path.slice(0, at)) + theme.fg("text", path.slice(at)) : theme.fg("dim", `${paths.size} files`);
-		const calls = summary({ members: [...earlier.groups].flatMap((group) => group.members), started: 0 }, false);
-		return theme.fg("dim", isNew ? "Wrote " : "Edited ") + name + (numbers && ` ${numbers}`) + (calls && theme.fg("dim", `, ${calls.charAt(0).toLowerCase()}${calls.slice(1)}`));
+		const members = [...earlier.groups].flatMap((group) => group.members);
+		const calls = summary({ members, started: 0 }, false);
+		return theme.fg("dim", isNew ? "Wrote " : "Edited ") + name + (numbers && ` ${numbers}`) + (calls && theme.fg("dim", `, ${calls.charAt(0).toLowerCase()}${calls.slice(1)}`)) + outcomeNote(theme, members, true);
 	};
 	/** Draws one line for an earlier turn's work in place of its first row, and none of the others until it's opened. */
 	const folded = (own: ToolRenderers): ToolRenderers => ({

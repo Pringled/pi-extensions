@@ -56,15 +56,51 @@ test("a shell command that only searches counts as a search, finding nothing isn
 		["rg -n 'a|b; c' src", nothing, "  Searched for 1 pattern"],
 		["cd src && grep -rn x . 2>/dev/null | head -5", nothing, "  Searched for 1 pattern"],
 		["rg x nowhere", "rg: nowhere: No such file\n\nCommand exited with code 2", "● Searched for 1 pattern · 1 failed", "  $ rg x nowhere · exited with code 2"],
-		["rg x src && make", nothing, "● Ran 1 shell command · 1 failed", "  $ rg x src && make · exited with code 1"],
-		['rg "$(make)" src', nothing, "● Ran 1 shell command · 1 failed", '  $ rg "$(make)" src · exited with code 1'],
-		["pytest", "E   assert 1 == 2\nFAILED tests/a/test_b.py::test_c - assert 1 == 2\n1 failed\n\nCommand exited with code 1", "● Ran 1 shell command · 1 failed", "  $ pytest · FAILED test_c - assert 1 == 2"],
+		["rg x src && make", nothing, "● Ran rg x src && make · exited with code 1"],
+		['rg "$(make)" src', nothing, '● Ran rg "$(make)" src · exited with code 1'],
+		["pytest", "E   assert 1 == 2\nFAILED tests/a/test_b.py::test_c - assert 1 == 2\n1 failed\n\nCommand exited with code 1", "● Ran pytest · FAILED test_c - assert 1 == 2"],
 	] as [string, string, ...string[]][]) {
 		await pi.runner.emit({ type: "agent_start" });
 		await pi.runner.emit({ type: "tool_execution_start", toolCallId: command, toolName: "bash", args: { command } } as any);
 		await pi.runner.emit({ type: "tool_execution_end", toolCallId: command, toolName: "bash", result: { content: [{ type: "text", text }] }, isError: true } as any);
 		assert.deepEqual(plain(row(pi, "bash", command, { command }).render(80)), expected);
 	}
+	await pi.dispose();
+});
+
+test("a lone command goes by its name, and test results show even when a pipe hides a failure", async () => {
+	const pi = await startPi({ extensions });
+	await new Promise((resolve) => setTimeout(resolve, 0));
+	for (const [command, text, expected] of [
+		["make", "built", "  Ran make"],
+		["pytest | tail", "==== 1 failed, 11 passed in 2.1s ====", "  Ran pytest | tail · 1 failed, 11 passed"],
+		["node --test", "ℹ pass 12\nℹ fail 0\nℹ todo 0", "  Ran node --test · 12 passed"],
+		["ruff check", "Found 2 errors.", "  Ran ruff check · 2 errors"],
+		[`echo ${"x".repeat(90)}`, "", `  Ran echo ${"x".repeat(34)}…`],
+	]) {
+		await pi.runner.emit({ type: "agent_start" });
+		await pi.runner.emit({ type: "tool_execution_start", toolCallId: command, toolName: "bash", args: { command } } as any);
+		await pi.runner.emit({ type: "tool_execution_end", toolCallId: command, toolName: "bash", result: { content: [{ type: "text", text }] }, isError: false } as any);
+		assert.deepEqual(plain(row(pi, "bash", command, { command }).render(80)), [expected]);
+	}
+	await pi.dispose();
+});
+
+test("a failure goes quiet once the same command passes", async () => {
+	const pi = await startPi({ extensions });
+	await new Promise((resolve) => setTimeout(resolve, 0));
+	await pi.runner.emit({ type: "agent_start" });
+	const run = async (id: string, command: string, isError: boolean) => {
+		await pi.runner.emit({ type: "tool_execution_start", toolCallId: id, toolName: "bash", args: { command } } as any);
+		await pi.runner.emit({ type: "tool_execution_end", toolCallId: id, toolName: "bash", result: { content: [{ type: "text", text: isError ? "TypeError: x is undefined" : "fine" }] }, isError } as any);
+	};
+	const first = () => plain(row(pi, "bash", "a", { command: "pytest -q a.py" }).render(80));
+	await run("a", "pytest -q a.py", true);
+	assert.deepEqual(first(), ["● Ran pytest -q a.py · TypeError: x is undefined"]);
+	await run("b", "pytest b.py", false);
+	assert.equal(first()[0], "● Ran 2 shell commands · 1 failed");
+	await run("c", "pytest a.py | tail", false);
+	assert.deepEqual(first(), ["  Ran 3 shell commands · 1 failed"]);
 	await pi.dispose();
 });
 
@@ -172,7 +208,7 @@ test("a shell command that's stopped with escape is dim", async () => {
 	await new Promise((resolve) => setTimeout(resolve, 400));
 	await pi.session.abort();
 	await run;
-	assert.deepEqual(plain(row(pi, "bash", "b1", { command }).render(80)), ["  Ran 1 shell command · stopped"]);
+	assert.deepEqual(plain(row(pi, "bash", "b1", { command }).render(80)), ["  Ran sleep 20 · stopped"]);
 	await pi.dispose();
 });
 
