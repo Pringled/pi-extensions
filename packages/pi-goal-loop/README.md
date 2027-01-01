@@ -32,7 +32,7 @@ The goal pauses when:
 - Pi stops using tools for three turns in a row
 - you press `esc`
 
-It carries on after your next message.
+It carries on after your next message. It also pauses when you reach your provider's usage limit, unless you let it [try again](#settings).
 
 ### Limits
 
@@ -71,6 +71,18 @@ The model you're on also does the checks. If that's a small one, a stronger mode
   }
 }
 ```
+
+To let a goal carry on by itself once your usage limit has reset, turn on `retryOnUsageLimit`:
+
+```json
+{
+  "goal": {
+    "retryOnUsageLimit": true
+  }
+}
+```
+
+It tries again about every 10 minutes until the limit has reset, so keep Pi open and your computer awake. The wait counts toward `--time`. A message from you or `/goal clear` ends it.
 
 ## How it works
 

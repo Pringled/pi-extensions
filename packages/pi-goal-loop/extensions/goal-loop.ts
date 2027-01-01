@@ -42,6 +42,10 @@ const judgePrompt = (condition: string) =>
 const QUIET_RUNS = 3;
 // Waits before trying a failed check again
 const RETRY_DELAYS = [10_000, 30_000, 90_000];
+// How providers say that the usage has run out, such as "The usage limit has been reached" or "429 quota exceeded", and how
+// long a goal then waits between tries
+const USAGE_LIMIT = /(usage|rate|session|daily|weekly|monthly).?limit|quota|too many requests|\b429\b/i;
+const LIMIT_WAIT = 10 * 60_000;
 
 export default function (pi: ExtensionAPI) {
 	let goal: Goal | undefined;
@@ -58,6 +62,9 @@ export default function (pi: ExtensionAPI) {
 		const n = (pi.getSettings() as { goal?: { maxTurns?: unknown } }).goal?.maxTurns;
 		return typeof n === "number" && n > 0 ? n : MAX_TURNS;
 	};
+	// Off unless settings.json sets "goal": { "retryOnUsageLimit": true }, since Pi then goes on by itself, maybe hours later
+	const waitsFor = (error: string | undefined) =>
+		(pi.getSettings() as { goal?: { retryOnUsageLimit?: unknown } }).goal?.retryOnUsageLimit === true && USAGE_LIMIT.test(error ?? "");
 	const elapsed = (g: Goal) => Date.now() - g.since;
 	const dollars = (n: number) => `$${n < 10 ? n.toFixed(2) : Math.round(n)}`;
 	// Cost and time, each out of its limit when one is set. The cost only shows when the model has a price
@@ -73,7 +80,7 @@ export default function (pi: ExtensionAPI) {
 	// One line above the input while a goal is set: the goal, then its usage, or what it's waiting on. A click unfolds the
 	// whole goal under it, and another folds it again
 	let unfolded = false;
-	const status = (ctx: ExtensionContext, phase?: "checking" | "paused") => {
+	const status = (ctx: ExtensionContext, phase?: "checking" | "paused" | "waiting") => {
 		if (ctx.mode !== "tui") return;
 		const shown = goal;
 		if (!shown) return setWidgetInOrder(ctx.ui, "goal", undefined);
@@ -89,7 +96,7 @@ export default function (pi: ExtensionAPI) {
 				// ▸ when the goal is cut to one line, ▾ when it shows in full under it, like pi-background's jobs line. An empty
 				// line below keeps it apart from the task list or the input
 				const mark = theme.fg("muted", unfolded ? "▾ " : "▸ ") + theme.fg("toolTitle", "Goal");
-				const right = theme.fg(phase === "paused" ? "warning" : "dim", phase === "checking" ? "checking…" : phase === "paused" ? "paused, waiting for you" : usage(shown));
+				const right = theme.fg(phase === "paused" ? "warning" : "dim", phase === "checking" ? "checking…" : phase === "paused" ? "paused, waiting for you" : phase === "waiting" ? "usage limit, waiting for the reset" : usage(shown));
 				const head = (text: string) => {
 					const left = truncateToWidth(`${mark}${text}`, Math.max(0, width - visibleWidth(right) - 2), theme.fg("dim", "…"));
 					return truncateToWidth(left + " ".repeat(Math.max(1, width - visibleWidth(left) - visibleWidth(right))) + right, width);
@@ -198,7 +205,9 @@ export default function (pi: ExtensionAPI) {
 		// Your current model unless settings.json sets "goal": { "checkModel": "provider/model" }, such as a cheaper or more careful one
 		const setting = (pi.getSettings() as { goal?: { checkModel?: unknown } }).goal?.checkModel;
 		const [provider, ...id] = typeof setting === "string" ? setting.split("/") : [];
-		const model = (provider && ctx.modelRegistry.find(provider, id.join("/"))) || ctx.model!;
+		// After a run that hit the usage limit, the check is on that run's model, so an answer means Pi can go on
+		const limited = lastReply?.role === "assistant" && waitsFor(lastReply.errorMessage);
+		const model = (!limited && provider && ctx.modelRegistry.find(provider, id.join("/"))) || ctx.model!;
 		const level = pi.getThinkingLevel();
 		const ask: AgentMessage = { role: "user", content: [{ type: "text", text: judgePrompt(condition) }], timestamp: Date.now() };
 		const messages = lastRequest && lastReply ? [...lastRequest, lastReply, ask] : [...ctx.sessionManager.buildSessionProjection().messages, ask];
@@ -279,6 +288,11 @@ export default function (pi: ExtensionAPI) {
 			reason = verdict.reason;
 		} catch (error) {
 			if (signal.aborted || goal !== current) return;
+			if (waitsFor((error as Error).message)) {
+				status(ctx, "waiting");
+				await new Promise((resolve) => setTimeout(resolve, LIMIT_WAIT).unref());
+				return signal.aborted || goal !== current ? undefined : next(ctx, current);
+			}
 			return pause(ctx, `the check failed (${(error as Error).message}).`);
 		}
 		save(ctx, { ...current, turns: current.turns + 1 });
@@ -298,7 +312,9 @@ export default function (pi: ExtensionAPI) {
 	pi.on("agent_settled", async (event, ctx) => {
 		// Escape hands control back to the user; the goal is checked again after their next message
 		if (!goal || event.aborted || !ctx.model || ctx.hasPendingMessages()) return;
-		const current = goal;
+		next(ctx, goal);
+	});
+	function next(ctx: ExtensionContext, current: Goal) {
 		// Before waiting for jobs, since Pi may keep one running all the time. Jobs still running carry on, but Pi isn't sent back
 		const hit = limit(current);
 		if (hit) {
@@ -319,5 +335,5 @@ export default function (pi: ExtensionAPI) {
 
 		// Not awaited: Pi holds back the user's next message until every agent_settled handler returns
 		start(ctx, current);
-	});
+	}
 }
