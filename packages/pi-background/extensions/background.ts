@@ -622,8 +622,8 @@ export default function (pi: ExtensionAPI) {
 			// Reports from before 2027 start with the job's id
 			const last = (r.last ?? "").trim().replace(/\s+/g, " ");
 			const how = (r.headline ?? "")
-				.replace(/^bg\d+ (exited 0 · )?/, (_, done) => (done ? "done in " : ""))
-				.replace(/^done in (.*)/, (done, time) => (ERROR_LINE.test(last) ? `ended after ${time} (exit 0)` : done));
+				.replace(/^bg\d+ (exited 0 · )?/, (_, done) => (done ? "finished in " : ""))
+				.replace(/^finished in (.*)/, (done, time) => (ERROR_LINE.test(last) ? `ended after ${time} (exit 0)` : done));
 			const title = `${r.error ? theme.fg("error", "● ") : "  "}${r.name ? `${theme.fg("toolTitle", r.name)}  ` : ""}${theme.fg("dim", how)}`;
 			if (text !== undefined || r.error) return branch(theme, text ?? r.last ?? "", title);
 			const result = saysSomething(r.last ?? "") ? theme.fg("dim", " · ") + theme.fg(ERROR_LINE.test(last) ? "error" : "muted", truncateToWidth(last, MAX_LAST, "…")) : "";
@@ -778,7 +778,7 @@ export default function (pi: ExtensionAPI) {
 				out.end(() => {
 					job.reporting = false;
 					job.host.report(job, `Background job finished: ${summary(job)}\nLast lines:\n${tail(log, TAIL_LINES)}`, {
-						headline: `${isKilled ? "stopped after" : job.status === "exited" && job.exitCode === 0 ? "done in" : "failed after"} ${elapsed(job)}${job.status === "exited" && job.exitCode ? ` (exit ${job.exitCode})` : ""}`,
+						headline: `${isKilled ? "stopped after" : job.status === "exited" && job.exitCode === 0 ? "finished in" : "failed after"} ${elapsed(job)}${job.status === "exited" && job.exitCode ? ` (exit ${job.exitCode})` : ""}`,
 						last: isKilled ? "" : tail(log, 1),
 						error: !isKilled && (job.status !== "exited" || job.exitCode !== 0),
 						name: shownAs(job),

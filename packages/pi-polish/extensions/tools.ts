@@ -63,7 +63,7 @@ const MIN_PLACE_ROWS = 6;
 const SMALL_EDIT = 6;
 const MAX_FILE_ROWS = 10;
 const NEW_FILE_ROWS = 3;
-const NEW_TEXT_ROWS = 5;
+const NEW_TEXT_ROWS = 6;
 const MAX_FILE_NAMES = 6;
 const HEADING = /^#{1,6} /;
 const CLOSING = /^\s*[)\]}]/;
@@ -81,9 +81,9 @@ const MAX_REWRITE_BYTES = 300_000;
 const SECRETS = /(?:^|[\\/])(?:\.[^.\\/]|auth\.json$)|secret|credential|\.(?:pem|key)$/i;
 const BG_RESET = "\x1b[49m";
 
-type Kind = "bash" | "read" | "search" | "list" | "tools" | "mcp" | "code" | "fetch" | "lookup" | "web" | "start" | "status" | "kill";
+type Kind = "bash" | "read" | "search" | "list" | "tools" | "mcp" | "code" | "fetch" | "start" | "status" | "kill";
 // bg_run, bg_status and bg_kill are pi-background's, and join the group like shell commands when both are loaded
-const KIND_OF: Record<string, Kind> = { bash: "bash", read: "read", grep: "search", find: "search", ls: "list", tool_search: "tools", codemode: "code", web_fetch: "fetch", fetch_content: "fetch", get_search_content: "lookup", web_enable: "tools", bg_run: "start", bg_status: "status", bg_kill: "kill" };
+const KIND_OF: Record<string, Kind> = { bash: "bash", read: "read", grep: "search", find: "search", ls: "list", tool_search: "tools", codemode: "code", web_fetch: "fetch", bg_run: "start", bg_status: "status", bg_kill: "kill" };
 const firstString = (args: any) => Object.values(args ?? {}).find((v) => typeof v === "string") as string | undefined;
 const sourceOf = (toolName: string, args: any) => (toolName === "bash" || toolName === "bg_run" ? args?.command : toolName === "codemode" ? args?.code : undefined);
 // Pi names MCP tools mcp__<server>__<tool>
@@ -97,9 +97,6 @@ const VERBS: Record<Kind, [done: string, running: string, one: string, many: str
 	mcp: ["Called", "Calling", "MCP tool", "MCP tools"],
 	code: ["Ran", "Running", "codemode script", "codemode scripts"],
 	fetch: ["Fetched", "Fetching", "page", "pages"],
-	lookup: ["Read", "Reading", "web page", "web pages"],
-	// Only the ones that failed: a search that worked has a row of its own
-	web: ["Tried", "Trying", "web search", "web searches"],
 	start: ["Started", "Starting", "background job", "background jobs"],
 	status: ["Checked", "Checking", "background job", "background jobs"],
 	kill: ["Stopped", "Stopping", "background job", "background jobs"],
@@ -163,9 +160,6 @@ function fileName(theme: any, path: string, room: number): string {
 	return theme.fg("dim", folder) + strong(theme, name);
 }
 
-/** The pages a fetch asks for. pi-web-access takes several at once. */
-const urlsOf = (args: any): string[] => (Array.isArray(args?.urls) && args.urls.length ? args.urls : [args?.url ?? ""]).map(String);
-
 /** A page's site and path. The query is left out, since it's often long and encoded; the opened row shows the whole address. */
 const page = (url: unknown) => String(url ?? "").replace(/^https?:\/\/(www\.)?/, "").replace(/[/?#]*(\?.*|#.*)?$/, "");
 
@@ -180,14 +174,7 @@ function label(toolName: string, args: any, cwd: string): string {
 		case "find":
 			return `Find "${args?.pattern ?? ""}"${args?.path ? ` in ${shortPath(args.path, cwd)}` : ""}`;
 		case "web_fetch":
-		case "fetch_content":
-			return `Fetch ${urlsOf(args).join(", ")}`;
-		case "get_search_content":
-			return `Read web page${args?.findText ? ` and find "${args.findText}"` : ""}`;
-		case "web_search":
-			return `Search the web for ${queriesOf(args).map((query) => `"${query}"`).join(", ")}`;
-		case "web_enable":
-			return "Turn on web search";
+			return `Fetch ${args?.url ?? ""}`;
 		case "bg_run":
 			return `Background ${String(args?.name ?? "").trim() || `$ ${shortCommand(String(args?.command ?? ""), cwd)}`}`;
 		case "bg_status":
@@ -212,11 +199,9 @@ function label(toolName: string, args: any, cwd: string): string {
 	}
 }
 
-const queriesOf = (args: any): string[] => (Array.isArray(args?.queries) && args.queries.length ? args.queries : [args?.query ?? ""]).map(String);
-
 function summary(group: Group, running: boolean): string {
 	const counts = new Map<Kind, number>();
-	for (const m of group.members) counts.set(m.kind, (counts.get(m.kind) ?? 0) + (m.kind === "fetch" ? urlsOf(m.args).length : 1));
+	for (const m of group.members) counts.set(m.kind, (counts.get(m.kind) ?? 0) + 1);
 	const parts = [...counts].map(([kind, n]) => {
 		const [done, active, one, many] = VERBS[kind];
 		// One job goes by its name or id, as its report will
@@ -252,7 +237,7 @@ const groupState = (group: Group) => ({ running: group.members.some((m) => !m.do
 // Only failures get a dot, so they stand out while scrolling
 const failMark = (theme: any, failed: unknown) => (failed ? theme.fg("error", "● ") : "  ");
 const failNote = (theme: any, text: string) => (text ? theme.fg("dim", " · ") + theme.bold(theme.fg("error", text)) : "");
-/** How many calls failed, and which when the group has other kinds too: "1 failed", "2 web searches failed". */
+/** How many calls failed, and which when the group has other kinds too: "1 failed", "2 shell commands failed". */
 function failText({ members }: Group): string {
 	const failed = members.filter((m) => m.error);
 	const [, , one, many] = VERBS[failed[0]?.kind ?? "bash"];
@@ -538,8 +523,10 @@ function outline(theme: any, text: string, path: string): Component {
 	const lines = text.trimEnd().split("\n");
 	const prose = isMarkdown(path) ? withoutCodeBlocks(lines) : lines;
 	const filled = range(0, lines.length).filter((i) => lines[i].trim());
-	const headings = isMarkdown(path) ? filled.filter((i) => HEADING.test(prose[i] ?? "")) : [];
-	const rows: Array<number | string> = filled.length > NEW_TEXT_ROWS + 1 ? (headings.length > 1 ? headings : filled).slice(0, NEW_TEXT_ROWS) : filled;
+	// The main headings first, and then as many of the ones below them as fit
+	const level = (i: number) => /^#+/.exec(lines[i].trim())?.[0].length ?? 0;
+	const headings = isMarkdown(path) ? filled.filter((i) => HEADING.test(prose[i] ?? "")).sort((a, b) => level(a) - level(b) || a - b) : [];
+	const rows: Array<number | string> = filled.length > NEW_TEXT_ROWS + 1 ? (headings.length > 1 ? headings : filled).slice(0, NEW_TEXT_ROWS).sort((a, b) => a - b) : filled;
 	if (rows.length < filled.length) rows.push(`⋯ ${lines.length - rows.length} lines hidden`);
 	const width = String(lines.length).length;
 	// Only highlights a long text as far as it shows
@@ -933,8 +920,6 @@ export default async function (pi: ExtensionAPI) {
 	const cwd = process.cwd();
 	const groupOf = new Map<string, Group>();
 	const rowInvalidate = new Map<string, () => void>();
-	// The running web searches, with what they ask
-	const searches = new Map<string, unknown>();
 	let current: Group | undefined;
 	let live = false;
 	// False until session_start has grouped the history; pi draws old rows before that event
@@ -955,7 +940,7 @@ export default async function (pi: ExtensionAPI) {
 
 	const assign = (id: string, toolName: string, args: unknown, done = false, error = false, result?: Result): Group => {
 		current ??= { members: [], started: Date.now() };
-		current.members.push({ id, kind: kindOf(toolName) ?? "web", toolName, args, label: label(toolName, args, cwd), done, error: error && !wasStopped(result), stopped: error && wasStopped(result), result });
+		current.members.push({ id, kind: kindOf(toolName)!, toolName, args, label: label(toolName, args, cwd), done, error: error && !wasStopped(result), stopped: error && wasStopped(result), result });
 		if (!done) current.ended = undefined;
 		groupOf.set(id, current);
 		return current;
@@ -991,7 +976,7 @@ export default async function (pi: ExtensionAPI) {
 				if (part.type === "text" && part.text.trim()) current = undefined;
 				if (part.type !== "toolCall") continue;
 				const result = results.get(part.id);
-				if (kindOf(part.name) || (part.name === "web_search" && result?.isError)) assign(part.id, part.name, part.arguments, true, Boolean(result?.isError), result);
+				if (kindOf(part.name)) assign(part.id, part.name, part.arguments, true, Boolean(result?.isError), result);
 				// pi-tasklist's todo calls neither join nor end a group
 				else if (part.name !== "todo") current = undefined;
 			}
@@ -1027,9 +1012,7 @@ export default async function (pi: ExtensionAPI) {
 		// Calls a codemode script makes show inside its own row, so they don't join or end a group
 		if (event.parentToolCallId || event.toolName === "todo") return;
 		if (!kindOf(event.toolName)) {
-			// A search joins the group if it fails
-			if (event.toolName === "web_search") searches.set(event.toolCallId, event.args);
-			else current = undefined;
+			current = undefined;
 			return;
 		}
 		const group = assign(event.toolCallId, event.toolName, event.args);
@@ -1048,13 +1031,6 @@ export default async function (pi: ExtensionAPI) {
 		if (latest) member.latest = latest;
 	});
 	pi.on("tool_execution_end", async (event) => {
-		if (event.toolName === "web_search" && !event.parentToolCallId) {
-			if (event.isError) {
-				refresh(assign(event.toolCallId, event.toolName, searches.get(event.toolCallId), true, true, event.result));
-			} else current = undefined;
-			searches.delete(event.toolCallId);
-			return;
-		}
 		const group = groupOf.get(event.toolCallId);
 		const member = group?.members.find((m) => m.id === event.toolCallId);
 		if (!group || !member) return;
@@ -1126,7 +1102,7 @@ export default async function (pi: ExtensionAPI) {
 			// pi-background marks commands that its shortcut (ctrl+b unless set otherwise) can move to the background
 			const moveKey = (globalThis as any)[Symbol.for("pi-background.moveKey")]?.() ?? "ctrl+b";
 			const movable = (globalThis as any)[Symbol.for("pi-background.movable")]?.has(active.id) ? [theme.fg("muted", `  (${moveKey} to run in background)`)] : [];
-			const below = [theme.fg("muted", `  ${active.latest ?? (active.kind === "fetch" ? page(urlsOf(active.args)[0]) : active.label)}`), ...movable];
+			const below = [theme.fg("muted", `  ${active.latest ?? (active.kind === "fetch" ? page(active.args?.url) : active.label)}`), ...movable];
 			return { invalidate() {}, render: (width) => [spread(groupHead(group, theme), took(group, theme), width), ...below.map((l) => truncateToWidth(l, width, theme.fg("muted", "…")))] };
 		}
 		// Always the summary, even for one call ("Ran 1 shell command"), like Claude Code; a click or ctrl+o shows each one
@@ -1254,45 +1230,12 @@ export default async function (pi: ExtensionAPI) {
 		},
 	});
 
-	// pi-web-access's searches, in the style of the rows around them
-	const webSearch: ToolRenderers = {
-		renderShell: "self",
-		renderCall(args: any, theme, context) {
-			rowInvalidate.set(context.toolCallId, context.invalidate);
-			const group = groupOf.get(context.toolCallId);
-			if (group) return renderGrouped(context.toolCallId, theme, context)!;
-			const queries = queriesOf(args);
-			return { invalidate() {}, render(width) {
-				const { sites = [], failed = 0 } = (context as any).state;
-				const done = finished(context);
-				const from = sites.length ? theme.fg("dim", " · ") + theme.fg("muted", sites.slice(0, 4).join(", ") + (sites.length > 4 ? ` and ${sites.length - 4} more` : "")) : "";
-				const head = failMark(theme, context.isError) + theme.fg(done ? "dim" : "toolTitle", `${done ? "Searched" : "Searching"} the web`) + from + failNote(theme, failed ? (queries.length > 1 ? `${failed} of ${queries.length} failed` : "failed") : "");
-				return [head, ...queries.map((query) => theme.fg("dim", `    ${query}`))].map((line) => truncateToWidth(line, width, theme.fg("dim", "…")));
-			} };
-		},
-		renderResult(result, { expanded, isPartial }, theme, context) {
-			if (isPartial || groupOf.has(context.toolCallId)) return empty();
-			const text = resultText(result as Result);
-			const { queryCount = 0, successfulQueries = queryCount } = (result.details ?? {}) as { queryCount?: number; successfulQueries?: number };
-			Object.assign((context as any).state, { sites: [...new Set([...text.matchAll(/https?:\/\/(?:www\.)?([^/\s)\]"?]+)/g)].map(([, site]) => site))], failed: queryCount - successfulQueries });
-			return expanded ? new Text(expandedBody(theme, text), 0, 0) : empty();
-		},
-	};
-
-	// What it says when the pages of a search have been fetched: "Content fetched for 24/27 URLs [id]. ..."
-	pi.registerMessageRenderer("web-search-content-ready", (message, { expanded }, theme) => {
-		const text = typeof message.content === "string" ? message.content : resultText(message as unknown as Result);
-		const [, n, of] = /(\d+)\/(\d+) URLs/.exec(text) ?? [];
-		return new Text(theme.fg("dim", n && !expanded ? `Fetched ${n === of ? n : `${n} of ${of}`} ${of === "1" ? "page" : "pages"}` : text), 2, 0);
-	});
-
 	const renderers: Record<string, ToolRenderers> = {
 		bash: groupedTool("bash"),
 		read: groupedTool("read"),
 		grep: groupedTool("grep"),
 		find: groupedTool("find"),
 		ls: groupedTool("ls"),
-		web_search: webSearch,
 		edit: fileTool("Editing", "Edited", editLines),
 		write: fileTool("Writing", "Wrote", (_result, args) => {
 			const lines = String(args?.content ?? "").replace(/\n$/, "").split("\n");

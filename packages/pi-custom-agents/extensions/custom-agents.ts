@@ -407,6 +407,7 @@ export default function (pi: ExtensionAPI) {
 		// The agent's name, and then what it was asked. An agent without a name only has the last, between quotes
 		const [agent, task = ""] = (/^("[^]*|\S+)(?:\s+(.*))?$/.exec(shortName(d.label)) ?? []).slice(1);
 		const text = new Markdown(d.text, 0, 0, getMarkdownTheme());
+		const branch = d.text.split(`${CHANGES_ON} `)[1]?.split(":")[0];
 		const isOpen = () => {
 			const click = clicked.get(d);
 			return click?.under === expanded ? click.open : expanded;
@@ -418,7 +419,7 @@ export default function (pi: ExtensionAPI) {
 			if (cached?.width === width) return cached.lines;
 			const whole = text.render(width);
 			const filled = (line: string) => stripTerminalSequences(line).trim();
-			// Where its changes are is for Pi, which does the rest
+			// The first line names the branch with its changes, and the rest about it is for Pi
 			const points = pointsOf(d.text.split(CHANGES_ON)[0]).slice(0, FOLDED_LINES);
 			// A heading with nothing below it says little
 			while (points.at(-1)?.line.startsWith("#")) points.pop();
@@ -449,7 +450,7 @@ export default function (pi: ExtensionAPI) {
 				const short = folded(inner);
 				foldable = short !== undefined;
 				return [
-					truncateToWidth(`${d.failed ? theme.fg("error", "● ") : "  "}${theme.fg("toolTitle", agent)}${task && theme.fg("muted", `  ${task}`)}  ${d.failed ? theme.bold(theme.fg("error", "failed")) : theme.fg(paused ? "warning" : "dim", paused ? "paused" : "done")}${theme.fg("dim", ` ${d.failed ? "after" : "in"} ${d.time}`)}`, width),
+					truncateToWidth(`${d.failed ? theme.fg("error", "● ") : "  "}${theme.fg("toolTitle", agent)}${task && theme.fg("muted", `  ${task}`)}  ${d.failed ? theme.bold(theme.fg("error", "failed")) : theme.fg(paused ? "warning" : "dim", paused ? "paused" : "done")}${theme.fg("dim", ` ${d.failed ? "after" : "in"} ${d.time}${branch ? ` · branch ${branch}` : ""}`)}`, width),
 					...(short && !isOpen() ? short : text.render(inner)).map((line) => "  " + line),
 					...(d.saved ? ["", truncateToWidth(theme.fg("muted", `  /agent --continue ${d.failed ? "tries again from the step that failed" : "goes on"}, with anything you want to say after it`), width)] : []),
 					// The commands that open its sessions, shown with ctrl+o. Reports from before agents had steps have one id

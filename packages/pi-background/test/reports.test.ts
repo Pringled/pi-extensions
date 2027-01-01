@@ -17,7 +17,7 @@ test("a bg_run job shows in the jobs line while it runs and wakes Pi with its re
 
 // In the chat a report is one line with the job's last line, except a failure, which keeps that line under a red row
 for (const [command, wake, rows] of [
-	["./scripts/job.sh", undefined, [/^ {2}bg1 {2}done in \ds · finished$/]],
+	["./scripts/job.sh", undefined, [/^ {2}bg1 {2}finished in \ds · finished$/]],
 	// A crash in a command that still exits 0
 	["echo 'TypeError: no'", undefined, [/^ {2}bg1 {2}ended after \ds \(exit 0\) · TypeError: no$/]],
 	["./scripts/job.sh; exit 3", undefined, [/^● bg1 {2}failed after \ds \(exit 3\)$/, /^ {2}└ finished$/]],
@@ -85,7 +85,7 @@ for (const perReply of [false, true]) {
 		const reports: any[] = pi.session.messages.filter((m: any) => m.customType === "background-job");
 		assert.deepEqual(reports.map((m: any) => m.display), [false, false, true]);
 		const shown = (expanded: boolean) => plain(pi.runner.getMessageRenderer("background-job")!(reports[2], { expanded } as any, theme)!.render(100));
-		assert.deepEqual(shown(false).map((line) => line.replace(/\ds/, "1s")), ["  train  done in 1s · train", "  eval  done in 1s · eval", "  test  done in 1s · test"]);
+		assert.deepEqual(shown(false).map((line) => line.replace(/\ds/, "1s")), ["  train  finished in 1s · train", "  eval  finished in 1s · eval", "  test  finished in 1s · test"]);
 		assert.ok(shown(true).length > 3);
 		const row1 = pi.runner.getMessageRenderer("background-job")!(reports[2], { expanded: false } as any, theme)!;
 		row1.handleMouse!({ type: "click", button: "left", x: 2, y: 0 } as any);

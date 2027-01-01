@@ -37,24 +37,6 @@ test("messages, replies and the input get their markers", async () => {
 	await pi.dispose();
 });
 
-test("a job that ends joins the tool row above it, and a click still opens the right one", async () => {
-	const pi = await startPi({ extensions });
-	const tool = (name: string, lines: string[]) => new ToolExecutionComponent(name, name, {}, {}, { renderShell: "self", renderCall: () => new Text(lines.join("\n"), 0, 0) } as any, { requestRender() {} } as any, pi.cwd);
-	const call = () => new AssistantMessageComponent(fauxAssistantMessage([{ type: "toolCall", id: "x", name: "x", arguments: {} }] as any) as any);
-	const job = (text: string, error = false) => new CustomMessageComponent({ customType: "background-job", content: "", details: { error } } as any, (() => {
-		let isOpen = false;
-		return { invalidate() {}, render: () => (isOpen ? [text, "output"] : [text]), handleMouse: () => ((isOpen = true), { handled: true }) };
-	}) as any);
-	const chat = new Container();
-	// Hidden rows and replies without text don't come in between, but a diff, other text and a failure do
-	for (const row of [tool("a", ["run"]), tool("b", []), call(), job("bg1"), job("bg2"), job("bg3", true), tool("c", ["edit", "+ diff"]), job("bg4")]) chat.addChild(row);
-	const shown = () => plain(chat.render(20)).map((line) => line.trim());
-	assert.deepEqual(shown(), ["", "run", "bg1", "bg2", "", "bg3", "", "edit", "+ diff", "", "bg4"]);
-	chat.handleMouse({ type: "click", button: "left", x: 0, y: 2, width: 20, height: 11 } as any);
-	assert.deepEqual(shown().slice(0, 6), ["", "run", "bg1", "output", "", "bg2"]);
-	await pi.dispose();
-});
-
 test("the lines above and below the input can fade, be Pi's own or go away", async () => {
 	const own = "─".repeat(12);
 	for (const [inputTop, inputBottom, expected, solid] of [["solid", "solid", [own, own], [true, true]], ["none", "fade", ["", own], [false, false]]] as const) {
@@ -114,6 +96,14 @@ test("each run leaves a line under the reply that says how long it took, except 
 		reply.updateContent(message);
 		assert.deepEqual([note(), note()].map((line) => line.render(40).length), [1 + blank, 1]);
 	}
+	// So does a goal that isn't met, which still gets its clicks on the right line
+	let y = -1;
+	const goal = { invalidate() {}, render: () => ["goal"], handleMouse: (event: any) => ((y = event.y), { handled: true }) };
+	const chat = new Container();
+	chat.addChild(new CustomMessageComponent({ customType: "goal", content: "" } as any, (() => goal) as any));
+	assert.deepEqual(plain(chat.render(40)), ["goal"]);
+	chat.handleMouse({ type: "click", button: "left", x: 0, y: 0, width: 40, height: 1 } as any);
+	assert.equal(y, 0);
 	new UserMessageComponent("next");
 	assert.equal(note().render(40).length, 2);
 	await pi.dispose();
