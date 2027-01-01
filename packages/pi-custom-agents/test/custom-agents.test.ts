@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
@@ -18,6 +18,11 @@ let prompt = "";
 for await (const chunk of process.stdin) prompt += chunk;
 const say = (event) => console.log(JSON.stringify(event));
 if (prompt.includes("Break.")) process.exit(1);
+if (prompt.includes("Stop slowly.")) {
+  process.on("SIGTERM", () => setTimeout(() => (writeFileSync("last.txt", "saved"), process.exit()), 300));
+  writeFileSync("ready.txt", "ready");
+  await new Promise(() => setInterval(() => {}, 1000));
+}
 const file = /^Write (.+)\\.$/m.exec(prompt);
 if (file) writeFileSync(file[1], "new");
 const text = /^Say ([^]+?)\\.$/m.exec(prompt)?.[1] ?? JSON.stringify([...process.argv.slice(2), prompt]);
@@ -444,6 +449,16 @@ test("skills puts a skill's instructions in the prompt, and a skill that doesn't
 	const { text, failed } = ((await until(() => pi.session.messages.find((m: any) => m.customType === "subagent"))) as any).details;
 	assert.equal(failed, true);
 	assert.match(text, /^\*\*a\*\*\n\na\n\n\*\*b\*\* \(failed\)\n\nIt stopped with an error: ENOENT/);
+	await pi.dispose();
+});
+
+test("what a stopped agent still writes is saved with its worktree", { skip: process.platform === "win32" }, async () => {
+	agent("slowstop", "---\nworktree: true\n---\nStop slowly.\n");
+	const { pi, git } = await startInRepo();
+	await pi.command("/agent slowstop");
+	await until(() => git("worktree", "list", "--porcelain").split("\n").some((line) => line.startsWith("worktree ") && existsSync(join(line.slice(9), "ready.txt"))));
+	await pi.session.reload();
+	assert.match(git("ls-tree", "--name-only", git("branch", "--list", "--format=%(refname)", "agent/slowstop-*").trim()), /^last\.txt$/m);
 	await pi.dispose();
 });
 
