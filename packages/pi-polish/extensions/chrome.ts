@@ -1,4 +1,4 @@
-import { AssistantMessageComponent, CompactionSummaryMessageComponent, CustomEditor, type ExtensionAPI, keyText, ToolExecutionComponent, UserMessageComponent } from "@earendil-works/pi-coding-agent";
+import { AssistantMessageComponent, CompactionSummaryMessageComponent, CustomEditor, CustomMessageComponent, type ExtensionAPI, keyText, ToolExecutionComponent, UserMessageComponent } from "@earendil-works/pi-coding-agent";
 import { currentTheme, drawInput, type InputLine, shimmer, strong } from "./look.ts";
 import { compositeTuiLine, Container, Loader, Markdown, MouseRegion, Spacer, stripTerminalSequences, Text, TruncatedText, truncateToWidth, TuiAltScreen, visibleWidth } from "@earendil-works/pi-tui";
 
@@ -114,6 +114,26 @@ export default function (pi: ExtensionAPI) {
 			function (this: any, result: any, ...rest: any[]) {
 				underReply.toolStopped = Boolean(result.isError) && /(?:Operation|Command) aborted$/.test(result.content?.at(-1)?.text ?? "");
 				return original.call(this, result, ...rest);
+			},
+		);
+
+		// A goal that isn't met joins the lines under the reply, without the empty line that Pi puts above it
+		patchOnce(Container.prototype, "addChild", (original) =>
+			function (this: any, child: any) {
+				if (child instanceof CustomMessageComponent && (child as any).message.customType === "goal") (child as any).underReply = [...(underReply.rows ?? [])];
+				return original.call(this, child);
+			},
+		);
+		patchOnce(CustomMessageComponent.prototype, "render", (original) =>
+			function (this: any, width: number) {
+				const lines: string[] = original.call(this, width);
+				this.isJoined = lines[0] === "" && Boolean(this.underReply?.some((line: any) => line.hasContent() && !line.isHidden));
+				return this.isJoined ? lines.slice(1) : lines;
+			},
+		);
+		patchOnce(CustomMessageComponent.prototype, "handleMouse", (original) =>
+			function (this: any, event: any) {
+				return original.call(this, this.isJoined ? { ...event, y: event.y + 1, height: event.height + 1 } : event);
 			},
 		);
 

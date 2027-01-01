@@ -46,6 +46,10 @@ const HINT_AFTER_MS = 3000;
 const GROUP_HOLD_MS = 2 * 60_000;
 // Minutes a non-interactive run waits for running jobs before it exits anyway, unless settings.json sets "exitWait"
 const EXIT_WAIT_MINUTES = 30;
+// How much of a job's last output line its row in the chat shows
+const MAX_LAST = 80;
+// A script can crash in a command that still exits 0, such as one that ends with a pipe
+const ERROR_LINE = /^(\w+\.)*\w*(Error|Exception)\b|^Traceback/;
 // How long a stopped job waits for others that Pi stops along with it, to share a row
 const STOPS_WITHIN_MS = 500;
 // How often that wait looks again, short enough to notice a finishing job straight away
@@ -277,10 +281,16 @@ function shownCommand(command: string): string {
 	return shown.length > 50 ? `${shown.slice(0, 49)}…` : shown;
 }
 
+/** Whether a job's last output line can be its result, unlike a closing bracket, a web page's menu or Node's test timing. */
+const saysSomething = (line: string) => /[a-z]{2}/i.test(line) && !/^["'{<]|^ℹ duration_ms|\s{2,}[•|·]\s{2,}/.test(line.trim());
+
 /** How a job is shown: the name the model gave it, or else its command. */
 function jobName(job: Job): string {
 	return job.name ? (job.name.length > 50 ? `${job.name.slice(0, 49)}…` : job.name) : shownCommand(job.command);
 }
+
+/** How a job's report is headed. Pi calls a job without a name by its id. */
+const shownAs = (job: Job) => (job.name ? jobName(job) : job.id);
 
 /** Compiles wake_on, accepting Python's (?i) prefix that models often write but JavaScript only takes as a flag. */
 function wakePattern(source: string): RegExp {
@@ -444,7 +454,8 @@ export default function (pi: ExtensionAPI) {
 			wakes++;
 			const capped = wakes === MAX_WAKES ? `\n(Reached ${MAX_WAKES} wake-ups; further matches are ignored, use bg_status to check.)` : "";
 			job.host.wake(`Background job ${job.id} output matched /${pattern.source}/ (still running):\n${pending.slice(-TAIL_LINES).join("\n")}${capped}`, {
-				headline: `${job.id} matched`,
+				headline: "matched",
+				name: shownAs(job),
 				last: pending[pending.length - 1] ?? "",
 				error: false,
 			});
@@ -560,12 +571,11 @@ export default function (pi: ExtensionAPI) {
 					rowTargets = [live[0].id];
 					lines = [row(live[0])];
 				} else if (live.length > 1) {
-					// Several jobs share one line with the count, the time left and the job that takes longest, or a warning when
+					// Several jobs share one line with the count, the time left and their names, or a warning when
 					// some have gone quiet, since they may be stuck. A click on it unfolds a row per job, and another folds them
 					const silent = live.filter((job) => silentFor(job) >= SILENT_AFTER_MS);
 					const left = timeLeft(live);
-					const longest = left ? live.reduce((a, b) => ((remaining(b) ?? 0) > (remaining(a) ?? 0) ? b : a)) : undefined;
-					const detail = silent.length > 1 ? theme.fg("warning", `  ${silent.length} silent for ${SILENT_AFTER_MS / 60_000}m+`) : silent.length ? theme.fg("warning", `  ${jobName(silent[0])}: no output for ${duration(silentFor(silent[0]))}`) : !jobsOpen && longest ? theme.fg("dim", `  ${jobName(longest)}`) : "";
+					const detail = silent.length > 1 ? theme.fg("warning", `  ${silent.length} silent for ${SILENT_AFTER_MS / 60_000}m+`) : silent.length ? theme.fg("warning", `  ${jobName(silent[0])}: no output for ${duration(silentFor(silent[0]))}`) : !jobsOpen ? theme.fg("dim", `  ${live.map(shownAs).join(", ")}`) : "";
 					const head = theme.fg("muted", jobsOpen ? "▾ " : "▸ ") + theme.fg("toolTitle", `${live.length} jobs`) + detail;
 					rowTargets = ["", ...(jobsOpen ? live.map((job) => job.id) : [])];
 					lines = [spread(head, theme.fg("dim", left ?? "")), ...(jobsOpen ? live.map((job) => row(job, "  ")) : [])];
@@ -604,27 +614,38 @@ export default function (pi: ExtensionAPI) {
 	});
 	pi.registerMessageRenderer("background-job", (message, { expanded }, theme) => {
 		const d = (message.details ?? {}) as Partial<Report>;
-		// Collapsed, a report is one dim line with its last output line after the headline; a failure keeps that line
-		// under its red row, and ctrl+o shows the whole report
+		let isOpen = expanded;
+		// Collapsed, a report is a row like pi-custom-agents' ones: the job's name and how it went. It ends with the last line
+		// of output, often the result, which a failure keeps under its red row. A click or ctrl+o shows the whole report
 		const one = (r: Partial<Report>, text?: string) => {
-			const title = `Background ${r.headline ?? ""}`;
-			if (text === undefined && !r.error) return { invalidate() {}, render: (width: number) => [truncateToWidth(`  ${theme.fg("dim", r.last ? `${title} · ${r.last}` : title)}`, width)] };
-			return branch(theme, text ?? r.last ?? "", r.error ? theme.fg("error", "● ") + theme.fg("toolTitle", title) : `  ${theme.fg("dim", title)}`);
+			// Reports from before 2027 start with the job's id
+			const last = (r.last ?? "").trim().replace(/\s+/g, " ");
+			const how = (r.headline ?? "")
+				.replace(/^bg\d+ (exited 0 · )?/, (_, done) => (done ? "finished in " : ""))
+				.replace(/^finished in (.*)/, (done, time) => (ERROR_LINE.test(last) ? `ended after ${time} (exit 0)` : done));
+			const name = r.name ?? /^bg\d+/.exec(r.headline ?? "")?.[0];
+			const title = `${r.error ? theme.fg("error", "● ") : "  "}${name ? `${theme.fg("toolTitle", name)}  ` : ""}${theme.fg("dim", how)}`;
+			if (text !== undefined || r.error) return branch(theme, text ?? r.last ?? "", title);
+			const result = saysSomething(r.last ?? "") ? theme.fg("dim", " · ") + theme.fg(ERROR_LINE.test(last) ? "error" : "muted", truncateToWidth(last, MAX_LAST, "…")) : "";
+			return { invalidate() {}, render: (width: number) => [truncateToWidth(title + result, width, theme.fg("dim", "…"))] };
 		};
-		const own = one(d, expanded ? String(message.content) : undefined);
 		const all = [...(d.earlier ?? []), d];
+		// Collapsed, jobs that were stopped together share a row ("2 background jobs stopped · server, watcher")
 		const stopped = all.filter((r) => r.stopped);
-		const exited = all.filter((r) => r.name !== undefined && !r.error && !r.stopped);
-		// Collapsed, two or more jobs that ended the same way share a row ("3 background jobs exited 0 · train, eval, test")
-		const shared = expanded ? [] : [{ jobs: exited, how: "exited 0" }, { jobs: stopped, how: "stopped" }].filter(({ jobs }) => jobs.length > 1);
-		const rows = all.flatMap((r): Component[] => {
-			const group = shared.find(({ jobs }) => jobs.includes(r));
-			if (!group) return [r === d ? own : one(r)];
-			const { jobs, how } = group;
-			if (r !== jobs.at(-1)) return [];
-			return [{ invalidate() {}, render: (w) => [truncateToWidth(`  ${theme.fg("dim", `${jobs.length} background jobs ${how} · ${jobs.map((r) => r.name ?? r.headline).join(", ")}`)}`, w)] }];
+		const rows = () => all.flatMap((r): Component[] => {
+			if (isOpen || !r.stopped || stopped.length < 2) return [one(r, r === d && isOpen ? String(message.content) : undefined)];
+			if (r !== stopped.at(-1)) return [];
+			return [{ invalidate() {}, render: (w) => [truncateToWidth(`  ${theme.fg("dim", `${stopped.length} background jobs stopped · ${stopped.map((r) => r.name ?? r.headline).join(", ")}`)}`, w)] }];
 		});
-		return { invalidate() {}, render: (width: number) => rows.flatMap((r) => r.render(width)) };
+		return {
+			invalidate() {},
+			render: (width: number) => rows().flatMap((r) => r.render(width)),
+			handleMouse(event: TuiMouseEvent) {
+				if (event.type !== "click" || event.button !== "left") return undefined;
+				isOpen = !isOpen;
+				return { handled: true };
+			},
+		};
 	});
 	// One line, like pi-polish's shell rows; expanded (ctrl+o) shows the whole text, wrapped under the row
 	const row = (theme: any, text: string, context: any, full = text) => ({
@@ -707,7 +728,8 @@ export default function (pi: ExtensionAPI) {
 		const silence = setTimeout(() => {
 			const quiet = `${SILENT_AFTER_MS / 60_000} minutes`;
 			job.host.wake(`Background job ${id} is still running but has printed nothing for ${quiet}. Check whether it's stuck, with bg_status or its CPU use in ps: if it is, stop it with bg_kill and fix the cause; if it's working, carry on, and you'll be woken when it exits.`, {
-				headline: `${id} silent for ${quiet}`,
+				headline: `silent for ${quiet}`,
+				name: shownAs(job),
 				last: "",
 				error: false,
 			});
@@ -756,10 +778,10 @@ export default function (pi: ExtensionAPI) {
 				out.end(() => {
 					job.reporting = false;
 					job.host.report(job, `Background job finished: ${summary(job)}\nLast lines:\n${tail(log, TAIL_LINES)}`, {
-						headline: `${id} ${job.status === "exited" ? `exited ${job.exitCode}` : isKilled ? "stopped" : job.status} · ${elapsed(job)}`,
+						headline: `${isKilled ? "stopped after" : job.status === "exited" && job.exitCode === 0 ? "finished in" : "failed after"} ${elapsed(job)}${job.status === "exited" && job.exitCode ? ` (exit ${job.exitCode})` : ""}`,
 						last: isKilled ? "" : tail(log, 1),
 						error: !isKilled && (job.status !== "exited" || job.exitCode !== 0),
-						name: jobName(job),
+						name: shownAs(job),
 						stopped: isKilled || undefined,
 					});
 				});

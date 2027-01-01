@@ -18,7 +18,7 @@ export default function (pi: ExtensionAPI) {
 	pi.registerEntryRenderer<string>("recap", (entry, _options, theme) => ({
 		invalidate() {},
 		render(width: number) {
-			const label = "  Recap  ";
+			const label = "  Recap       ";
 			return wrapTextWithAnsi(entry.data ?? "", Math.max(10, width - label.length - 1)).map(
 				(line, i) => (i === 0 ? theme.fg("toolTitle", label) : " ".repeat(label.length)) + theme.fg("muted", line),
 			);

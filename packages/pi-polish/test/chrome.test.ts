@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { AssistantMessageComponent, CompactionSummaryMessageComponent, ToolExecutionComponent, UserMessageComponent } from "@earendil-works/pi-coding-agent";
-import { Text, TruncatedText, TuiAltScreen } from "@earendil-works/pi-tui";
+import { AssistantMessageComponent, CompactionSummaryMessageComponent, CustomMessageComponent, ToolExecutionComponent, UserMessageComponent } from "@earendil-works/pi-coding-agent";
+import { Container, Text, TruncatedText, TuiAltScreen } from "@earendil-works/pi-tui";
 import { fauxAssistantMessage, plain, startPi, theme, until } from "../../../test/harness.mts";
 // Pi doesn't export the row that it draws an extension's entry in
 import { CustomEntryComponent } from "../../../node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/components/custom-entry.js";
@@ -96,6 +96,14 @@ test("each run leaves a line under the reply that says how long it took, except 
 		reply.updateContent(message);
 		assert.deepEqual([note(), note()].map((line) => line.render(40).length), [1 + blank, 1]);
 	}
+	// So does a goal that isn't met, which still gets its clicks on the right line
+	let y = -1;
+	const goal = { invalidate() {}, render: () => ["goal"], handleMouse: (event: any) => ((y = event.y), { handled: true }) };
+	const chat = new Container();
+	chat.addChild(new CustomMessageComponent({ customType: "goal", content: "" } as any, (() => goal) as any));
+	assert.deepEqual(plain(chat.render(40)), ["goal"]);
+	chat.handleMouse({ type: "click", button: "left", x: 0, y: 0, width: 40, height: 1 } as any);
+	assert.equal(y, 0);
 	new UserMessageComponent("next");
 	assert.equal(note().render(40).length, 2);
 	await pi.dispose();

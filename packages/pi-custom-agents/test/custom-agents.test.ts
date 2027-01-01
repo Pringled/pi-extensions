@@ -58,7 +58,7 @@ for (const [line, label, prompt, model] of [
 		await until(() => seen.length && !pi.session.isStreaming);
 		assert.match(seen[0], /^0 running, .*finished\. Check its report/);
 		const shown = (expanded: boolean) => plain(pi.runner.getMessageRenderer("subagent")!(message, { expanded } as any, theme)!.render(100));
-		assert.match(shown(false)[0], new RegExp(`^  ${label.replace("agent ", "")}  done in \\ds$`));
+		assert.match(shown(false)[0], new RegExp(`^  ${label.replace("agent ", "").replace("review ", "review  ")}  done in \\ds$`));
 		// The command that opens its session only shows with ctrl+o
 		assert.ok(!shown(false).join("\n").includes("pi --session"));
 		assert.equal(shown(true).at(-1), `  pi --session ${id}`);
@@ -346,6 +346,7 @@ test("a run stops after a step with pause, and goes on from there with what the 
 	const first = await report(0);
 	assert.match(first.content, /^agent ticket T-1 paused for the user/);
 	assert.match(first.details.text, /^the plan for T-1\n\nIts changes are on the branch agent\/ticket-/);
+	assert.match(plain(pi.session.extensionRunner.getMessageRenderer("subagent")!(first, { expanded: false } as any, theme)!.render(100))[0], /^  ticket  T-1  paused in \ds · branch agent\/ticket-\w+$/);
 	assert.match(first.content, /don't switch branches or stash here/);
 	assert.equal(git("worktree", "list").split("\n").length, 1);
 

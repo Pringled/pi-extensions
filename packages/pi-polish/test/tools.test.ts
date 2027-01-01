@@ -16,6 +16,75 @@ function row(pi: Pi, name: string, id: string, args: unknown, expanded = false) 
 }
 const click = (component: any) => component.handleMouse({ type: "click", button: "left", x: 0, y: 0 });
 
+test("the summary row names what failed and the job it started, and opens a JSON answer as readable lines", async () => {
+	const pi = await startPi({ extensions });
+	await new Promise((resolve) => setTimeout(resolve, 0));
+	const run = async (id: string, toolName: string, args: unknown, text: string, isError = false) => {
+		await pi.runner.emit({ type: "tool_execution_start", toolCallId: id, toolName, args } as any);
+		await pi.runner.emit({ type: "tool_execution_end", toolCallId: id, toolName, result: { content: [{ type: "text", text }] }, isError } as any);
+	};
+	await run("b1", "bash", { command: "false" }, "no", true);
+	await run("m1", "mcp__code__find", { query: "q" }, JSON.stringify({ code: 'say("a")\n\tb' }));
+	await run("j1", "bg_run", { command: "make" }, "Started bg7");
+	const shown = (expanded: boolean) => plain(row(pi, "bash", "b1", { command: "false" }, expanded).render(120));
+	const head = "● Ran 1 shell command, called 1 MCP tool, started bg7 · 1 shell command failed";
+	assert.deepEqual(shown(false), [head]);
+	assert.deepEqual(shown(true).slice(4, 9), ['  │   {', '  │     "code": "say("a")', '  │         b"', "  │   }", "  └ $ make"]);
+	await run("m2", "mcp__code__find", { query: "q" }, '{"id": 9007199254740993}');
+	assert.match(shown(true).join(), /: 9007199254740993\}/);
+	await pi.dispose();
+});
+
+test("a shell command that only searches counts as a search, and finding nothing isn't a failure", async () => {
+	const pi = await startPi({ extensions });
+	await new Promise((resolve) => setTimeout(resolve, 0));
+	const nothing = "(no output)\n\nCommand exited with code 1";
+	for (const [command, text, expected] of [
+		["rg -n 'a|b; c' src", nothing, "  Searched for 1 pattern"],
+		["cd src && grep -rn x . 2>/dev/null | head -5", nothing, "  Searched for 1 pattern"],
+		["rg x nowhere", "rg: nowhere: No such file\n\nCommand exited with code 2", "● Searched for 1 pattern · 1 failed"],
+		["rg x src && make", nothing, "● Ran 1 shell command · 1 failed"],
+		['rg "$(make)" src', nothing, "● Ran 1 shell command · 1 failed"],
+		["test -f a", nothing, "● Ran 1 shell command · 1 failed"],
+	]) {
+		await pi.runner.emit({ type: "agent_start" });
+		await pi.runner.emit({ type: "tool_execution_start", toolCallId: command, toolName: "bash", args: { command } } as any);
+		await pi.runner.emit({ type: "tool_execution_end", toolCallId: command, toolName: "bash", result: { content: [{ type: "text", text }] }, isError: true } as any);
+		assert.deepEqual(plain(row(pi, "bash", command, { command }).render(80)), [expected]);
+	}
+	await pi.dispose();
+});
+
+test("with collapsePastToolCalls, the next message folds what an earlier turn did into one line that a click opens", async () => {
+	for (const collapsePastToolCalls of [true, false]) {
+		const pi = await startPi({ extensions, settings: { polish: { collapsePastToolCalls } } });
+		const write = (id: string, path: string) => fauxToolCall("write", { path, content: "one\ntwo\n" }, { id });
+		const calls = [fauxToolCall("bash", { command: "echo hi" }, { id: "b1" }), write("w1", "a.txt"), write("w2", "b.txt")];
+		pi.faux.setResponses([fauxAssistantMessage(calls), fauxAssistantMessage("Done."), fauxAssistantMessage([write("w3", "c.txt")]), fauxAssistantMessage("Done.")]);
+		const rows = () => [["b1", "bash"], ["w1", "write"], ["w2", "write"], ["w3", "write"]].map(([id, name]) => plain(row(pi, name, id, { path: `${id}.txt` }).render(80)));
+		await pi.session.prompt("write two files");
+		const before = rows().slice(0, 3);
+		assert.deepEqual(before.map((lines) => lines.length), [1, 1, 1]);
+		await pi.session.prompt("and another");
+		if (collapsePastToolCalls) {
+			assert.deepEqual(rows().slice(0, 3), [["▸ Wrote 2 files +4, ran 1 shell command"], [], []]);
+			const first = row(pi, "bash", "b1", {});
+			first.render(80);
+			(first as any).handleMouse({ type: "click", button: "left", x: 0, y: 0, width: 80, height: 1 });
+			assert.deepEqual(rows().slice(0, 3), [["▾ Wrote 2 files +4, ran 1 shell command", "", ...before[0]], before[1], before[2]]);
+		} else assert.deepEqual(rows().slice(0, 3), before);
+		assert.equal(rows()[3].length, 1);
+		// Reopened, it's the same, and a message that steered the last run folds nothing
+		pi.session.sessionManager.appendMessage({ role: "user", content: "go on", timestamp: 1 });
+		const branch: any[] = pi.session.sessionManager.getBranch();
+		pi.session.sessionManager.getBranch = () => branch.filter((_, i) => i !== branch.length - 2) as any;
+		await pi.runner.emit({ type: "session_start", reason: "resume" } as any);
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		assert.deepEqual([rows()[1].length, rows()[3][0].startsWith("▸")], [collapsePastToolCalls ? 0 : 1, false]);
+		await pi.dispose();
+	}
+});
+
 test("consecutive reads, commands and fetches fold into one summary row, which a click or ctrl+o opens", async () => {
 	// pi-web-lookup's web_fetch joins the group too, and pi-tasklist's todo calls don't split it
 	const server = createServer((_req, res) => res.writeHead(200, { "content-type": "text/plain" }).end("page"));
@@ -126,7 +195,7 @@ test("with pi-background, starting and checking jobs joins the summary row, and 
 	pi.faux.setResponses([fauxAssistantMessage(calls), fauxAssistantMessage("Started.")]);
 	await pi.session.prompt("train it");
 	const first = () => plain(row(pi, "bash", "b1", calls[0].arguments).render(80));
-	assert.deepEqual(first(), ["  Ran 1 shell command, started 1 background job, checked 1 background job"]);
+	assert.deepEqual(first(), ['  Ran 1 shell command, started "train", checked 1 background job']);
 	assert.deepEqual(plain(row(pi, "bg_run", "j1", calls[1].arguments).render(80)), []);
 	click(row(pi, "bash", "b1", calls[0].arguments));
 	assert.deepEqual(first().filter((line) => line.includes("$ ")), ["  ├ $ echo hi", "  ├ $ echo trained"]);
@@ -229,6 +298,16 @@ test("an edit shows each place it changed under the function it's in, and says w
 	const rows = pi.runner.resolveToolRenderers("edit", () => undefined)!.renderResult!({ content: [], details: { diff: "-1 def b(x):\n+1 @cached\n+2 def b(x, y):" } } as any, { expanded: false, isPartial: false }, theme, { args: {}, state: {} } as any).render(80);
 	assert.deepEqual(rows.map((line) => new Set(line.match(/\x1b\[48;[\d;]*m/g)).size), [1, 1, 2]);
 
+	// Nor does a changed indent stand out beside them
+	const moved = pi.runner.resolveToolRenderers("edit", () => undefined)!.renderResult!({ content: [], details: { diff: "-1         f(x, 1)\n+1     f(x, 2)" } } as any, { expanded: false, isPartial: false }, theme, { args: {}, state: {} } as any).render(80);
+	// The text in the second background color of a line, which marks its changed words
+	const marked = (line: string) => {
+		const parts = line.split(/(?=\x1b\[48;)/).map((part) => [/^\x1b\[48;[\d;]*m/.exec(part)?.[0], plain([part])[0]]);
+		const [band] = parts.find(([color]) => color)!;
+		return parts.filter(([color]) => color && color !== band).map(([, text]) => text);
+	};
+	assert.deepEqual(moved.map(marked), [["1"], ["2"]]);
+
 	// A long line starts at its changed words, and wraps once it's opened
 	const long = ["-1 ", "+1 "].map((sign, i) => `${sign}${"word ".repeat(30)}was ${i} here`);
 	assert.deepEqual(shows("edit", long).slice(1).map((line) => /^1 . …word .* was \d here$/.test(line)), [true, true]);
@@ -250,7 +329,13 @@ test("an edit shows each place it changed under the function it's in, and says w
 	assert.deepEqual(shows("write", ["import os", "", "@cached", "def run():", "", "    go()", ...body]), ["+15", "4 + def run():", "6 +     go()", "7 + 1 x1", "⋯ 12 lines hidden"]);
 	// Or what's in it
 	assert.deepEqual(shows("write", ["import os", "", "class A:", "    def b(self):", ...body, "    def c(self):"]).slice(1), ["3 + class A:", "4 +     def b(self):", "14 +     def c(self):", "⋯ 11 lines hidden"]);
-	assert.deepEqual(shows("write", ["# A", "```sh", "# run", "```", ...body, "## B"], false, "a.md").slice(1), ["1 + # A", "14 + ## B", "⋯ 12 more lines"]);
+	// A new text shows its headings, or its first lines, without numbers
+	assert.deepEqual(shows("write", ["# A", "```sh", "# run", "```", ...body, "## B"], false, "a.md"), ["+14", "1   # A", "14   ## B", "⋯ 12 lines hidden"]);
+	assert.deepEqual(shows("write", body, false, "a.txt"), ["+9", ...body.slice(0, 6).map((line, i) => `${i + 1}   ${line}`), "⋯ 3 lines hidden"]);
+	assert.deepEqual(shows("write", ["# A", ...["B", "C", "D", "E"].map((name) => `### ${name}`), "text", "## F", "## G"], false, "a.md"), ["+8", "1   # A", "2   ### B", "3   ### C", "4   ### D", "7   ## F", "8   ## G", "⋯ 2 lines hidden"]);
+	assert.deepEqual(shows("write", ["# A", "", "b"], false, "a.md"), ["+3", "1   # A", "3   b"]);
+	const path = (expanded: boolean) => plain(row(pi, "write", "w1", { path: "/a/b/c/notes/new/ideas/d.md" }, expanded).render(80))[0].trim();
+	assert.deepEqual([path(false), path(true)], ["Writing /…/notes/new/ideas/d.md", "Writing /a/b/c/notes/new/ideas/d.md"]);
 	assert.deepEqual(shows("write", ["<!doctype html>", "<head>", "<title>A</title>", ...body, "<h1>B</h1>"], false, "a.html").slice(1), ["3 + <title>A</title>", "13 + <h1>B</h1>", "⋯ 11 lines hidden"]);
 	assert.deepEqual(shows("write", ["class A {", "  on<K extends keyof B>(key: K): this {", ...body], false, "a.ts").slice(1, 3), ["1 + class A {", "2 +   on<K extends keyof B>(key: K): this {"]);
 	const imports = ["#!/usr/bin/env python3", '"""Makes a plot.', "", 'From a file."""', "import csv", "from os import (", "    path,", ")", "", "# The input", "rows = 1", "a = 2", "b = 3", "c = 4"];

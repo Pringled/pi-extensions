@@ -1,7 +1,7 @@
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import { normalizeContext } from "@earendil-works/pi-ai";
 import { convertToLlm, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { truncateToWidth, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
+import { truncateToWidth, type TuiMouseEvent, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 
 // Pi puts a line at the bottom of the stack above the input each time it's set, so setting one sets the lines that
 // belong below it again. The same order in every pi-extensions extension that shows a line, so each still works alone
@@ -46,6 +46,8 @@ const RETRY_DELAYS = [10_000, 30_000, 90_000];
 // long a goal then waits between tries
 const USAGE_LIMIT = /(usage|rate|session|daily|weekly|monthly).?limit|quota|too many requests|\b429\b/i;
 const LIMIT_WAIT = 10 * 60_000;
+
+const KEEP_WORKING = "\nKeep working toward the goal: ";
 
 export default function (pi: ExtensionAPI) {
 	let goal: Goal | undefined;
@@ -123,18 +125,31 @@ export default function (pi: ExtensionAPI) {
 	const say = (content: string, details: { kind: "set" | "continue" | "met" | "stopped" }, triggerTurn = false) =>
 		pi.sendMessage({ customType: "goal", content, display: true, details }, { triggerTurn });
 
-	pi.registerMessageRenderer("goal", (message, _options, theme) => ({
-		invalidate() {},
-		render(width: number) {
-			const { kind } = (message.details ?? {}) as { kind?: string };
-			// The label up to the first colon stands out, the rest is softer, like pi-heads-up's note
-			const content = String(message.content).replace(/\*\*(.+?)\*\*/g, (_, bold: string) => theme.bold(bold));
-			const cut = Math.max(0, content.indexOf(":"));
-			const label = theme.fg(kind === "met" ? "success" : kind === "stopped" ? "warning" : "toolTitle", content.slice(0, cut));
-			const text = `${label}${cut ? "  " : ""}${theme.fg("muted", content.slice(cut).replace(/^:\s*/, ""))}`;
-			return wrapTextWithAnsi(text, Math.max(10, width - 2)).map((line) => "  " + line);
-		},
-	}));
+	pi.registerMessageRenderer("goal", (message, { expanded }, theme) => {
+		let isOpen = expanded;
+		return {
+			invalidate() {},
+			render(width: number) {
+				const { kind } = (message.details ?? {}) as { kind?: string };
+				// The goal itself is above the input, so sending Pi back to work only shows why until a click or ctrl+o
+				const said = isOpen ? String(message.content) : String(message.content).split(KEEP_WORKING)[0];
+				const content = said.replace(/\*\*(.+?)\*\*/g, (_, bold: string) => theme.bold(bold));
+				// The label up to the first colon stands out, the rest is softer, in the same columns as pi-heads-up's note
+				const cut = Math.max(0, content.indexOf(":"));
+				const label = `${(kind === "continue" ? content.slice(0, cut).replace("Goal not met yet", "Goal unmet") : content.slice(0, cut)).padEnd(11)} `;
+				const color = kind === "met" ? "success" : kind === "stopped" ? "warning" : "toolTitle";
+				const indent = label.length > 12 ? 2 : label.length + 2;
+				const text = theme.fg("muted", content.slice(cut).replace(/^:\s*/, ""));
+				if (indent === 2) return wrapTextWithAnsi(theme.fg(color, label) + text, Math.max(10, width - 2)).map((line) => `  ${line}`);
+				return wrapTextWithAnsi(text, Math.max(10, width - indent)).map((line, i) => (i ? " ".repeat(indent) : `  ${theme.fg(color, label)}`) + line);
+			},
+			handleMouse(event: TuiMouseEvent) {
+				if (event.type !== "click" || event.button !== "left" || !String(message.content).includes(KEEP_WORKING)) return undefined;
+				isOpen = !isOpen;
+				return { handled: true };
+			},
+		};
+	});
 
 	// pi-background wakes Pi when a job ends, and pi-custom-agents when an agent reports, so the check waits for that
 	let waiting = false;
@@ -307,10 +322,12 @@ export default function (pi: ExtensionAPI) {
 				await new Promise((resolve) => setTimeout(resolve, LIMIT_WAIT).unref());
 				return signal.aborted || goal !== current ? undefined : next(ctx, current);
 			}
-			return pause(ctx, `the check failed (${(error as Error).message}).`);
+			const { message } = error as Error;
+			const again = /try again in ~?\d+ ?\w+/i.exec(message)?.[0].toLowerCase();
+			return pause(ctx, USAGE_LIMIT.test(message) ? `the usage limit was reached${again ? `, ${again}` : ""}.` : `the check failed (${message}).`);
 		}
 		save(ctx, { ...current, turns: current.turns + 1 });
-		say(`Goal not met yet: ${reason}\nKeep working toward the goal: ${current.condition}`, { kind: "continue" }, true);
+		say(`Goal not met yet: ${reason}${KEEP_WORKING}${current.condition}`, { kind: "continue" }, true);
 	};
 	function start(ctx: ExtensionContext, current: Goal) {
 		checking?.abort();

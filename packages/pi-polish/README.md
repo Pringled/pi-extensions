@@ -67,6 +67,10 @@ Settings go under `polish` in `~/.pi/agent/settings.json`. All of them are optio
 - one of [Shiki's themes](https://shiki.style/themes), such as `dracula`, `catppuccin-mocha`, `gruvbox-dark-medium` or `tokyo-night`
 - the path of a VS Code theme's `.json` file
 
+### Past tool calls
+
+Set `collapsePastToolCalls` to `true` to fold what Pi did in earlier turns into one line, such as `▸ Edited 5 files +16 -11, ran 5 shell commands`. This happens when you send your next message, so the latest changes and all replies stay visible. Click the line to open it again.
+
 ## Compatibility
 
 The chat styling (the markers, the status line and markdown) uses Pi's internal UI, so a new Pi release can break that part until pi-polish is updated. Tested with Pi 1.8.
