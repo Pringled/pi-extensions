@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { closeSync, createWriteStream, fstatSync, mkdirSync, openSync, readSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -754,7 +755,8 @@ export default function (pi: ExtensionAPI) {
 		const id = `bg${next++}`;
 		const dir = join(tmpdir(), "pi-bg");
 		mkdirSync(dir, { recursive: true });
-		const log = join(dir, `${process.pid}-${id}.log`);
+		// Several sessions can run in one process, and each one numbers its jobs from bg1.
+		const log = join(dir, `${process.pid}-${id}-${randomUUID().slice(0, 8)}.log`);
 		const out = createWriteStream(log);
 		const job: Job = { id, command, log, started: earlier?.started ?? Date.now(), controller, status: "running", group: request, watched: Boolean(pattern), paces: new Map(), local, host, entry: leaf() };
 		jobs.set(id, job);
