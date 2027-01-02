@@ -14,7 +14,7 @@ pi install npm:pi-context-bar
 ## What it shows
 
 - The current model, as `provider/model`, and its thinking level.
-- The git branch, or `no git` outside a repository.
+- The git branch.
 - A context bar with used and total tokens. It turns yellow at 50% and red at 80%.
 - With a Codex subscription, how much of your limits is used and when they reset.
 - The total cost of the session so far, left out for local and other free models while it's $0.
