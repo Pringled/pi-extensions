@@ -16,7 +16,7 @@ function row(pi: Pi, name: string, id: string, args: unknown, expanded = false) 
 }
 const click = (component: any) => component.handleMouse({ type: "click", button: "left", x: 0, y: 0 });
 
-test("the summary row names the job it started and, once opened, what failed, and opens a JSON answer as readable lines", async () => {
+test("the summary row names what failed and the job it started, and opens a JSON answer as readable lines", async () => {
 	const pi = await startPi({ extensions });
 	await new Promise((resolve) => setTimeout(resolve, 0));
 	const run = async (id: string, toolName: string, args: unknown, text: string, isError = false) => {
@@ -27,9 +27,9 @@ test("the summary row names the job it started and, once opened, what failed, an
 	await run("m1", "mcp__code__find", { query: "q" }, JSON.stringify({ code: 'say("a")\n\tb' }));
 	await run("j1", "bg_run", { command: "make" }, "Started bg7");
 	const shown = (expanded: boolean) => plain(row(pi, "bash", "b1", { command: "false" }, expanded).render(120));
-	const head = "● Ran 1 shell command, called 1 MCP tool, started bg7 · 1 shell command failed";
-	assert.deepEqual(shown(false), ["  Ran 1 shell command, called 1 MCP tool, started bg7"]);
-	assert.ok(shown(true)[0].startsWith(head));
+	const head = "Ran 1 shell command, called 1 MCP tool, started bg7 · 1 shell command failed";
+	assert.deepEqual(shown(false), [`  ${head}`]);
+	assert.ok(shown(true)[0].startsWith(`● ${head}`));
 	assert.deepEqual(shown(true).slice(4, 9), ['  │   {', '  │     "code": "say("a")', '  │         b"', "  │   }", "  └ $ make"]);
 	await run("m2", "mcp__code__find", { query: "q" }, '{"id": 9007199254740993}');
 	assert.match(shown(true).join(), /: 9007199254740993\}/);
@@ -43,15 +43,15 @@ test("a shell command that only searches counts as a search, and finding nothing
 	for (const [command, text, expected] of [
 		["rg -n 'a|b; c' src", nothing, "  Searched for 1 pattern"],
 		["cd src && grep -rn x . 2>/dev/null | head -5", nothing, "  Searched for 1 pattern"],
-		["rg x nowhere", "rg: nowhere: No such file\n\nCommand exited with code 2", "● Searched for 1 pattern · 1 failed"],
-		["rg x src && make", nothing, "● Ran 1 shell command · 1 failed"],
-		['rg "$(make)" src', nothing, "● Ran 1 shell command · 1 failed"],
-		["test -f a", nothing, "● Ran 1 shell command · 1 failed"],
+		["rg x nowhere", "rg: nowhere: No such file\n\nCommand exited with code 2", "  Searched for 1 pattern · 1 failed"],
+		["rg x src && make", nothing, "  Ran 1 shell command · 1 failed"],
+		['rg "$(make)" src', nothing, "  Ran 1 shell command · 1 failed"],
+		["test -f a", nothing, "  Ran 1 shell command · 1 failed"],
 	]) {
 		await pi.runner.emit({ type: "agent_start" });
 		await pi.runner.emit({ type: "tool_execution_start", toolCallId: command, toolName: "bash", args: { command } } as any);
 		await pi.runner.emit({ type: "tool_execution_end", toolCallId: command, toolName: "bash", result: { content: [{ type: "text", text }] }, isError: true } as any);
-		assert.equal(plain(row(pi, "bash", command, { command }, true).render(80))[0].replace(/ +\d+s$/, ""), expected);
+		assert.deepEqual(plain(row(pi, "bash", command, { command }).render(80)), [expected]);
 	}
 	await pi.dispose();
 });
@@ -171,16 +171,19 @@ test("a click on the failed count opens only the calls that failed, and one on t
 	await pi.session.prompt("run them");
 	const first = () => row(pi, "bash", "b0", calls[0].arguments);
 	const shows = () => plain(first().render(80)).filter((line) => line.includes("$ ")).map((line) => line.split("$ ")[1]);
-	const head = "● Ran 3 shell commands · 1 failed";
+	const head = "  Ran 3 shell commands · 1 failed";
 	const clickAt = (x: number, y = 0) => (first() as any).handleMouse({ type: "click", button: "left", x, y });
 	const [failed, rest] = [head.indexOf("1 failed"), 5];
 	const all = ["echo one", "echo oops; exit 1", "echo two"];
 
-	assert.deepEqual(plain(first().render(80)), ["  Ran 3 shell commands"]);
-	for (const [x, shown] of [[rest, all], [failed, [all[1]]], [failed, []], [rest, all], [rest, []]] as const) {
+	assert.deepEqual(plain(first().render(80)), [head]);
+	for (const [x, shown] of [[failed, [all[1]]], [rest, all], [failed, [all[1]]], [failed, []], [rest, all], [rest, []]] as const) {
 		clickAt(x);
 		assert.deepEqual(shows(), shown);
 	}
+	clickAt(failed);
+	clickAt(failed, 1);
+	assert.deepEqual(shows(), []);
 	await pi.dispose();
 });
 

@@ -251,9 +251,9 @@ function clip(lines: string[]): [shown: string, more: string] {
 }
 
 const groupState = (group: Group) => ({ running: group.members.some((m) => !m.done), failed: group.members.filter((m) => m.error).length });
-// Only failures get a dot, and only in opened rows: Pi fixes most itself, and its reply says what's still wrong
+// Only failures get a dot, and only in opened rows, since Pi usually fixes them itself
 const failMark = (theme: any, failed: unknown) => (failed ? theme.fg("error", "● ") : "  ");
-const failNote = (theme: any, text: string) => (text ? theme.fg("dim", " · ") + theme.bold(theme.fg("error", text)) : "");
+const failNote = (theme: any, text: string, open = false) => (text ? theme.fg("dim", " · ") + (open ? theme.bold(theme.fg("error", text)) : theme.fg("dim", text)) : "");
 /** How many calls failed, and which when the group has other kinds too: "1 failed", "2 shell commands failed". */
 function failText({ members }: Group): string {
 	const failed = members.filter((m) => m.error);
@@ -270,8 +270,7 @@ const seconds = (group: Group) => Math.round(((group.ended ?? Date.now()) - grou
 
 function groupHead(group: Group, theme: any): string {
 	const { running, failed } = groupState(group);
-	const text = theme.fg("toolTitle", `${summary(group, running)}${running ? "…" : ""}`);
-	return running ? `  ${text}` : failMark(theme, failed) + text + failNote(theme, failText(group)) + stopNote(theme, group);
+	return failMark(theme, failed && !running) + theme.fg("toolTitle", `${summary(group, running)}${running ? "…" : ""}`) + failNote(theme, failText(group), !running) + stopNote(theme, group);
 }
 
 /** How long a group took, at the end of its line while it runs or is open. Unknown for calls from before Pi started. */
@@ -1179,21 +1178,22 @@ export default async function (pi: ExtensionAPI) {
 		}
 		// Always the summary, even for one call ("Ran 1 shell command"), like Claude Code; a click or ctrl+o shows each one
 		const text = summary(group, false);
-		return clickable(group, { invalidate() {}, render: (width) => [spread(`  ${theme.fg("dim", text)}` + stopNote(theme, group), "", width)] }, context.expanded);
+		return clickable(group, { invalidate() {}, render: (width) => [spread(`  ${theme.fg("dim", text)}` + failNote(theme, failText(group)) + stopNote(theme, group), "", width)] }, context.expanded);
 	};
 
 	/** Whether a group shows as a tree: ctrl+o's state, unless a click changed it since ctrl+o was last toggled. */
 	const shown = (group: Pick<Group, "open" | "openUnder">, expanded?: boolean) => (group.open !== undefined && group.openUnder === Boolean(expanded) ? group.open : Boolean(expanded));
 	const showsFailed = (group: Group, expanded?: boolean) => Boolean(group.failedOnly && group.openUnder === Boolean(expanded));
-	/** Whether a click is on the "2 failed" at the end of an open group's line. */
+	/** Whether a click is on the "2 failed" at the end of a group's line. */
 	const onFailed = (group: Group, { x, y }: { x: number; y: number }) => {
-		const from = visibleWidth(`  ${summary(group, false)} · `);
-		return groupState(group).failed > 0 && y === 0 && x >= from && x < from + failText(group).length;
+		const { running, failed } = groupState(group);
+		const from = visibleWidth(`  ${summary(group, running)}${running ? "…" : ""} · `);
+		return failed > 0 && y === 0 && x >= from && x < from + failText(group).length;
 	};
 	const clickable = (group: Group, row: Component, expanded?: boolean): Component =>
 		new MouseRegion(row, (event) => {
 			if (event.type !== "click" || event.button !== "left") return undefined;
-			const failedOnly = shown(group, expanded) && onFailed(group, event);
+			const failedOnly = onFailed(group, event);
 			// A click on the other part of the line switches between all calls and the failed ones
 			group.open = !shown(group, expanded) || (event.y === 0 && failedOnly !== showsFailed(group, expanded));
 			group.failedOnly = failedOnly;
