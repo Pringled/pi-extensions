@@ -255,12 +255,10 @@ const groupState = (group: Group) => ({ running: group.members.some((m) => !m.do
 // Only failures get a dot, and only in opened rows, since Pi usually fixes them itself
 const failMark = (theme: any, failed: unknown) => (failed ? theme.fg("error", "● ") : "  ");
 const failNote = (theme: any, text: string, open = false) => (text ? theme.fg("dim", " · ") + (open ? theme.bold(theme.fg("error", text)) : theme.fg("dim", text)) : "");
-/** How many calls failed, and which when the group has other kinds too: "1 failed", "2 shell commands failed". */
+/** How many calls failed: "1 failed". */
 function failText({ members }: Group): string {
-	const failed = members.filter((m) => m.error);
-	const [, , one, many] = VERBS[failed[0]?.kind ?? "bash"];
-	const isMixed = members.some((m) => m.kind !== failed[0]?.kind) && failed.every((m) => m.kind === failed[0].kind);
-	return failed.length ? `${failed.length}${isMixed ? ` ${failed.length === 1 ? one : many}` : ""} failed` : "";
+	const failed = members.filter((m) => m.error).length;
+	return failed ? `${failed} failed` : "";
 }
 
 /** Whether a call ended because the user pressed escape, which Pi reports as an error. */

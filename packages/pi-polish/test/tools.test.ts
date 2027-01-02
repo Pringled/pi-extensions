@@ -27,14 +27,14 @@ test("the summary row names what failed and the job it started, and opens a JSON
 	await run("m1", "mcp__code__find", { query: "q" }, JSON.stringify({ code: 'say("a")\n\tb' }));
 	await run("j1", "bg_run", { command: "make" }, "Started bg7");
 	const shown = (expanded: boolean) => plain(row(pi, "bash", "b1", { command: "false" }, expanded).render(120));
-	const head = "Ran 1 shell command, called 1 MCP tool, started bg7 · 1 shell command failed";
+	const head = "Ran 1 shell command, called 1 MCP tool, started bg7 · 1 failed";
 	assert.deepEqual(shown(false), [`  ${head}`]);
 	assert.ok(shown(true)[0].startsWith(`● ${head}`));
 	assert.deepEqual(shown(true).slice(4, 9), ['  │   {', '  │     "code": "say("a")', '  │         b"', "  │   }", "  └ $ make"]);
 	await run("m2", "mcp__code__find", { query: "q" }, '{"id": 9007199254740993}');
 	assert.match(shown(true).join(), /: 9007199254740993\}/);
 	await pi.runner.emit({ type: "tool_execution_start", toolCallId: "b2", toolName: "bash", args: { command: "make" } } as any);
-	assert.match(shown(true)[0], /^● Running .* · 1 shell command failed/);
+	assert.match(shown(true)[0], /^● Running .* · 1 failed/);
 	await pi.dispose();
 });
 
