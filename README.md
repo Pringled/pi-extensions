@@ -45,7 +45,7 @@ pi install npm:pi-heads-up
 | --- | --- | --- |
 | [`pi-polish`](packages/pi-polish) | A calm, clean look with folded tool calls, colored diffs and easier-to-read tables. | [![npm](https://img.shields.io/npm/v/pi-polish)](https://www.npmjs.com/package/pi-polish) |
 | [`pi-context-bar`](packages/pi-context-bar) | Model, branch, context usage and cost in one line. Click for a context breakdown. | [![npm](https://img.shields.io/npm/v/pi-context-bar)](https://www.npmjs.com/package/pi-context-bar) |
-| [`pi-ember`](packages/pi-ember) | A warm, dark theme with a slate background. | [![npm](https://img.shields.io/npm/v/pi-ember)](https://www.npmjs.com/package/pi-ember) |
+| [`pi-ember`](packages/pi-ember) | A warm, dark theme for a slate background. | [![npm](https://img.shields.io/npm/v/pi-ember)](https://www.npmjs.com/package/pi-ember) |
 
 <details>
 <summary>Demos</summary>
