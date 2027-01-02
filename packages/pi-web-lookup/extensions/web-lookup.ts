@@ -62,6 +62,32 @@ export function toMarkdown(html: string, base: string): string {
 	return title && !text.startsWith(`# ${title}`) ? `# ${title}\n\n${text}` : text;
 }
 
+// Some HTML pages declare their charset only in a meta tag. Like browsers, look at the first 1024 bytes.
+function htmlCharset(bytes: Buffer): string | undefined {
+	// A byte order mark takes precedence over a meta declaration
+	if (bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf) return "utf-8";
+	const prefix = bytes.subarray(0, 1024).toString("latin1").replace(/<!--[^]*?(?:-->|$)/g, "");
+	for (const [tag] of prefix.matchAll(/<meta\s[^>]*>/gi)) {
+		const attrs = new Map<string, string>();
+		for (const [, name, double, single, bare] of tag.matchAll(/([a-z_:][-a-z0-9_:.]*)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>]+)))?/gi)) {
+			const key = name.toLowerCase();
+			if (!attrs.has(key)) attrs.set(key, double ?? single ?? bare ?? "");
+		}
+		let charset = attrs.get("charset")?.trim();
+		if (!charset && attrs.get("http-equiv")?.toLowerCase() === "content-type")
+			charset = /charset\s*=\s*["']?([^"';\s]+)/i.exec(attrs.get("content") ?? "")?.[1];
+		if (!charset) continue;
+		try {
+			const encoding = new TextDecoder(charset).encoding;
+			// ASCII bytes were enough to read this declaration, so UTF-16 declared here means UTF-8
+			return encoding === "utf-16le" || encoding === "utf-16be" ? "utf-8" : encoding;
+		} catch {
+			// Skip an unknown charset and look for another declaration
+		}
+	}
+	return undefined;
+}
+
 // An API answers JSON on one line, which can't be cut by lines, so spread it out
 const indented = (json: string) => {
 	try {
@@ -118,13 +144,20 @@ export default function (pi: ExtensionAPI) {
 				if ((size += chunk.length) > MAX_DOWNLOAD) throw new Error(`${url} is larger than ${formatSize(MAX_DOWNLOAD)}`);
 				chunks.push(chunk);
 			}
-			let decoder = new TextDecoder();
+			const bytes = Buffer.concat(chunks);
+			const isHtml = /html/.test(type) || (!type && /^\s*<(!doctype|html)/i.test(bytes.subarray(0, 1024).toString("latin1")));
+			let decoder: TextDecoder | undefined;
+			const headerCharset = /charset="?([^";\s]+)/i.exec(type)?.[1];
 			try {
-				decoder = new TextDecoder(/charset="?([^";\s]+)/i.exec(type)?.[1]);
+				if (headerCharset) decoder = new TextDecoder(headerCharset);
 			} catch {
-				// A charset that doesn't exist is read as UTF-8
+				// A charset that doesn't exist is ignored
 			}
-			const body = decoder.decode(Buffer.concat(chunks));
+			if (!decoder) {
+				const metaCharset = isHtml ? htmlCharset(bytes) : undefined;
+				decoder = new TextDecoder(metaCharset ?? "utf-8");
+			}
+			const body = decoder.decode(bytes);
 			const html = /html/.test(type) || (!type && /^\s*<(!doctype|html)/i.test(body));
 			const text = html ? toMarkdown(body, response.url) : /json/.test(type) ? indented(body) : /<(urlset|sitemapindex)\b/.test(body) ? sitemap(body) : body;
 			const cut = truncateHead(text);
