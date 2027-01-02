@@ -75,7 +75,7 @@ export default function (pi: ExtensionAPI) {
 					const used = contextUsage?.tokens ?? 0;
 					const contextWindow = contextUsage?.contextWindow ?? ctx.model?.contextWindow ?? 0;
 					const pctUsed = Math.min(100, Math.max(0, contextUsage?.percent ?? (contextWindow > 0 ? (used / contextWindow) * 100 : 0)));
-					const barColor = pctUsed >= 80 ? "error" : pctUsed >= 50 ? "warning" : "text";
+					const barColor = pctUsed >= 80 ? "error" : pctUsed >= 50 ? "warning" : "success";
 					// The same line as pi-tasklist's progress, with at least one step once anything is used
 					const bar = (size: number) => {
 						const filled = Math.max(pctUsed > 0 ? 1 : 0, Math.round((pctUsed / 100) * size));
@@ -109,8 +109,8 @@ export default function (pi: ExtensionAPI) {
 							? usage?.length
 								? limits.map(({ window, near, i }) => {
 										const [label, used, reset] = formatWindow(window);
-										const color = window.used_percent >= 95 ? "error" : "warning";
-										return theme.fg(near ? color : "muted", `${label} `) + theme.fg(near ? color : "text", used) + (has(near ? "near reset" : i ? "weekly reset" : "reset") ? theme.fg("muted", ` ${reset}`) : "");
+										const color = window.used_percent >= 95 ? "error" : near ? "warning" : "success";
+										return theme.fg("muted", `${label} `) + theme.fg(color, used) + (has(near ? "near reset" : i ? "weekly reset" : "reset") ? theme.fg("muted", ` ${reset}`) : "");
 									})
 								: [has("usage") && theme.fg("dim", "Codex usage unavailable")]
 							: [!free && has("usage") && theme.fg("text", `$${cost.toFixed(3)}`)];
