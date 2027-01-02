@@ -13,7 +13,7 @@ pi install npm:pi-next-prompt
 
 ## Usage
 
-- `Tab` or `→` puts the suggestion in the input, so you can send it with `Enter` or edit it first.
+- `tab` or `→` puts the suggestion in the input, so you can send it with `enter` or edit it first.
 - Typing hides it, and it comes back if you delete what you typed. `esc` dismisses it until the next reply.
 
 There's no suggestion when Pi doesn't see an obvious next step, after an error, or while you have messages queued.
@@ -22,6 +22,10 @@ There's no suggestion when Pi doesn't see an obvious next step, after an error, 
 
 After each reply, Pi's model makes one short guess at your next message, reusing Pi's prompt cache so it's quick.
 
+## More extensions
+
+Part of [pi-extensions](https://github.com/Pringled/pi-extensions), a collection of minimal extensions that make Pi nicer to use.
+
 ## License
 
-MIT
+[MIT](LICENSE)

@@ -35,6 +35,10 @@ Choose No to keep your files as they are; the conversation still moves to the po
 
 Before Pi first edits a file in a run, its content is saved, and again once the run is done. The saved versions are kept in `~/.pi/agent/checkpoints`.
 
+## More extensions
+
+Part of [pi-extensions](https://github.com/Pringled/pi-extensions), a collection of minimal extensions that make Pi nicer to use.
+
 ## License
 
-MIT
+[MIT](LICENSE)

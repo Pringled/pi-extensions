@@ -1,6 +1,6 @@
 # pi-goal-loop
 
-Keeps [Pi](https://pi.dev) working until a goal is actually met, instead of stopping early or saying it's done before it is. You set a condition, and each time Pi stops, a check of the conversation decides whether it holds. If it doesn't, Pi gets what's still missing and keeps going.
+Give [Pi](https://pi.dev) a goal. Each time Pi stops, a model checks the conversation to see if the goal is met. If not, it tells Pi what's missing so it can keep working.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Pringled/pi-extensions/main/assets/images/pi-goal-loop-dark.gif">
@@ -88,6 +88,10 @@ It tries again about every 10 minutes until the limit has reset, so keep Pi open
 
 Each time Pi has fully stopped, the model gets the conversation and is asked whether the goal holds. That reuses Pi's prompt cache, so a check costs little. While a [pi-background](../pi-background) job or a [pi-custom-agents](../pi-custom-agents) agent runs, the check waits for it to finish.
 
+## More extensions
+
+Part of [pi-extensions](https://github.com/Pringled/pi-extensions), a collection of minimal extensions that make Pi nicer to use.
+
 ## License
 
-MIT
+[MIT](LICENSE)

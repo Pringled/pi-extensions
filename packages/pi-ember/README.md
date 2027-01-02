@@ -1,6 +1,6 @@
 # pi-ember
 
-A calm, warm dark theme for [Pi](https://pi.dev), with a peach accent on a slate background. It goes well with [pi-polish](../pi-polish), but works on its own too.
+A warm, dark theme for [Pi](https://pi.dev) with a peach accent. It's designed for a slate background (`#212733`), which you set in your terminal.
 
 ![pi-ember demo](https://raw.githubusercontent.com/Pringled/pi-extensions/main/assets/images/pi-extensions-dark.gif)
 
@@ -8,13 +8,15 @@ A calm, warm dark theme for [Pi](https://pi.dev), with a peach accent on a slate
 pi install npm:pi-ember
 ```
 
+It goes well with [pi-polish](../pi-polish), but works on its own too.
+
 ## Usage
 
 Pick `ember` under Theme in `/settings`. To use it only when your terminal is dark, choose separate themes for light and dark there, such as `light` and `ember`.
 
 ## Background color
 
-A Pi theme can't change your terminal's background, so set that in your terminal. The theme is made for `#212733`. In [Ghostty](https://ghostty.org), add this to your config:
+Pi themes can't change your terminal's background. In [Ghostty](https://ghostty.org), add this to your config:
 
 ```
 background = #212733
@@ -36,6 +38,10 @@ selection_foreground #FFF9F2
 
 Other terminals have the same settings, so you can use these colors there too.
 
+## More extensions
+
+Part of [pi-extensions](https://github.com/Pringled/pi-extensions), a collection of minimal extensions that make Pi nicer to use.
+
 ## License
 
-MIT
+[MIT](LICENSE)

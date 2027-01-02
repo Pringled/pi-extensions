@@ -1,6 +1,6 @@
 # pi-background
 
-Lets [Pi](https://pi.dev) run long commands in the background instead of waiting on them. Pi starts the job, carries on or hands back to you, and gets a message when the job finishes or prints something it's waiting for.
+Run long commands in the background while you keep working with [Pi](https://pi.dev). Pi gets a message when a job finishes or prints a line it's waiting for.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Pringled/pi-extensions/main/assets/images/pi-background-dark.gif">
@@ -71,6 +71,10 @@ Some programs that run Pi, such as Open WebUI or an extension that runs each sub
 
 Pi gets three tools: `bg_run` starts a job, `bg_status` shows how it's doing, and `bg_kill` stops it. Jobs run with the same environment and sandbox as Pi's own shell commands.
 
+## More extensions
+
+Part of [pi-extensions](https://github.com/Pringled/pi-extensions), a collection of minimal extensions that make Pi nicer to use.
+
 ## License
 
-MIT
+[MIT](LICENSE)

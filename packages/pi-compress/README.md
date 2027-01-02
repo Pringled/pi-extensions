@@ -1,6 +1,6 @@
 # pi-compress
 
-Compaction for [Pi](https://pi.dev) without the wait, made for long sessions. The summary is written in the background before Pi needs it, keeps more of what happened, and Pi can look up anything it left out.
+Background compaction for [Pi](https://pi.dev), so you can keep working without waiting for a summary. Pi can look up details the summary left out.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Pringled/pi-extensions/main/assets/images/pi-compress-dark.gif">
@@ -25,6 +25,10 @@ The next compaction keeps that summary and only adds what's new, so details from
 
 `recall` runs on your machine with [Shimmer](https://huggingface.co/minishlab/shimmer), a small search model that ships with the package. If anything goes wrong, Pi's own compaction takes over.
 
+## More extensions
+
+Part of [pi-extensions](https://github.com/Pringled/pi-extensions), a collection of minimal extensions that make Pi nicer to use.
+
 ## License
 
-MIT
+[MIT](LICENSE)

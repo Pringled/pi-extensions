@@ -1,6 +1,6 @@
 # pi-custom-agents
 
-A minimal way to write your own subagents for [Pi](https://pi.dev). An agent is a markdown file with a prompt and, if you like, a model. `/agent <name>` starts it in the background while you keep working, and you can click it to follow what it's doing. Agents only run when you start them: Pi doesn't spin them up on its own, unless you [let it](#letting-pi-start-agents).
+Write your own subagents for [Pi](https://pi.dev) as Markdown files. Run them in the background with `/agent`, individually, in sequence or in parallel.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Pringled/pi-extensions/main/assets/images/pi-custom-agents-dark.gif">
@@ -13,14 +13,10 @@ pi install npm:pi-custom-agents
 
 ## Usage
 
-An agent is a markdown file in `~/.pi/agent/agents/`. The file name is its name, the text is its prompt, and settings go at the top. For example, `review.md`:
+Create `~/.pi/agent/agents/review.md` with a prompt:
 
 ```markdown
----
-description: Review this branch before merging
-model: github-copilot/claude-sonnet-5.5
----
-Review this branch against main for bugs. $ARGUMENTS
+Review this branch against main for bugs. Don't edit files. $ARGUMENTS
 ```
 
 Then start it with:
@@ -30,7 +26,11 @@ Then start it with:
 /agent review focus on the auth code
 ```
 
-What you type after the name goes where the prompt says `$ARGUMENTS`, or after the prompt when it doesn't.
+The file name gives the agent its name. Anything after the name replaces `$ARGUMENTS`. If you leave `$ARGUMENTS` out, Pi appends the text to the prompt.
+
+By default, only you can start agents. You can also [let Pi start them](#letting-pi-start-agents).
+
+### Other ways to run an agent
 
 - `/agent` on its own lists your agents.
 - `/agent <prompt>` runs any other prompt the same way, without a file.
@@ -45,7 +45,15 @@ When it's done, its report appears in the chat. A long one shows the first line 
 
 ## Settings
 
-These go at the top of an agent's file. All of them are optional:
+Settings are optional. Put them above the prompt, between `---` lines. For example, to give `review.md` its own model:
+
+```markdown
+---
+description: Review this branch before merging
+model: github-copilot/claude-sonnet-5.5
+---
+Review this branch against main for bugs. Don't edit files. $ARGUMENTS
+```
 
 | Setting | What it does |
 |---|---|
@@ -150,6 +158,10 @@ Pi reads these files when it starts, so use `/reload` after adding `auto` to one
 
 In a run started by a command or prompt template, Pi gets an `agent` tool, so a template can say "use the agent tool with github-copilot/claude-sonnet-5.5 to look for bugs, then sum up its report". Pi waits for the report, so the template can stop and ask you something in between.
 
+## More extensions
+
+Part of [pi-extensions](https://github.com/Pringled/pi-extensions), a collection of minimal extensions that make Pi nicer to use.
+
 ## License
 
-MIT
+[MIT](LICENSE)
