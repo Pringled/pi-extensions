@@ -1,10 +1,6 @@
 # pi-away
 
-A one-line recap of where things stand when you come back to [Pi](https://pi.dev). Start a long task, walk away, and find this at the end of the conversation when you're back:
-
-```
-  Recap  Fixed the off-by-one bug in stats.py's mean() and added median() with tests; all 4 tests pass. Still to decide: how empty lists should be handled.
-```
+A one-line recap of where things stand when you come back to [Pi](https://pi.dev).
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Pringled/pi-extensions/main/assets/images/pi-away-dark.gif">
@@ -17,6 +13,12 @@ pi install npm:pi-away
 
 ## Usage
 
+The recap appears at the end of the conversation:
+
+```
+  Recap  Added median() to stats.py. All 4 tests pass. Still to decide: how to handle empty lists.
+```
+
 - Three minutes after Pi finishes, the recap is written in the background, so it's ready whenever you come back.
 - `/recap` writes one right away, for example in a session you just resumed.
 
@@ -28,4 +30,6 @@ The recap reuses Pi's prompt cache, which lasts about five minutes, so the autom
 
 ## License
 
-MIT
+[MIT](LICENSE)
+
+[More extensions for Pi](https://github.com/Pringled/pi-extensions)

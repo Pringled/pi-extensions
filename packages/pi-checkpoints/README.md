@@ -37,4 +37,6 @@ Before Pi first edits a file in a run, its content is saved, and again once the 
 
 ## License
 
-MIT
+[MIT](LICENSE)
+
+[More extensions for Pi](https://github.com/Pringled/pi-extensions)

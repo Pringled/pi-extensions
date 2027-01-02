@@ -1,6 +1,6 @@
 # pi-heads-up
 
-After [Pi](https://pi.dev) finishes a task, a quick second look at the conversation flags the one thing you might have missed that changes what you should do next: a claim Pi didn't actually check, a result that looks wrong, a tradeoff it made without saying so, or a change beyond what you asked for. Most tasks get no heads-up.
+A second pair of eyes on [Pi](https://pi.dev)'s work. After a task, it flags one thing you might have missed if it changes what you should do next. Most tasks get no heads-up.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Pringled/pi-extensions/main/assets/images/pi-heads-up-dark.gif">
@@ -13,7 +13,7 @@ pi install npm:pi-heads-up
 
 ## Usage
 
-When there's something worth knowing, a note shows under Pi's reply:
+A note appears under Pi's reply if it spots an unchecked claim, a suspicious result, an unmentioned tradeoff or a change beyond what you asked for:
 
 ```
   Heads-up  The rename removed spread() outright with no alias, so any code outside this folder that imports spread will break.
@@ -41,4 +41,6 @@ The second look reuses Pi's model and prompt cache, so it's quick and cheap. It 
 
 ## License
 
-MIT
+[MIT](LICENSE)
+
+[More extensions for Pi](https://github.com/Pringled/pi-extensions)

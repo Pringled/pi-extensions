@@ -1,6 +1,6 @@
 # pi-polish
 
-A calm, clean look for [Pi](https://pi.dev) that follows your theme: folded tool calls, colored diffs, cleaner tables and code blocks, and a simpler input and start screen. If you want a theme to go with it, see [pi-ember](../pi-ember).
+A calm, clean look for [Pi](https://pi.dev) that follows your theme. It folds tool calls, colors diffs and makes tables and code blocks easier to read.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Pringled/pi-extensions/main/assets/images/pi-polish-dark.gif">
@@ -10,6 +10,8 @@ A calm, clean look for [Pi](https://pi.dev) that follows your theme: folded tool
 ```bash
 pi install npm:pi-polish
 ```
+
+If you want a theme to go with it, see [pi-ember](../pi-ember).
 
 ## What it changes
 
@@ -21,7 +23,7 @@ pi install npm:pi-polish
 
 **Edits**
 
-- Edits show as diffs in a green and red that suit your terminal's background, and new files as plain code, both with syntax highlighting.
+- Edits show as green and red diffs that suit your terminal's background. New files show as plain code. Both get syntax highlighting.
 - Each change is shown under the function it's in. Long ones are shortened; click one to see all of it.
 - Pi is asked to change files with its edit and write tools rather than `sed -i`, so changes show as diffs.
 
@@ -77,4 +79,6 @@ The chat styling (the markers, the status line and markdown) uses Pi's internal 
 
 ## License
 
-MIT
+[MIT](LICENSE)
+
+[More extensions for Pi](https://github.com/Pringled/pi-extensions)

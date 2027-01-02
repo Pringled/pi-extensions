@@ -1,6 +1,6 @@
 # pi-tasklist
 
-A task list for [Pi](https://pi.dev) that stays up to date in long runs. For multi-step work, Pi writes down the steps, ticks them off as it goes, and shows its progress above the input. It keeps doing that after compaction has dropped earlier messages, instead of leaving items open.
+A task list that [Pi](https://pi.dev) keeps up to date, even after compaction. Pi shows the steps above the input and ticks them off as it goes.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Pringled/pi-extensions/main/assets/images/pi-tasklist-dark.gif">
@@ -27,4 +27,6 @@ While items are open, Pi sees the current list on every request, with a reminder
 
 ## License
 
-MIT
+[MIT](LICENSE)
+
+[More extensions for Pi](https://github.com/Pringled/pi-extensions)

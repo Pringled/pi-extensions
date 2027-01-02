@@ -1,6 +1,6 @@
 # pi-compress
 
-Compaction for [Pi](https://pi.dev) without the wait, made for long sessions. The summary is written in the background before Pi needs it, keeps more of what happened, and Pi can look up anything it left out.
+Background compaction for [Pi](https://pi.dev). Pi writes the summary while you keep working and can look up details the summary left out.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Pringled/pi-extensions/main/assets/images/pi-compress-dark.gif">
@@ -27,4 +27,6 @@ The next compaction keeps that summary and only adds what's new, so details from
 
 ## License
 
-MIT
+[MIT](LICENSE)
+
+[More extensions for Pi](https://github.com/Pringled/pi-extensions)

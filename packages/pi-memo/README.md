@@ -1,6 +1,6 @@
 # pi-memo
 
-Extremely simple agentic memory for [Pi](https://pi.dev). No database, no embeddings or search, and no extra tools or rules in the session: just plain markdown files and one small request after each turn. Tell Pi once to run Python through `uv run`, never bare `python` or `pip`, and future sessions use `uv run` without being told.
+[Pi](https://pi.dev) remembers your corrections, preferences and project details across sessions. It stores them in plain Markdown files, without a database or embeddings.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Pringled/pi-extensions/main/assets/images/pi-memo-dark.gif">
@@ -13,7 +13,7 @@ pi install npm:pi-memo
 
 ## Usage
 
-There's nothing to set up. When Pi saves something, a short note shows:
+There's nothing to set up. Tell Pi to run Python through `uv run` instead of calling `python` or `pip` directly. When Pi saves that preference, you'll see:
 
 ```
 Remembered  Run Python with uv run
@@ -32,7 +32,7 @@ Most turns save nothing, and details that only matter for the task you're on are
 
 ### Where it's kept
 
-Each project has its own folder in `~/.pi/agent/memory/`, shared across all folders and worktrees of the same git repo. They're plain markdown files, so you can read, edit or delete them yourself. For things that hold in every project, use your global `AGENTS.md`.
+Each project has its own folder in `~/.pi/agent/memory/`, shared across all folders and worktrees of the same git repo. You can read, edit or delete the files yourself. For things that hold in every project, use your global `AGENTS.md`.
 
 `MEMORY.md` lists the memories in one line each:
 
@@ -56,4 +56,6 @@ Every session starts with `MEMORY.md`, and Pi opens a file when it needs the det
 
 ## License
 
-MIT
+[MIT](LICENSE)
+
+[More extensions for Pi](https://github.com/Pringled/pi-extensions)

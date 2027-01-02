@@ -1,6 +1,6 @@
 # pi-model-pick
 
-A model picker for [Pi](https://pi.dev) with your favorite and recently used models at the top. Pi's own `/model` shows every model from every provider in one long list; this one puts the ones you use first.
+A model picker for [Pi](https://pi.dev) with your favorite and recently used models at the top.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Pringled/pi-extensions/main/assets/images/pi-model-pick-dark.gif">
@@ -37,4 +37,6 @@ Settings go under `modelPick` in `~/.pi/agent/settings.json`. Both are optional.
 
 ## License
 
-MIT
+[MIT](LICENSE)
+
+[More extensions for Pi](https://github.com/Pringled/pi-extensions)
