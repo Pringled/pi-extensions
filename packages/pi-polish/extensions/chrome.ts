@@ -1,5 +1,5 @@
 import { AssistantMessageComponent, CompactionSummaryMessageComponent, CustomEditor, CustomMessageComponent, type ExtensionAPI, keyText, ToolExecutionComponent, UserMessageComponent } from "@earendil-works/pi-coding-agent";
-import { currentTheme, drawInput, type InputLine, shimmer, strong } from "./look.ts";
+import { currentTheme, drawInput, type InputLine, patch, shimmer, strong } from "./look.ts";
 import { compositeTuiLine, Container, Loader, Markdown, MouseRegion, Spacer, stripTerminalSequences, Text, TruncatedText, truncateToWidth, TuiAltScreen, visibleWidth } from "@earendil-works/pi-tui";
 
 const PROMPT = "❯";
@@ -29,13 +29,6 @@ function markFirstLine(line: string, marker: string): string {
 	return line.replace(LEADING_ESCAPES, (_m, esc: string) => `${esc}${marker} `);
 }
 
-function patchOnce(proto: any, method: string, wrap: (original: (...args: any[]) => any) => (...args: any[]) => any) {
-	if (!proto || typeof proto[method] !== "function" || proto[method][patched]) return;
-	const replacement: any = wrap(proto[method]);
-	replacement[patched] = true;
-	proto[method] = replacement;
-}
-
 const underReplySeen = Symbol("pi-polish.seen");
 // The lines that extensions add under the last reply, starting with how long it took. Shared, since a patch outlives /reload
 const underReply: { rows?: any[]; toolStopped?: boolean } = ((globalThis as any)[Symbol.for("pi-polish.underReply")] ??= {});
@@ -55,7 +48,7 @@ function joinRows(first: any) {
 	if (first.above) return;
 	first.above = [];
 	underReply.rows = [first];
-	patchOnce(Object.getPrototypeOf(first), "rebuild", (original) =>
+	patch(Object.getPrototypeOf(first), "rebuild", (original) =>
 		function (this: any) {
 			original.call(this);
 			if (!this.hasContent()) return;
@@ -70,7 +63,7 @@ function joinRows(first: any) {
 
 export default function (pi: ExtensionAPI) {
 	try {
-		patchOnce(AssistantMessageComponent.prototype, "updateContent", (original) =>
+		patch(AssistantMessageComponent.prototype, "updateContent", (original) =>
 			function (this: any, message: any, ...rest: any[]) {
 				// Two columns of padding so reply text lines up behind the ● marker, like tool rows
 				this.outputPad = Math.max(this.outputPad ?? 1, 2);
@@ -110,7 +103,7 @@ export default function (pi: ExtensionAPI) {
 			},
 		);
 
-		patchOnce(ToolExecutionComponent.prototype, "updateResult", (original) =>
+		patch(ToolExecutionComponent.prototype, "updateResult", (original) =>
 			function (this: any, result: any, ...rest: any[]) {
 				underReply.toolStopped = Boolean(result.isError) && /(?:Operation|Command) aborted$/.test(result.content?.at(-1)?.text ?? "");
 				return original.call(this, result, ...rest);
@@ -118,27 +111,27 @@ export default function (pi: ExtensionAPI) {
 		);
 
 		// A goal that isn't met joins the lines under the reply, without the empty line that Pi puts above it
-		patchOnce(Container.prototype, "addChild", (original) =>
+		patch(Container.prototype, "addChild", (original) =>
 			function (this: any, child: any) {
 				if (child instanceof CustomMessageComponent && (child as any).message.customType === "goal") (child as any).underReply = [...(underReply.rows ?? [])];
 				return original.call(this, child);
 			},
 		);
-		patchOnce(CustomMessageComponent.prototype, "render", (original) =>
+		patch(CustomMessageComponent.prototype, "render", (original) =>
 			function (this: any, width: number) {
 				const lines: string[] = original.call(this, width);
 				this.isJoined = lines[0] === "" && Boolean(this.underReply?.some((line: any) => line.hasContent() && !line.isHidden));
 				return this.isJoined ? lines.slice(1) : lines;
 			},
 		);
-		patchOnce(CustomMessageComponent.prototype, "handleMouse", (original) =>
+		patch(CustomMessageComponent.prototype, "handleMouse", (original) =>
 			function (this: any, event: any) {
 				return original.call(this, this.isJoined ? { ...event, y: event.y + 1, height: event.height + 1 } : event);
 			},
 		);
 
 		// A compaction is one dim line until it's opened, instead of a colored box
-		patchOnce(CompactionSummaryMessageComponent.prototype, "updateDisplay", (original) =>
+		patch(CompactionSummaryMessageComponent.prototype, "updateDisplay", (original) =>
 			function (this: any) {
 				this.box ??= { paddingX: this.paddingX, paddingY: this.paddingY, bgFn: this.bgFn };
 				original.call(this);
@@ -150,7 +143,7 @@ export default function (pi: ExtensionAPI) {
 		);
 
 		// Messages that wait for Pi line up with the text above them
-		patchOnce(TruncatedText.prototype, "render", (original) =>
+		patch(TruncatedText.prototype, "render", (original) =>
 			function (this: any, width: number) {
 				if (this.paddingX === 1 && /^(?:\x1b\[[\d;]*m)*(?:Steering: |Follow-up: |↳ .+ to edit all queued messages)/.test(this.text)) this.paddingX = 2;
 				return original.call(this, width);
@@ -158,7 +151,7 @@ export default function (pi: ExtensionAPI) {
 		);
 
 		// Scrolled up, the way back to the end sits in the line above the input, where it covers no text
-		patchOnce(TuiAltScreen.prototype, "compositeScrollToEndIndicator", (original) =>
+		patch(TuiAltScreen.prototype, "compositeScrollToEndIndicator", (original) =>
 			function (this: any, screen: string[], layout: any, width: number) {
 				const pis = original.call(this, screen, layout, width);
 				const theme = currentTheme();
@@ -179,14 +172,14 @@ export default function (pi: ExtensionAPI) {
 		);
 
 		// Past prompts: one highlighted line with the ❯ marker instead of a padded three-line box
-		patchOnce(UserMessageComponent.prototype, "rebuild", (original) =>
+		patch(UserMessageComponent.prototype, "rebuild", (original) =>
 			function (this: any) {
 				this.outputPad = Math.max(this.outputPad ?? 1, 2);
 				startsAnew(this);
 				return original.call(this);
 			},
 		);
-		patchOnce(UserMessageComponent.prototype, "render", (original) =>
+		patch(UserMessageComponent.prototype, "render", (original) =>
 			function (this: any, width: number) {
 				const lines: string[] = original.call(this, width);
 				if (lines.length < 3) return lines;
@@ -207,7 +200,7 @@ export default function (pi: ExtensionAPI) {
 	let tokens = 0;
 	let streamed = 0;
 	// The spinner starts in the first column, under the other markers. Only Pi's working line has frames set by an extension
-	patchOnce(Loader.prototype, "render", (original) =>
+	patch(Loader.prototype, "render", (original) =>
 		function (this: any, width: number): string[] {
 			const lines = original.call(this, width);
 			return this.renderIndicatorVerbatim ? lines.map((line: string) => line.replace(/^ /, "")) : lines;

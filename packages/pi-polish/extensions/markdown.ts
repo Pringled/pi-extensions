@@ -1,9 +1,8 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Markdown, sliceByColumn, stripTerminalSequences, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 
-import { currentTheme, keepTheme, strong } from "./look.ts";
+import { currentTheme, keepTheme, patch, strong } from "./look.ts";
 
-const patched = Symbol.for("pi-polish.markdown");
 // A cell that is only a number, such as 42, -3.5, 1,234, $12, 98%, 1.2k, 1.2e-5, 8/10, 12.4 MB, 2.3×, 30ms or 2m 5s, which a
 // table aligns right
 const NUMBER = /^[-+]?[$€£]?\d[\d,.]*(e[-+]?\d+)?(\/\d[\d,.]*)?\s?(%|[x×]|[kKMBT]|[kKMGT]?i?B|[nµμu]?s|ms|min|m|h)?$|^\d+[hm] ?\d+[ms]$/;
@@ -103,26 +102,23 @@ export default function (pi: ExtensionAPI) {
 	});
 
 	const proto = Markdown.prototype as any;
-	if (proto[patched] || typeof proto.renderToken !== "function" || typeof proto.renderTable !== "function" || typeof proto.renderInlineTokens !== "function") return;
-	proto[patched] = true;
-	const renderTable = proto.renderTable;
-	const renderToken = proto.renderToken;
+	// Set by pi-polish 0.3.10 and older, whose version stays in place until Pi restarts
+	if (proto[Symbol.for("pi-polish.markdown")] || typeof proto.renderToken !== "function" || typeof proto.renderTable !== "function" || typeof proto.renderInlineTokens !== "function") return;
 
-	proto.renderTable = function (this: any, token: any, width: number, nextTokenType: string | undefined, styleContext: any) {
+	patch(proto, "renderTable", (renderTable) => function (this: any, token: any, width: number, nextTokenType: string | undefined, styleContext: any) {
 		const theme = currentTheme();
 		const lines = theme && table(this, theme, token, width, styleContext);
 		if (!lines) return renderTable.call(this, token, width, nextTokenType, styleContext);
 		return nextTokenType && nextTokenType !== "space" ? [...lines, ""] : lines;
-	};
+	});
 
-	const renderInlineTokens = proto.renderInlineTokens;
-	proto.renderInlineTokens = function (this: any, tokens: any[], styleContext: any) {
+	patch(proto, "renderInlineTokens", (renderInlineTokens) => function (this: any, tokens: any[], styleContext: any) {
 		// Pi repeats a link's address unless its text is the same, and `notes.md` in backticks counted as different
 		const links = tokens.map((token) => (token.type === "link" && token.text.replace(/^`|`$/g, "") === token.href ? { ...token, text: token.href } : token));
 		return renderInlineTokens.call(this, links, styleContext);
-	};
+	});
 
-	proto.renderToken = function (this: any, token: any, width: number, nextTokenType: string | undefined, styleContext: any) {
+	patch(proto, "renderToken", (renderToken) => function (this: any, token: any, width: number, nextTokenType: string | undefined, styleContext: any) {
 		const after = nextTokenType && nextTokenType !== "space" ? [""] : [];
 		// ### and smaller headings: bold, without the hashes Pi keeps to tell their level apart
 		if (token.type === "heading" && token.depth >= 3) {
@@ -144,5 +140,5 @@ export default function (pi: ExtensionAPI) {
 			return [...wrapped.map((line) => indent + line), ...after];
 		}
 		return renderToken.call(this, token, width, nextTokenType, styleContext);
-	};
+	});
 }
