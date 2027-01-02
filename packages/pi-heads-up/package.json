@@ -13,14 +13,15 @@
     "README.md",
     "LICENSE"
   ],
-  "description": "After a task, flags the one thing you might have missed",
+  "description": "A second pair of eyes on Pi's work that flags what you might have missed",
   "keywords": [
     "pi-package",
     "pi",
     "pi-coding-agent",
+    "pi-extension",
     "review",
     "heads-up",
-    "assistant"
+    "second-opinion"
   ],
   "repository": {
     "type": "git",

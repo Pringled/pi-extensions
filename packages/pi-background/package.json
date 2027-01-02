@@ -13,14 +13,17 @@
     "README.md",
     "LICENSE"
   ],
-  "description": "Lets Pi run long commands in the background and wakes it when they finish, so it never blocks or hangs",
+  "description": "Run long commands in the background without blocking Pi",
   "keywords": [
     "pi-package",
     "pi",
     "pi-coding-agent",
+    "pi-extension",
     "background",
     "jobs",
-    "timeout"
+    "timeout",
+    "bash",
+    "background-jobs"
   ],
   "repository": {
     "type": "git",

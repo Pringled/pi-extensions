@@ -13,13 +13,17 @@
     "README.md",
     "LICENSE"
   ],
-  "description": "Find and open the plots, tables and reports Pi made",
+  "description": "Find and open the plots, tables and reports Pi made during a session",
   "keywords": [
     "pi-package",
     "pi",
     "pi-coding-agent",
+    "pi-extension",
     "artifacts",
-    "files"
+    "files",
+    "preview",
+    "plots",
+    "outputs"
   ],
   "repository": {
     "type": "git",

@@ -13,14 +13,17 @@
     "README.md",
     "LICENSE"
   ],
-  "description": "Rewind your files along with the conversation: Pi's /tree and /fork also restore the files Pi edited",
+  "description": "Rewind the files Pi edited along with the conversation using /tree or /fork",
   "keywords": [
     "pi-package",
     "pi",
     "pi-coding-agent",
+    "pi-extension",
     "checkpoints",
     "rewind",
-    "undo"
+    "undo",
+    "restore",
+    "redo"
   ],
   "repository": {
     "type": "git",

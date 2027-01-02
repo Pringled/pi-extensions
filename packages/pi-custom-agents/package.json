@@ -13,14 +13,17 @@
     "README.md",
     "LICENSE"
   ],
-  "description": "Write your own subagents for Pi as markdown files and run them in the background with /agent",
+  "description": "Write your own subagents for Pi as Markdown files and run them in the background with /agent",
   "keywords": [
     "pi-package",
     "pi",
     "pi-coding-agent",
+    "pi-extension",
     "agent",
     "subagent",
-    "delegate"
+    "delegate",
+    "subagents",
+    "multi-agent"
   ],
   "repository": {
     "type": "git",
