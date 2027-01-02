@@ -79,6 +79,8 @@ test("code in a reply has the colors it has in an edit, except for shell command
 	const draw = (lang: string, code: string) => new Markdown(`\`\`\`${lang}\n${code}\n\`\`\``, 0, 0, getMarkdownTheme()).render(40).join("\n");
 	for (const lang of ["python", "py"]) assert.match(draw(lang, "x = y.lower()"), /\x1b\[38;2;230;230;160mlower/);
 	assert.ok(draw("bash", "git fetch").includes(getMarkdownTheme().highlightCode!("git fetch", "bash")[0]));
+	// The redraw after a start comes a moment later
+	await new Promise((done) => setTimeout(done, 5));
 	await pi.dispose();
 });
 
