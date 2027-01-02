@@ -220,11 +220,6 @@ function summary(group: Group, running: boolean): string {
 	for (const m of group.members) counts.set(m.kind, (counts.get(m.kind) ?? 0) + 1);
 	const parts = [...counts].map(([kind, n]) => {
 		const [done, active, one, many] = VERBS[kind];
-		// One job goes by its name or id, as its report will
-		const job = kind === "start" && n === 1 && !running ? group.members.find((m) => m.kind === kind) : undefined;
-		const name = String(job?.args?.name ?? "").trim();
-		const id = job?.result && /\bbg\d+\b/.exec(resultText(job.result))?.[0];
-		if (name || id) return `started ${name ? `"${truncateToWidth(name, 50, "…")}"` : id}`;
 		return `${(running ? active : done).toLowerCase()} ${n} ${n === 1 ? one : many}`;
 	});
 	const text = parts.join(", ");
@@ -252,15 +247,13 @@ function clip(lines: string[]): [shown: string, more: string] {
 }
 
 const groupState = (group: Group) => ({ running: group.members.some((m) => !m.done), failed: group.members.filter((m) => m.error).length });
-// Only failures get a dot, so they stand out while scrolling
+// Only failures get a dot, and only in opened rows, since Pi usually fixes them itself
 const failMark = (theme: any, failed: unknown) => (failed ? theme.fg("error", "● ") : "  ");
-const failNote = (theme: any, text: string) => (text ? theme.fg("dim", " · ") + theme.bold(theme.fg("error", text)) : "");
-/** How many calls failed, and which when the group has other kinds too: "1 failed", "2 shell commands failed". */
+const failNote = (theme: any, text: string, open = false) => (text ? theme.fg("dim", " · ") + (open ? theme.bold(theme.fg("error", text)) : theme.fg("dim", text)) : "");
+/** How many calls failed: "1 failed". */
 function failText({ members }: Group): string {
-	const failed = members.filter((m) => m.error);
-	const [, , one, many] = VERBS[failed[0]?.kind ?? "bash"];
-	const isMixed = members.some((m) => m.kind !== failed[0]?.kind) && failed.every((m) => m.kind === failed[0].kind);
-	return failed.length ? `${failed.length}${isMixed ? ` ${failed.length === 1 ? one : many}` : ""} failed` : "";
+	const failed = members.filter((m) => m.error).length;
+	return failed ? `${failed} failed` : "";
 }
 
 /** Whether a call ended because the user pressed escape, which Pi reports as an error. */
@@ -269,9 +262,9 @@ const stopNote = (theme: any, group: Group) => (group.members.some((m) => m.stop
 
 const seconds = (group: Group) => Math.round(((group.ended ?? Date.now()) - group.started) / 1000);
 
-function groupHead(group: Group, theme: any): string {
+function groupHead(group: Group, theme: any, open = false): string {
 	const { running, failed } = groupState(group);
-	return failMark(theme, failed) + theme.fg("toolTitle", `${summary(group, running)}${running ? "…" : ""}`) + failNote(theme, failText(group)) + stopNote(theme, group);
+	return failMark(theme, failed && open) + theme.fg("toolTitle", `${summary(group, running)}${running ? "…" : ""}`) + failNote(theme, failText(group), open) + stopNote(theme, group);
 }
 
 /** How long a group took, at the end of its line while it runs or is open. Unknown for calls from before Pi started. */
@@ -930,10 +923,11 @@ const isFileTool = (toolName: string) => toolName === "edit" || toolName === "wr
 
 function errorText(theme: any, text: string, expanded: boolean): Component {
 	const lines = text.trim().split("\n");
-	const body = expanded ? lines.join("\n") : lines[0] + (lines.length > 1 ? theme.fg("dim", `  (${keyText("app.tools.expand")} details)`) : "");
+	const body = expanded ? lines.join("\n") : lines[0] + (lines.length > 1 ? `  (${keyText("app.tools.expand")} details)` : "");
+	const color = expanded ? "error" : "dim";
 	return {
 		invalidate() {},
-		render: (width: number) => wrapTextWithAnsi(theme.fg("error", body), Math.max(1, width - 4)).map((line, i) => (i === 0 ? theme.fg("error", "  └ ") : "    ") + line),
+		render: (width: number) => wrapTextWithAnsi(theme.fg(color, body), Math.max(1, width - 4)).map((line, i) => (i === 0 ? theme.fg(color, "  └ ") : "    ") + line),
 	};
 }
 
@@ -1147,7 +1141,7 @@ export default async function (pi: ExtensionAPI) {
 	const tree = (group: Group, theme: any, members: Member[]): Component => ({
 		invalidate() {},
 		render(width: number) {
-			const lines = [spread(groupHead(group, theme), took(group, theme), width)];
+			const lines = [spread(groupHead(group, theme, true), took(group, theme), width)];
 			members.forEach((m, i) => {
 				const last = i === members.length - 1;
 				const mark = m.error ? failMark(theme, true) : "";
@@ -1171,8 +1165,7 @@ export default async function (pi: ExtensionAPI) {
 			return clickable(group, tree(group, theme, members), context.expanded);
 		}
 
-		const { running, failed } = groupState(group);
-		if (running) {
+		if (groupState(group).running) {
 			const active = [...group.members].reverse().find((m) => !m.done) ?? group.members[group.members.length - 1];
 			// pi-background marks commands that its shortcut (ctrl+b unless set otherwise) can move to the background
 			const moveKey = (globalThis as any)[Symbol.for("pi-background.moveKey")]?.() ?? "ctrl+b";
@@ -1182,7 +1175,7 @@ export default async function (pi: ExtensionAPI) {
 		}
 		// Always the summary, even for one call ("Ran 1 shell command"), like Claude Code; a click or ctrl+o shows each one
 		const text = summary(group, false);
-		return clickable(group, { invalidate() {}, render: (width) => [spread(failMark(theme, failed) + theme.fg("dim", text) + failNote(theme, failText(group)) + stopNote(theme, group), "", width)] }, context.expanded);
+		return clickable(group, { invalidate() {}, render: (width) => [spread(`  ${theme.fg("dim", text)}` + failNote(theme, failText(group)) + stopNote(theme, group), "", width)] }, context.expanded);
 	};
 
 	/** Whether a group shows as a tree: ctrl+o's state, unless a click changed it since ctrl+o was last toggled. */
@@ -1267,7 +1260,7 @@ export default async function (pi: ExtensionAPI) {
 			const [body, more] = lines ? clip(lines) : [];
 			const text = lines ? `${prefix}${body}${more && `\n${more}`}` : truncateToWidth(label(toolName, args, cwd), 400);
 			const done = finished(context);
-			const mark = failMark(theme, context.isError);
+			const mark = failMark(theme, context.isError && context.expanded);
 			// Wrapped lines continue under the text, past the dot, instead of at the left edge
 			return {
 				invalidate() {},
@@ -1320,7 +1313,7 @@ export default async function (pi: ExtensionAPI) {
 			return { invalidate() {}, render(width) {
 				const failed = context.isError && !state.stopped;
 				const verb = state.stopped ? `Stopped ${active.toLowerCase()}` : failed ? `Couldn't ${active === "Editing" ? "edit" : "write"}` : state.changes === undefined ? active : state.isRewrite ? "Rewrote" : done;
-				const [head, tail] = [`${failMark(theme, failed)}${theme.fg("dim", verb)} `, `  ${state.changes ?? ""}`];
+				const [head, tail] = [`${failMark(theme, failed && context.expanded)}${theme.fg("dim", verb)} `, `  ${state.changes ?? ""}`];
 				return [truncateToWidth(head + fileName(theme, context.expanded ? shortPath(args?.path, cwd) : withoutMiddle(shortPath(args?.path, cwd)), width - visibleWidth(head + tail)) + tail, width)];
 			} };
 		},
@@ -1372,7 +1365,7 @@ export default async function (pi: ExtensionAPI) {
 	const otherTool = (toolName: string, own: ToolRenderers): ToolRenderers => ({
 		renderShell: "self",
 		renderCall(args: any, theme, context) {
-			const mark = failMark(theme, context.isError);
+			const mark = failMark(theme, context.isError && context.expanded);
 			const first = firstString(args);
 			const fallback = () => new Text(theme.fg("toolTitle", theme.bold(toolName)) + (first ? theme.fg("dim", ` ${first.split("\n")[0]}`) : ""), 0, 0);
 			return frame(own.renderCall ? own.renderCall(args, theme, unframed(context)) : fallback(), mark);

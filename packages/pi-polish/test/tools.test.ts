@@ -16,7 +16,7 @@ function row(pi: Pi, name: string, id: string, args: unknown, expanded = false) 
 }
 const click = (component: any) => component.handleMouse({ type: "click", button: "left", x: 0, y: 0 });
 
-test("the summary row names what failed and the job it started, and opens a JSON answer as readable lines", async () => {
+test("the summary row counts what failed, and opens a JSON answer as readable lines", async () => {
 	const pi = await startPi({ extensions });
 	await new Promise((resolve) => setTimeout(resolve, 0));
 	const run = async (id: string, toolName: string, args: unknown, text: string, isError = false) => {
@@ -27,11 +27,14 @@ test("the summary row names what failed and the job it started, and opens a JSON
 	await run("m1", "mcp__code__find", { query: "q" }, JSON.stringify({ code: 'say("a")\n\tb' }));
 	await run("j1", "bg_run", { command: "make" }, "Started bg7");
 	const shown = (expanded: boolean) => plain(row(pi, "bash", "b1", { command: "false" }, expanded).render(120));
-	const head = "● Ran 1 shell command, called 1 MCP tool, started bg7 · 1 shell command failed";
-	assert.deepEqual(shown(false), [head]);
+	const head = "Ran 1 shell command, called 1 MCP tool, started 1 background job · 1 failed";
+	assert.deepEqual(shown(false), [`  ${head}`]);
+	assert.ok(shown(true)[0].startsWith(`● ${head}`));
 	assert.deepEqual(shown(true).slice(4, 9), ['  │   {', '  │     "code": "say("a")', '  │         b"', "  │   }", "  └ $ make"]);
 	await run("m2", "mcp__code__find", { query: "q" }, '{"id": 9007199254740993}');
 	assert.match(shown(true).join(), /: 9007199254740993\}/);
+	await pi.runner.emit({ type: "tool_execution_start", toolCallId: "b2", toolName: "bash", args: { command: "make" } } as any);
+	assert.match(shown(true)[0], /^● Running .* · 1 failed/);
 	await pi.dispose();
 });
 
@@ -42,10 +45,10 @@ test("a shell command that only searches counts as a search, and finding nothing
 	for (const [command, text, expected] of [
 		["rg -n 'a|b; c' src", nothing, "  Searched for 1 pattern"],
 		["cd src && grep -rn x . 2>/dev/null | head -5", nothing, "  Searched for 1 pattern"],
-		["rg x nowhere", "rg: nowhere: No such file\n\nCommand exited with code 2", "● Searched for 1 pattern · 1 failed"],
-		["rg x src && make", nothing, "● Ran 1 shell command · 1 failed"],
-		['rg "$(make)" src', nothing, "● Ran 1 shell command · 1 failed"],
-		["test -f a", nothing, "● Ran 1 shell command · 1 failed"],
+		["rg x nowhere", "rg: nowhere: No such file\n\nCommand exited with code 2", "  Searched for 1 pattern · 1 failed"],
+		["rg x src && make", nothing, "  Ran 1 shell command · 1 failed"],
+		['rg "$(make)" src', nothing, "  Ran 1 shell command · 1 failed"],
+		["test -f a", nothing, "  Ran 1 shell command · 1 failed"],
 	]) {
 		await pi.runner.emit({ type: "agent_start" });
 		await pi.runner.emit({ type: "tool_execution_start", toolCallId: command, toolName: "bash", args: { command } } as any);
@@ -137,17 +140,18 @@ test("a call that joins a finished group keeps its time counting", async (t) => 
 	await pi.dispose();
 });
 
-test("a call that's stopped with escape isn't a failure, and a failed edit says so", async () => {
+test("a call that's stopped with escape isn't a failure, and a failed edit says why, and stands out once opened", async () => {
 	const pi = await startPi({ extensions, mode: "print" });
-	const shows = (tool: string, text: string) => {
-		const context = { toolCallId: "s1", args: { path: "a.py" }, expanded: false, isError: true, isPartial: false, executionStarted: true, cwd: pi.cwd, state: {}, invalidate() {} } as any;
+	const shows = (tool: string, text: string, expanded = false) => {
+		const context = { toolCallId: "s1", args: { path: "a.py" }, expanded, isError: true, isPartial: false, executionStarted: true, cwd: pi.cwd, state: {}, invalidate() {} } as any;
 		const renderers = pi.runner.resolveToolRenderers(tool, () => undefined)!;
 		const header = renderers.renderCall!(context.args, theme, context);
-		const body = renderers.renderResult!({ content: [{ type: "text", text }] } as any, { expanded: false, isPartial: false }, theme, context).render(60);
+		const body = renderers.renderResult!({ content: [{ type: "text", text }] } as any, { expanded, isPartial: false }, theme, context).render(60);
 		return [...plain(header.render(60)), ...plain(body)].map((line) => line.trimEnd());
 	};
 	assert.deepEqual(shows("write", "Operation aborted"), ["  Stopped writing a.py"]);
-	assert.deepEqual(shows("edit", "Text not found"), ["● Couldn't edit a.py", "  └ Text not found"]);
+	assert.deepEqual(shows("edit", "Text not found"), ["  Couldn't edit a.py", "  └ Text not found"]);
+	assert.deepEqual(shows("edit", "Text not found", true), ["● Couldn't edit a.py", "  └ Text not found"]);
 	await pi.dispose();
 });
 
@@ -169,7 +173,7 @@ test("a click on the failed count opens only the calls that failed, and one on t
 	await pi.session.prompt("run them");
 	const first = () => row(pi, "bash", "b0", calls[0].arguments);
 	const shows = () => plain(first().render(80)).filter((line) => line.includes("$ ")).map((line) => line.split("$ ")[1]);
-	const head = "● Ran 3 shell commands · 1 failed";
+	const head = "  Ran 3 shell commands · 1 failed";
 	const clickAt = (x: number, y = 0) => (first() as any).handleMouse({ type: "click", button: "left", x, y });
 	const [failed, rest] = [head.indexOf("1 failed"), 5];
 	const all = ["echo one", "echo oops; exit 1", "echo two"];
@@ -195,7 +199,7 @@ test("with pi-background, starting and checking jobs joins the summary row, and 
 	pi.faux.setResponses([fauxAssistantMessage(calls), fauxAssistantMessage("Started.")]);
 	await pi.session.prompt("train it");
 	const first = () => plain(row(pi, "bash", "b1", calls[0].arguments).render(80));
-	assert.deepEqual(first(), ['  Ran 1 shell command, started "train", checked 1 background job']);
+	assert.deepEqual(first(), ['  Ran 1 shell command, started 1 background job, checked 1 background job']);
 	assert.deepEqual(plain(row(pi, "bg_run", "j1", calls[1].arguments).render(80)), []);
 	click(row(pi, "bash", "b1", calls[0].arguments));
 	assert.deepEqual(first().filter((line) => line.includes("$ ")), ["  ├ $ echo hi", "  ├ $ echo trained"]);
