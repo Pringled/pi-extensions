@@ -115,8 +115,8 @@ export default function (pi: ExtensionAPI) {
 								: [has("usage") && theme.fg("dim", "Codex usage unavailable")]
 							: [!free && has("usage") && theme.fg("mdCode", `$${cost.toFixed(3)}`)];
 						const model = theme.fg("mdCode", `${has("provider") ? `${ctx.model?.provider ?? "?"}/` : ""}${ctx.model?.id ?? "none"}`) + (thinking && has("thinking") ? theme.fg("muted", ` · ${thinking}`) : "");
-						const branchSeg = theme.fg("mdLink", branch ? `⎇ ${has("long branch") ? branch : shorten(branch)}` : "no git");
-						const before = [model, has("branch") && branchSeg, ""].filter((part) => part !== false).join(sep);
+						const branchSeg = !!branch && has("branch") && theme.fg("mdLink", `⎇ ${has("long branch") ? branch : shorten(branch)}`);
+						const before = [model, branchSeg, ""].filter((part) => part !== false).join(sep);
 						const shown = context.filter(Boolean).join(" ");
 						from = visibleWidth(before);
 						to = from + visibleWidth(shown);

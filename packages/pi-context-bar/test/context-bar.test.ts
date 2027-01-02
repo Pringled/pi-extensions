@@ -22,6 +22,9 @@ test("the footer shows the model, branch, context and other extensions' statuses
 	const widths = Array.from({ length: 100 }, (_, i) => 120 - i).filter((width) => /artifacts/.test(plain(pi.ui.footer.render(width))[0]));
 	assert.equal(widths.length, 120 - widths.at(-1)! + 1);
 	assert.match(plain(pi.ui.footer.render(widths.at(-1)! - 1))[0], /main │ ━+ .*\)$/);
+	// Nothing about git outside a repository
+	pi.ui.footerData.getGitBranch = () => null as any;
+	assert.match(plain(pi.ui.footer.render(200))[0], /^faux\/faux-1 │ Context/);
 	await pi.dispose();
 });
 
