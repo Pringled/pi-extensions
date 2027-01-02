@@ -132,7 +132,8 @@ export default function (pi: ExtensionAPI) {
 		// Code without its ``` fences: the highlighting and the indent already set it apart
 		if (token.type === "code") {
 			const indent = this.theme.codeBlockIndent ?? "  ";
-			const code: string[] = this.theme.highlightCode ? this.theme.highlightCode(token.text, token.lang) : token.text.split("\n").map((l: string) => this.theme.codeBlock(l));
+			const colored = (globalThis as any)[Symbol.for("pi-polish.code")]?.(token.text, token.lang ?? "", currentTheme());
+			const code: string[] = colored ?? (this.theme.highlightCode ? this.theme.highlightCode(token.text, token.lang) : token.text.split("\n").map((l: string) => this.theme.codeBlock(l)));
 			// Pi would wrap a long line at the left edge, outside the code
 			const wrapped = code.flatMap((line) => {
 				const room = Math.max(1, width - visibleWidth(indent));

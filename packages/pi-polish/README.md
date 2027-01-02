@@ -62,7 +62,7 @@ Settings go under `polish` in `~/.pi/agent/settings.json`. All of them are optio
 
 ### Code theme
 
-`codeTheme` sets the colors of the code in edits and new files. The default is VS Code's dark or light theme, whichever suits your terminal. It can be:
+`codeTheme` sets the colors of the code in edits, new files and replies. The default is VS Code's dark or light theme, whichever suits your terminal. It can be:
 
 - one of [Shiki's themes](https://shiki.style/themes), such as `dracula`, `catppuccin-mocha`, `gruvbox-dark-medium` or `tokyo-night`
 - the path of a VS Code theme's `.json` file

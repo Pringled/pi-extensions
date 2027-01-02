@@ -402,10 +402,13 @@ function pythonModules(code: string, path: string): Set<string> {
 	return names;
 }
 
-/** Highlights code with Shiki when the file type is covered; undefined lets pi's own highlighter take over. */
-function shikiLines(code: string, path: string, palette: Palette): string[] | undefined {
+function langOf(path: string): string | undefined {
 	const name = path.split("/").pop() ?? "";
-	const lang = FILE_TO_LANG[name] ?? EXT_TO_LANG[name.split(".").pop()?.toLowerCase() ?? ""];
+	return FILE_TO_LANG[name] ?? EXT_TO_LANG[name.split(".").pop()?.toLowerCase() ?? ""];
+}
+
+/** Highlights code with Shiki when the file type is covered; undefined lets pi's own highlighter take over. */
+function shikiLines(code: string, path: string, palette: Palette, lang = langOf(path)): string[] | undefined {
 	if (!lang || !shiki) return undefined;
 	try {
 		const paint = (hex: string, text: string, italic = false) => {
@@ -942,6 +945,12 @@ export default async function (pi: ExtensionAPI) {
 	(globalThis as any)[Symbol.for("pi-polish.showsMoveHint")] = true;
 	// Lets pi-checkpoints draw its diffs the way edits look here
 	(globalThis as any)[Symbol.for("pi-polish.diff")] = (lines: string[], theme: any, path: string, isNew: boolean) => new DiffView(lines, theme, path, isNew);
+	// Gives code in replies the colors it has in edits. Shell commands would turn almost fully orange, and diffs lose their green and red
+	(globalThis as any)[Symbol.for("pi-polish.code")] = (code: string, name: string, theme: any) => {
+		const lang = EXT_TO_LANG[name.toLowerCase()] ?? name.toLowerCase();
+		const isCovered = shiki?.getLoadedLanguages().includes(lang) && !["bash", "shell", "shellscript", "diff"].includes(lang);
+		return isCovered ? shikiLines(code, "", paletteFor(theme), lang) : undefined;
+	};
 	const cwd = process.cwd();
 	const groupOf = new Map<string, Group>();
 	const rowInvalidate = new Map<string, () => void>();
