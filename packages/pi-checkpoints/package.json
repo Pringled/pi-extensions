@@ -13,7 +13,7 @@
     "README.md",
     "LICENSE"
   ],
-  "description": "Rewind the files Pi edited along with the conversation using /tree or /fork",
+  "description": "Rewind the files Pi edited along with the conversation using /tree or /fork, without needing git",
   "keywords": [
     "pi-package",
     "pi",

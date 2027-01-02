@@ -13,7 +13,7 @@
     "README.md",
     "LICENSE"
   ],
-  "description": "Find and open the plots, tables and reports Pi made during a session",
+  "description": "Find, preview and open plots, tables and reports Pi created, including those from background jobs",
   "keywords": [
     "pi-package",
     "pi",

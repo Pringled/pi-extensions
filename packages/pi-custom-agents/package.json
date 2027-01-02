@@ -13,7 +13,7 @@
     "README.md",
     "LICENSE"
   ],
-  "description": "Write your own subagents for Pi as Markdown files and run them in the background with /agent",
+  "description": "Write your own subagents for Pi as Markdown files and run them in the background, in sequence or in parallel",
   "keywords": [
     "pi-package",
     "pi",

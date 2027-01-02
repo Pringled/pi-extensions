@@ -14,7 +14,7 @@
     "README.md",
     "LICENSE"
   ],
-  "description": "Background compaction for Pi with a tool to look up details the summary left out",
+  "description": "Compaction for Pi without the wait, with a tool to look up details the summary left out",
   "keywords": [
     "pi-package",
     "pi",

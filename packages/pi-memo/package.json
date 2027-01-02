@@ -13,7 +13,7 @@
     "README.md",
     "LICENSE"
   ],
-  "description": "Simple memory for Pi that keeps your corrections and preferences across sessions",
+  "description": "Simple memory for Pi that keeps your corrections and preferences across sessions in plain Markdown files",
   "keywords": [
     "pi-package",
     "pi",

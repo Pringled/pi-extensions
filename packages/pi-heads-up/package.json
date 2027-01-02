@@ -13,7 +13,7 @@
     "README.md",
     "LICENSE"
   ],
-  "description": "A second pair of eyes on Pi's work that flags what you might have missed",
+  "description": "A second look at Pi's work that flags unchecked claims, odd results and changes you didn't ask for",
   "keywords": [
     "pi-package",
     "pi",

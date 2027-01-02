@@ -13,7 +13,7 @@
     "README.md",
     "LICENSE"
   ],
-  "description": "Run long commands in the background without blocking Pi",
+  "description": "Run long commands in the background without blocking Pi, and wake it when they finish",
   "keywords": [
     "pi-package",
     "pi",

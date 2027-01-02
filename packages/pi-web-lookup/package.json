@@ -13,7 +13,7 @@
     "README.md",
     "LICENSE"
   ],
-  "description": "Lets Pi look up docs, prices, papers and code on the web without an API key",
+  "description": "Lets Pi look up docs, prices, papers and code on the web without a search API key",
   "keywords": [
     "pi-package",
     "pi",
