@@ -1,6 +1,6 @@
 # pi-extensions
 
-Minimal extensions that make [Pi](https://pi.dev) nicer to use. Most are under 400 lines with no dependencies. Each works on its own, so you can pick the ones that fit your workflow. I use them all daily.
+Minimal extensions that make [Pi](https://pi.dev) nicer to use. Most are under 400 lines with no dependencies. Each works on its own, so you can pick the ones that fit your workflow.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Pringled/pi-extensions/main/assets/images/pi-extensions-dark.gif">
@@ -15,11 +15,35 @@ Install any extension by its package name. For example:
 pi install npm:pi-polish
 ```
 
+<details>
+<summary>Install all extensions</summary>
+
+```bash
+pi install npm:pi-polish
+pi install npm:pi-context-bar
+pi install npm:pi-ember
+pi install npm:pi-background
+pi install npm:pi-web-lookup
+pi install npm:pi-goal-loop
+pi install npm:pi-custom-agents
+pi install npm:pi-model-pick
+pi install npm:pi-outputs
+pi install npm:pi-checkpoints
+pi install npm:pi-memo
+pi install npm:pi-tasklist
+pi install npm:pi-compress
+pi install npm:pi-next-prompt
+pi install npm:pi-away
+pi install npm:pi-heads-up
+```
+
+</details>
+
 ## Look and feel
 
 | Package | What it does | npm |
 | --- | --- | --- |
-| [`pi-polish`](packages/pi-polish) | A calm, clean look with folded tool calls, colored diffs and cleaner tables. | [![npm](https://img.shields.io/npm/v/pi-polish)](https://www.npmjs.com/package/pi-polish) |
+| [`pi-polish`](packages/pi-polish) | A calm, clean look with folded tool calls, colored diffs and easier-to-read tables. | [![npm](https://img.shields.io/npm/v/pi-polish)](https://www.npmjs.com/package/pi-polish) |
 | [`pi-context-bar`](packages/pi-context-bar) | Model, branch, context usage and cost in one line. Click for a context breakdown. | [![npm](https://img.shields.io/npm/v/pi-context-bar)](https://www.npmjs.com/package/pi-context-bar) |
 | [`pi-ember`](packages/pi-ember) | A warm, dark theme with a slate background. | [![npm](https://img.shields.io/npm/v/pi-ember)](https://www.npmjs.com/package/pi-ember) |
 
