@@ -116,3 +116,14 @@ test("a job reports to the branch that started it, once the user is back there",
 		await pi.dispose();
 	}
 });
+
+test("two sessions in one process keep separate logs", async () => {
+	const first = await bgRun("echo FIRST && sleep 2", ["ok", "ok"]);
+	await first.session.prompt("go");
+	const second = await bgRun("echo SECOND", ["ok", "ok"]);
+	await second.session.prompt("go");
+	const report = await until(() => first.session.messages.find((m: any) => m.customType === "background-job"));
+	assert.match(text(report), /Last lines:\nFIRST$/);
+	await first.dispose();
+	await second.dispose();
+});
