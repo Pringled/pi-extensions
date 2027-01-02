@@ -220,11 +220,6 @@ function summary(group: Group, running: boolean): string {
 	for (const m of group.members) counts.set(m.kind, (counts.get(m.kind) ?? 0) + 1);
 	const parts = [...counts].map(([kind, n]) => {
 		const [done, active, one, many] = VERBS[kind];
-		// One job goes by its name or id, as its report will
-		const job = kind === "start" && n === 1 && !running ? group.members.find((m) => m.kind === kind) : undefined;
-		const name = String(job?.args?.name ?? "").trim();
-		const id = job?.result && /\bbg\d+\b/.exec(resultText(job.result))?.[0];
-		if (name || id) return `started ${name ? `"${truncateToWidth(name, 50, "…")}"` : id}`;
 		return `${(running ? active : done).toLowerCase()} ${n} ${n === 1 ? one : many}`;
 	});
 	const text = parts.join(", ");

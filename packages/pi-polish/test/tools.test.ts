@@ -16,7 +16,7 @@ function row(pi: Pi, name: string, id: string, args: unknown, expanded = false) 
 }
 const click = (component: any) => component.handleMouse({ type: "click", button: "left", x: 0, y: 0 });
 
-test("the summary row names what failed and the job it started, and opens a JSON answer as readable lines", async () => {
+test("the summary row counts what failed, and opens a JSON answer as readable lines", async () => {
 	const pi = await startPi({ extensions });
 	await new Promise((resolve) => setTimeout(resolve, 0));
 	const run = async (id: string, toolName: string, args: unknown, text: string, isError = false) => {
@@ -27,7 +27,7 @@ test("the summary row names what failed and the job it started, and opens a JSON
 	await run("m1", "mcp__code__find", { query: "q" }, JSON.stringify({ code: 'say("a")\n\tb' }));
 	await run("j1", "bg_run", { command: "make" }, "Started bg7");
 	const shown = (expanded: boolean) => plain(row(pi, "bash", "b1", { command: "false" }, expanded).render(120));
-	const head = "Ran 1 shell command, called 1 MCP tool, started bg7 · 1 failed";
+	const head = "Ran 1 shell command, called 1 MCP tool, started 1 background job · 1 failed";
 	assert.deepEqual(shown(false), [`  ${head}`]);
 	assert.ok(shown(true)[0].startsWith(`● ${head}`));
 	assert.deepEqual(shown(true).slice(4, 9), ['  │   {', '  │     "code": "say("a")', '  │         b"', "  │   }", "  └ $ make"]);
@@ -199,7 +199,7 @@ test("with pi-background, starting and checking jobs joins the summary row, and 
 	pi.faux.setResponses([fauxAssistantMessage(calls), fauxAssistantMessage("Started.")]);
 	await pi.session.prompt("train it");
 	const first = () => plain(row(pi, "bash", "b1", calls[0].arguments).render(80));
-	assert.deepEqual(first(), ['  Ran 1 shell command, started "train", checked 1 background job']);
+	assert.deepEqual(first(), ['  Ran 1 shell command, started 1 background job, checked 1 background job']);
 	assert.deepEqual(plain(row(pi, "bg_run", "j1", calls[1].arguments).render(80)), []);
 	click(row(pi, "bash", "b1", calls[0].arguments));
 	assert.deepEqual(first().filter((line) => line.includes("$ ")), ["  ├ $ echo hi", "  ├ $ echo trained"]);
