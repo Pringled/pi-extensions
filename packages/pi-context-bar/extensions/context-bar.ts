@@ -108,11 +108,12 @@ export default function (pi: ExtensionAPI) {
 						const spent = codex
 							? usage?.length
 								? limits.map(({ window, near, i }) => {
-										const [used, reset] = formatWindow(window);
-										return theme.fg(window.used_percent >= 95 ? "error" : window.used_percent >= 80 ? "warning" : "success", used) + (has(near ? "near reset" : i ? "weekly reset" : "reset") ? theme.fg("muted", ` ${reset}`) : "");
+										const [label, used, reset] = formatWindow(window);
+										const color = window.used_percent >= 95 ? "error" : near ? "warning" : "success";
+										return theme.fg("muted", `${label} `) + theme.fg(color, used) + (has(near ? "near reset" : i ? "weekly reset" : "reset") ? theme.fg("muted", ` ${reset}`) : "");
 									})
 								: [has("usage") && theme.fg("dim", "Codex usage unavailable")]
-							: [!free && has("usage") && theme.fg("success", `$${cost.toFixed(3)}`)];
+							: [!free && has("usage") && theme.fg("mdCode", `$${cost.toFixed(3)}`)];
 						const model = theme.fg("mdCode", `${has("provider") ? `${ctx.model?.provider ?? "?"}/` : ""}${ctx.model?.id ?? "none"}`) + (thinking && has("thinking") ? theme.fg("muted", ` · ${thinking}`) : "");
 						const branchSeg = theme.fg("mdLink", branch ? `⎇ ${has("long branch") ? branch : shorten(branch)}` : "no git");
 						const before = [model, has("branch") && branchSeg, ""].filter((part) => part !== false).join(sep);
