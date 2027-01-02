@@ -4,6 +4,7 @@ import { relative, resolve, sep } from "node:path";
 import {
 	getLanguageFromPath,
 	highlightCode,
+	keyText,
 	Theme,
 	type ExtensionAPI,
 	type ToolRenderers,
@@ -268,9 +269,9 @@ const stopNote = (theme: any, group: Group) => (group.members.some((m) => m.stop
 
 const seconds = (group: Group) => Math.round(((group.ended ?? Date.now()) - group.started) / 1000);
 
-function groupHead(group: Group, theme: any): string {
+function groupHead(group: Group, theme: any, open = false): string {
 	const { running, failed } = groupState(group);
-	return failMark(theme, failed && !running) + theme.fg("toolTitle", `${summary(group, running)}${running ? "…" : ""}`) + failNote(theme, failText(group), !running) + stopNote(theme, group);
+	return failMark(theme, failed && open) + theme.fg("toolTitle", `${summary(group, running)}${running ? "…" : ""}`) + failNote(theme, failText(group), open) + stopNote(theme, group);
 }
 
 /** How long a group took, at the end of its line while it runs or is open. Unknown for calls from before Pi started. */
@@ -927,10 +928,13 @@ const changeCount = (theme: any, lines: string[]): string =>
 
 const isFileTool = (toolName: string) => toolName === "edit" || toolName === "write";
 
-function errorText(theme: any, text: string): Component {
+function errorText(theme: any, text: string, expanded: boolean): Component {
+	const lines = text.trim().split("\n");
+	const body = expanded ? lines.join("\n") : lines[0] + (lines.length > 1 ? `  (${keyText("app.tools.expand")} details)` : "");
+	const color = expanded ? "error" : "dim";
 	return {
 		invalidate() {},
-		render: (width: number) => wrapTextWithAnsi(theme.fg("error", text.trim()), Math.max(1, width - 4)).map((line, i) => (i === 0 ? theme.fg("error", "  └ ") : "    ") + line),
+		render: (width: number) => wrapTextWithAnsi(theme.fg(color, body), Math.max(1, width - 4)).map((line, i) => (i === 0 ? theme.fg(color, "  └ ") : "    ") + line),
 	};
 }
 
@@ -1144,7 +1148,7 @@ export default async function (pi: ExtensionAPI) {
 	const tree = (group: Group, theme: any, members: Member[]): Component => ({
 		invalidate() {},
 		render(width: number) {
-			const lines = [spread(groupHead(group, theme), took(group, theme), width)];
+			const lines = [spread(groupHead(group, theme, true), took(group, theme), width)];
 			members.forEach((m, i) => {
 				const last = i === members.length - 1;
 				const mark = m.error ? failMark(theme, true) : "";
@@ -1327,7 +1331,7 @@ export default async function (pi: ExtensionAPI) {
 			const { state } = context as any;
 			state.stopped = context.isError && wasStopped(result as Result);
 			if (state.stopped) return empty();
-			if (context.isError) return expanded ? errorText(theme, resultText(result as Result)) : empty();
+			if (context.isError) return errorText(theme, resultText(result as Result), expanded);
 			const args = context.args as any;
 			// A file that was written over shows what changed, or what's in it now if little is left of the old one
 			state.isRewrite = isNew && typeof (result as any).details?.diff === "string";

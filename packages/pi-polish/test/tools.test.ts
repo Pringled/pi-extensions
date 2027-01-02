@@ -33,6 +33,8 @@ test("the summary row names what failed and the job it started, and opens a JSON
 	assert.deepEqual(shown(true).slice(4, 9), ['  │   {', '  │     "code": "say("a")', '  │         b"', "  │   }", "  └ $ make"]);
 	await run("m2", "mcp__code__find", { query: "q" }, '{"id": 9007199254740993}');
 	assert.match(shown(true).join(), /: 9007199254740993\}/);
+	await pi.runner.emit({ type: "tool_execution_start", toolCallId: "b2", toolName: "bash", args: { command: "make" } } as any);
+	assert.match(shown(true)[0], /^● Running .* · 1 shell command failed/);
 	await pi.dispose();
 });
 
@@ -138,7 +140,7 @@ test("a call that joins a finished group keeps its time counting", async (t) => 
 	await pi.dispose();
 });
 
-test("a call that's stopped with escape isn't a failure, and a failed edit says why once opened", async () => {
+test("a call that's stopped with escape isn't a failure, and a failed edit says why, and stands out once opened", async () => {
 	const pi = await startPi({ extensions, mode: "print" });
 	const shows = (tool: string, text: string, expanded = false) => {
 		const context = { toolCallId: "s1", args: { path: "a.py" }, expanded, isError: true, isPartial: false, executionStarted: true, cwd: pi.cwd, state: {}, invalidate() {} } as any;
@@ -148,7 +150,7 @@ test("a call that's stopped with escape isn't a failure, and a failed edit says 
 		return [...plain(header.render(60)), ...plain(body)].map((line) => line.trimEnd());
 	};
 	assert.deepEqual(shows("write", "Operation aborted"), ["  Stopped writing a.py"]);
-	assert.deepEqual(shows("edit", "Text not found"), ["  Couldn't edit a.py"]);
+	assert.deepEqual(shows("edit", "Text not found"), ["  Couldn't edit a.py", "  └ Text not found"]);
 	assert.deepEqual(shows("edit", "Text not found", true), ["● Couldn't edit a.py", "  └ Text not found"]);
 	await pi.dispose();
 });
