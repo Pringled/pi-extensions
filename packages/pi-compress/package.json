@@ -14,14 +14,16 @@
     "README.md",
     "LICENSE"
   ],
-  "description": "Compaction for Pi without the wait, with a summary that keeps more and a tool to look up the rest",
+  "description": "Compaction for Pi without the wait, with a tool to look up details the summary left out",
   "keywords": [
     "pi-package",
     "pi",
     "pi-coding-agent",
+    "pi-extension",
     "compaction",
     "context",
-    "summary"
+    "summary",
+    "recall"
   ],
   "repository": {
     "type": "git",

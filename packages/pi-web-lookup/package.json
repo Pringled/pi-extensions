@@ -13,14 +13,17 @@
     "README.md",
     "LICENSE"
   ],
-  "description": "Lets Pi look things up on the web with no search API key: docs, pricing, papers and any URL, as markdown",
+  "description": "Lets Pi look up docs, prices, papers and code on the web without a search API key",
   "keywords": [
     "pi-package",
     "pi",
     "pi-coding-agent",
+    "pi-extension",
     "fetch",
     "web",
-    "markdown"
+    "markdown",
+    "web-fetch",
+    "documentation"
   ],
   "repository": {
     "type": "git",

@@ -13,13 +13,15 @@
     "README.md",
     "LICENSE"
   ],
-  "description": "A calm, warm dark theme for a slate background",
+  "description": "A warm, dark theme for Pi, designed for a slate background",
   "keywords": [
     "pi-package",
     "pi",
     "pi-coding-agent",
+    "pi-theme",
     "theme",
-    "dark-theme"
+    "dark-theme",
+    "terminal-theme"
   ],
   "repository": {
     "type": "git",
