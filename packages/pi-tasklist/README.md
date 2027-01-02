@@ -25,8 +25,10 @@ With [pi-goal-loop](../pi-goal-loop), the card shows the goal too, and the list 
 
 While items are open, Pi sees the current list on every request, with a reminder to update it as soon as an item is done. That's how it keeps its place after compaction. Pi changes single items rather than sending the whole list again, so a long list stays cheap.
 
+## More extensions
+
+Part of [pi-extensions](https://github.com/Pringled/pi-extensions), a collection of minimal extensions that make Pi nicer to use.
+
 ## License
 
 [MIT](LICENSE)
-
-[More extensions for Pi](https://github.com/Pringled/pi-extensions)

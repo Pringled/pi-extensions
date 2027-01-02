@@ -38,8 +38,10 @@ selection_foreground #FFF9F2
 
 Other terminals have the same settings, so you can use these colors there too.
 
+## More extensions
+
+Part of [pi-extensions](https://github.com/Pringled/pi-extensions), a collection of minimal extensions that make Pi nicer to use.
+
 ## License
 
 [MIT](LICENSE)
-
-[More extensions for Pi](https://github.com/Pringled/pi-extensions)

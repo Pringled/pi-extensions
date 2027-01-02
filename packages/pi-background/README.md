@@ -71,8 +71,10 @@ Some programs that run Pi, such as Open WebUI or an extension that runs each sub
 
 Pi gets three tools: `bg_run` starts a job, `bg_status` shows how it's doing, and `bg_kill` stops it. Jobs run with the same environment and sandbox as Pi's own shell commands.
 
+## More extensions
+
+Part of [pi-extensions](https://github.com/Pringled/pi-extensions), a collection of minimal extensions that make Pi nicer to use.
+
 ## License
 
 [MIT](LICENSE)
-
-[More extensions for Pi](https://github.com/Pringled/pi-extensions)

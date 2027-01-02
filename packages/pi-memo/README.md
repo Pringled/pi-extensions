@@ -54,8 +54,10 @@ After each turn, a small separate request with Pi's own model decides what to sa
 
 Every session starts with `MEMORY.md`, and Pi opens a file when it needs the details. Nothing else is added to your session, so the prompt cache stays intact. When a memory and the code disagree, Pi follows the memory, since it usually records a change the code hasn't caught up with yet.
 
+## More extensions
+
+Part of [pi-extensions](https://github.com/Pringled/pi-extensions), a collection of minimal extensions that make Pi nicer to use.
+
 ## License
 
 [MIT](LICENSE)
-
-[More extensions for Pi](https://github.com/Pringled/pi-extensions)

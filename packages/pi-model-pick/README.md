@@ -35,8 +35,10 @@ Settings go under `modelPick` in `~/.pi/agent/settings.json`. Both are optional.
 | `folders` | none | Folders that remember their own model, for example to use one model for your own projects and another for work. New sessions anywhere under such a folder start on the model you last picked there |
 | `rememberLast` | `true` | `false` keeps Pi's own behaviour, where only `ctrl+s` in `/model` saves a default |
 
+## More extensions
+
+Part of [pi-extensions](https://github.com/Pringled/pi-extensions), a collection of minimal extensions that make Pi nicer to use.
+
 ## License
 
 [MIT](LICENSE)
-
-[More extensions for Pi](https://github.com/Pringled/pi-extensions)

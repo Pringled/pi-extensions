@@ -22,8 +22,10 @@ There's no suggestion when Pi doesn't see an obvious next step, after an error, 
 
 After each reply, Pi's model makes one short guess at your next message, reusing Pi's prompt cache so it's quick.
 
+## More extensions
+
+Part of [pi-extensions](https://github.com/Pringled/pi-extensions), a collection of minimal extensions that make Pi nicer to use.
+
 ## License
 
 [MIT](LICENSE)
-
-[More extensions for Pi](https://github.com/Pringled/pi-extensions)

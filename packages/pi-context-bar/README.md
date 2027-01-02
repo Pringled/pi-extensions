@@ -28,8 +28,10 @@ It replaces Pi's default footer and is styled after [ccstatusline](https://githu
 
 Click the context bar or run `/context` to see how much goes to commands, files, instructions and the rest. Click a row, or press `enter` on it, for its biggest items. The split is an estimate.
 
+## More extensions
+
+Part of [pi-extensions](https://github.com/Pringled/pi-extensions), a collection of minimal extensions that make Pi nicer to use.
+
 ## License
 
 [MIT](LICENSE)
-
-[More extensions for Pi](https://github.com/Pringled/pi-extensions)

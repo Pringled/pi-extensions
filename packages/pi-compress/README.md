@@ -25,8 +25,10 @@ The next compaction keeps that summary and only adds what's new, so details from
 
 `recall` runs on your machine with [Shimmer](https://huggingface.co/minishlab/shimmer), a small search model that ships with the package. If anything goes wrong, Pi's own compaction takes over.
 
+## More extensions
+
+Part of [pi-extensions](https://github.com/Pringled/pi-extensions), a collection of minimal extensions that make Pi nicer to use.
+
 ## License
 
 [MIT](LICENSE)
-
-[More extensions for Pi](https://github.com/Pringled/pi-extensions)

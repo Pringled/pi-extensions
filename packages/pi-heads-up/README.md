@@ -39,8 +39,10 @@ Pi then gets the note as a message. Its answer to it gets no second look.
 
 The second look reuses Pi's model and prompt cache, so it's quick and cheap. It leaves out anything minor and anything Pi's reply already says.
 
+## More extensions
+
+Part of [pi-extensions](https://github.com/Pringled/pi-extensions), a collection of minimal extensions that make Pi nicer to use.
+
 ## License
 
 [MIT](LICENSE)
-
-[More extensions for Pi](https://github.com/Pringled/pi-extensions)

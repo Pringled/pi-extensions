@@ -29,8 +29,10 @@ It covers most day-to-day lookups, but not broad, open-ended questions such as c
 
 Most searches are for docs, pricing, papers and code on sites the model already knows. When Pi knows the site but not the page, it looks at the site's own list of pages first (`/llms.txt` or `/sitemap.xml`). Papers and facts come from Crossref, arXiv and Wikipedia, and code from GitHub, none of which need a key.
 
+## More extensions
+
+Part of [pi-extensions](https://github.com/Pringled/pi-extensions), a collection of minimal extensions that make Pi nicer to use.
+
 ## License
 
 [MIT](LICENSE)
-
-[More extensions for Pi](https://github.com/Pringled/pi-extensions)

@@ -158,8 +158,10 @@ Pi reads these files when it starts, so use `/reload` after adding `auto` to one
 
 In a run started by a command or prompt template, Pi gets an `agent` tool, so a template can say "use the agent tool with github-copilot/claude-sonnet-5.5 to look for bugs, then sum up its report". Pi waits for the report, so the template can stop and ask you something in between.
 
+## More extensions
+
+Part of [pi-extensions](https://github.com/Pringled/pi-extensions), a collection of minimal extensions that make Pi nicer to use.
+
 ## License
 
 [MIT](LICENSE)
-
-[More extensions for Pi](https://github.com/Pringled/pi-extensions)

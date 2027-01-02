@@ -88,8 +88,10 @@ It tries again about every 10 minutes until the limit has reset, so keep Pi open
 
 Each time Pi has fully stopped, the model gets the conversation and is asked whether the goal holds. That reuses Pi's prompt cache, so a check costs little. While a [pi-background](../pi-background) job or a [pi-custom-agents](../pi-custom-agents) agent runs, the check waits for it to finish.
 
+## More extensions
+
+Part of [pi-extensions](https://github.com/Pringled/pi-extensions), a collection of minimal extensions that make Pi nicer to use.
+
 ## License
 
 [MIT](LICENSE)
-
-[More extensions for Pi](https://github.com/Pringled/pi-extensions)

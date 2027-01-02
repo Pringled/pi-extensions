@@ -23,8 +23,10 @@ The list includes images, HTML pages, PDFs, tables and Markdown files, even when
 
 Files that were already in git aren't listed, and neither are caches, test output, Markdown drafts in a temporary folder or Markdown that changes while no command or background job runs.
 
+## More extensions
+
+Part of [pi-extensions](https://github.com/Pringled/pi-extensions), a collection of minimal extensions that make Pi nicer to use.
+
 ## License
 
 [MIT](LICENSE)
-
-[More extensions for Pi](https://github.com/Pringled/pi-extensions)
