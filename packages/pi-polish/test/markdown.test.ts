@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { getMarkdownTheme } from "@earendil-works/pi-coding-agent";
 import { getCapabilities, getOsc8LinkAtColumn, Markdown, setCapabilities } from "@earendil-works/pi-tui";
 import { plain, startPi } from "../../../test/harness.mts";
+import { patch } from "../extensions/look.ts";
 
 const TABLE = "| Model | Mean score | Notes |\n|---|---|---|\n| blink-8M | 46.71 | fast |\n| potion-base-32M | 40.35 | a larger static model |";
 const render = (md: string, width: number) => plain(new Markdown(md, 0, 0, getMarkdownTheme()).render(width));
@@ -79,4 +80,16 @@ test("code in a reply has the colors it has in an edit, except for shell command
 	for (const lang of ["python", "py"]) assert.match(draw(lang, "x = y.lower()"), /\x1b\[38;2;230;230;160mlower/);
 	assert.ok(draw("bash", "git fetch").includes(getMarkdownTheme().highlightCode!("git fetch", "bash")[0]));
 	await pi.dispose();
+});
+
+test("after a reload, the new version of a replaced method takes the place of the last one", () => {
+	class Row {
+		draw() {
+			return "row";
+		}
+	}
+	for (const mark of ["●", "❯"]) patch(Row.prototype, "draw", (original) => function (this: any) {
+		return `${mark} ${original.call(this)}`;
+	});
+	assert.equal(new Row().draw(), "❯ row");
 });

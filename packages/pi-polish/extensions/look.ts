@@ -2,12 +2,27 @@ import { basename } from "node:path";
 import { type ExtensionAPI, keyText, VERSION } from "@earendil-works/pi-coding-agent";
 import { type Color, colorToOkhsl, foregroundAnsi, mixColors, okhslColor, parseColor, stripTerminalSequences, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 
-// The UI theme, kept globally: after /reload the prototypes are still patched by the first load, which reads it from here
+// The UI theme, kept globally since Pi loads each of these files on its own
 const themeKey = Symbol.for("pi-polish.markdownTheme");
 export const currentTheme = (): any => (globalThis as any)[themeKey];
 export const keepTheme = (theme: unknown) => {
 	(globalThis as any)[themeKey] = theme;
 };
+
+/** Replaces a method of one of Pi's components. After /reload the new version takes the place of the last one. */
+export function patch(proto: any, method: string, make: (original: any) => any): void {
+	// pi-polish 0.3.10 and older marked what they replaced with true, and stay in place until Pi restarts
+	if (typeof proto?.[method] !== "function" || proto[method][Symbol.for("pi-polish.patched")] === true) return;
+	const key = Symbol.for(`pi-polish.patch.${method}`);
+	if (!Object.hasOwn(proto, key)) {
+		const slot = { original: proto[method], current: undefined as any };
+		proto[key] = slot;
+		proto[method] = function (this: any, ...args: any[]) {
+			return slot.current.apply(this, args);
+		};
+	}
+	proto[key].current = make(proto[key].original);
+}
 
 // Mixed as RGB, since going around the color wheel (oklch) gives other hues on the way to a grey. Only the logo wants those
 const FG_END = "\x1b[39m";
