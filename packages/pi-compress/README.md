@@ -1,6 +1,6 @@
 # pi-compress
 
-Background compaction for [Pi](https://pi.dev). Pi writes the summary while you keep working and can look up details the summary left out.
+Background compaction for [Pi](https://pi.dev), so you can keep working without waiting for a summary. Pi can look up details the summary left out.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Pringled/pi-extensions/main/assets/images/pi-compress-dark.gif">

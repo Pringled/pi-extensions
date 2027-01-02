@@ -1,6 +1,6 @@
 # pi-memo
 
-[Pi](https://pi.dev) remembers your corrections, preferences and project details across sessions. It stores them in plain Markdown files, without a database or embeddings.
+Lets [Pi](https://pi.dev) remember your corrections, preferences and project details across sessions. It stores them in plain Markdown files, without a database or embeddings.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Pringled/pi-extensions/main/assets/images/pi-memo-dark.gif">
@@ -13,7 +13,7 @@ pi install npm:pi-memo
 
 ## Usage
 
-There's nothing to set up. Tell Pi to run Python through `uv run` instead of calling `python` or `pip` directly. When Pi saves that preference, you'll see:
+There's nothing to set up. For example, tell Pi to run Python through `uv run` instead of calling `python` or `pip` directly. When Pi saves that preference, you'll see:
 
 ```
 Remembered  Run Python with uv run

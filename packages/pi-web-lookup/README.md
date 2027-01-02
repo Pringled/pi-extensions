@@ -1,6 +1,6 @@
 # pi-web-lookup
 
-Look up docs, prices, papers and code with [Pi](https://pi.dev) without an API key. Pi fetches pages directly rather than running a general web search.
+Lets [Pi](https://pi.dev) look up docs, prices, papers and code without an API key. Pi fetches pages directly rather than running a general web search.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Pringled/pi-extensions/main/assets/images/pi-web-lookup-dark.gif">
