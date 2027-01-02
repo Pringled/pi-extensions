@@ -255,7 +255,7 @@ export default function (pi: ExtensionAPI) {
 		const last = parts[parts.length - 1];
 		// A long file takes a while to come in, before the tool itself starts
 		const isFile = last?.name === "write" || last?.name === "edit";
-		phase = last?.type === "text" ? "Responding" : last?.type === "toolCall" ? (isFile ? PHASES[last.name] : "Preparing a tool call") : "Thinking";
+		phase = last?.type === "text" ? "Responding" : isFile ? PHASES[last.name] : "Thinking";
 		streamed = parts.reduce((n: number, c: any) => n + sizeOf(c.text ?? c.thinking ?? c.arguments), 0);
 		if (shown !== phase) show(ctx);
 	});

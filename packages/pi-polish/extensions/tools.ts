@@ -116,6 +116,7 @@ interface Member {
 	toolName: string;
 	args: any;
 	label: string;
+	started: number;
 	done: boolean;
 	error: boolean;
 	// By the user, with escape
@@ -980,7 +981,7 @@ export default async function (pi: ExtensionAPI) {
 	const assign = (id: string, toolName: string, args: unknown, done = false, error = false, result?: Result): Group => {
 		current ??= { members: [], started: Date.now() };
 		const kind = memberKind(toolName, args);
-		current.members.push({ id, kind, toolName, args, label: label(toolName, args, cwd), done, error: error && !wasStopped(result) && !foundNothing(kind, result), stopped: error && wasStopped(result), result });
+		current.members.push({ id, kind, toolName, args, label: label(toolName, args, cwd), started: Date.now(), done, error: error && !wasStopped(result) && !foundNothing(kind, result), stopped: error && wasStopped(result), result });
 		if (!done) current.ended = undefined;
 		groupOf.set(id, current);
 		addWork(id).groups.add(current);
@@ -1174,8 +1175,10 @@ export default async function (pi: ExtensionAPI) {
 			return clickable(group, tree(group, theme, members), context.expanded);
 		}
 
-		if (groupState(group).running) {
-			const active = [...group.members].reverse().find((m) => !m.done) ?? group.members[group.members.length - 1];
+		const { running } = groupState(group);
+		// A quick call only gets its one grey row: with the lines below it, it would flash by
+		const active = [...group.members].reverse().find((m) => !m.done && Date.now() - m.started >= 1000);
+		if (active) {
 			// pi-background marks commands that its shortcut (ctrl+b unless set otherwise) can move to the background
 			const moveKey = (globalThis as any)[Symbol.for("pi-background.moveKey")]?.() ?? "ctrl+b";
 			const movable = (globalThis as any)[Symbol.for("pi-background.movable")]?.has(active.id) ? [theme.fg("muted", `  (${moveKey} to run in background)`)] : [];
@@ -1183,7 +1186,7 @@ export default async function (pi: ExtensionAPI) {
 			return { invalidate() {}, render: (width) => [spread(groupHead(group, theme), took(group, theme), width), ...below.map((l) => truncateToWidth(l, width, theme.fg("muted", "…")))] };
 		}
 		// Always the summary, even for one call ("Ran 1 shell command"), like Claude Code; a click or ctrl+o shows each one
-		const text = summary(group, false);
+		const text = `${summary(group, running)}${running ? "…" : ""}`;
 		return clickable(group, { invalidate() {}, render: (width) => [spread(`  ${theme.fg("muted", text)}` + failNote(theme, failText(group)) + stopNote(theme, group), "", width)] }, context.expanded);
 	};
 

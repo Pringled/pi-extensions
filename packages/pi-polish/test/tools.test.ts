@@ -140,6 +140,22 @@ test("a call that joins a finished group keeps its time counting", async (t) => 
 	await pi.dispose();
 });
 
+test("a command only gets its own line below the row once it has run for a second", async (t) => {
+	const pi = await startPi({ extensions });
+	// pi-polish redraws once right after the start
+	await new Promise((resolve) => setTimeout(resolve, 0));
+	await pi.runner.emit({ type: "tool_execution_start", toolCallId: "b1", toolName: "bash", args: { command: "make" } } as any);
+	const shown = () => plain(row(pi, "bash", "b1", { command: "make" }).render(80)).map((line) => line.trimEnd());
+	assert.deepEqual(shown(), ["  Running 1 shell command…"]);
+	const later = Date.now() + 1000;
+	t.mock.method(Date, "now", () => later);
+	// A quick call next to it doesn't take its place
+	await pi.runner.emit({ type: "tool_execution_start", toolCallId: "b2", toolName: "bash", args: { command: "ls" } } as any);
+	assert.deepEqual(shown().slice(1), ["  $ make"]);
+	for (const toolCallId of ["b1", "b2"]) await pi.runner.emit({ type: "tool_execution_end", toolCallId, toolName: "bash", result: { content: [] }, isError: false } as any);
+	await pi.dispose();
+});
+
 test("a call that's stopped with escape isn't a failure, and a failed edit says why, and stands out once opened", async () => {
 	const pi = await startPi({ extensions, mode: "print" });
 	const shows = (tool: string, text: string, expanded = false) => {
