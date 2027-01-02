@@ -16,7 +16,7 @@ function row(pi: Pi, name: string, id: string, args: unknown, expanded = false) 
 }
 const click = (component: any) => component.handleMouse({ type: "click", button: "left", x: 0, y: 0 });
 
-test("the summary row names the job it started, and opens a JSON answer as readable lines", async () => {
+test("the summary row names the job it started and, once opened, what failed, and opens a JSON answer as readable lines", async () => {
 	const pi = await startPi({ extensions });
 	await new Promise((resolve) => setTimeout(resolve, 0));
 	const run = async (id: string, toolName: string, args: unknown, text: string, isError = false) => {
@@ -27,52 +27,32 @@ test("the summary row names the job it started, and opens a JSON answer as reada
 	await run("m1", "mcp__code__find", { query: "q" }, JSON.stringify({ code: 'say("a")\n\tb' }));
 	await run("j1", "bg_run", { command: "make" }, "Started bg7");
 	const shown = (expanded: boolean) => plain(row(pi, "bash", "b1", { command: "false" }, expanded).render(120));
+	const head = "● Ran 1 shell command, called 1 MCP tool, started bg7 · 1 shell command failed";
 	assert.deepEqual(shown(false), ["  Ran 1 shell command, called 1 MCP tool, started bg7"]);
+	assert.ok(shown(true)[0].startsWith(head));
 	assert.deepEqual(shown(true).slice(4, 9), ['  │   {', '  │     "code": "say("a")', '  │         b"', "  │   }", "  └ $ make"]);
 	await run("m2", "mcp__code__find", { query: "q" }, '{"id": 9007199254740993}');
 	assert.match(shown(true).join(), /: 9007199254740993\}/);
 	await pi.dispose();
 });
 
-test("a shell command that only searches counts as a search, finding nothing isn't a failure, and a failure says why", async () => {
+test("a shell command that only searches counts as a search, and finding nothing isn't a failure", async () => {
 	const pi = await startPi({ extensions });
 	await new Promise((resolve) => setTimeout(resolve, 0));
 	const nothing = "(no output)\n\nCommand exited with code 1";
-	for (const [command, text, ...expected] of [
+	for (const [command, text, expected] of [
 		["rg -n 'a|b; c' src", nothing, "  Searched for 1 pattern"],
 		["cd src && grep -rn x . 2>/dev/null | head -5", nothing, "  Searched for 1 pattern"],
-		["rg x nowhere", "rg: nowhere: No such file\n\nCommand exited with code 2", "● Searched for 1 pattern", "  $ rg x nowhere · exited with code 2"],
-		["rg x src && make", nothing, "● Ran 1 shell command", "  $ rg x src && make · exited with code 1"],
-		['rg "$(make)" src', nothing, "● Ran 1 shell command", '  $ rg "$(make)" src · exited with code 1'],
-		["pytest", "E   assert 1 == 2\nFAILED tests/a/test_b.py::test_c - assert 1 == 2\n1 failed\n\nCommand exited with code 1", "● Ran 1 shell command", "  $ pytest · FAILED test_c - assert 1 == 2"],
-	] as [string, string, ...string[]][]) {
+		["rg x nowhere", "rg: nowhere: No such file\n\nCommand exited with code 2", "● Searched for 1 pattern · 1 failed"],
+		["rg x src && make", nothing, "● Ran 1 shell command · 1 failed"],
+		['rg "$(make)" src', nothing, "● Ran 1 shell command · 1 failed"],
+		["test -f a", nothing, "● Ran 1 shell command · 1 failed"],
+	]) {
 		await pi.runner.emit({ type: "agent_start" });
 		await pi.runner.emit({ type: "tool_execution_start", toolCallId: command, toolName: "bash", args: { command } } as any);
 		await pi.runner.emit({ type: "tool_execution_end", toolCallId: command, toolName: "bash", result: { content: [{ type: "text", text }] }, isError: true } as any);
-		await pi.runner.emit({ type: "agent_end", messages: [] });
-		assert.deepEqual(plain(row(pi, "bash", command, { command }).render(80)), expected);
+		assert.equal(plain(row(pi, "bash", command, { command }, true).render(80))[0].replace(/ +\d+s$/, ""), expected);
 	}
-	await pi.dispose();
-});
-
-test("a failure stands out only when it's the last call of a finished run", async () => {
-	const pi = await startPi({ extensions });
-	await new Promise((resolve) => setTimeout(resolve, 0));
-	const run = async (id: string, isError: boolean) => {
-		await pi.runner.emit({ type: "tool_execution_start", toolCallId: id, toolName: "bash", args: { command: "make" } } as any);
-		await pi.runner.emit({ type: "tool_execution_end", toolCallId: id, toolName: "bash", result: { content: [{ type: "text", text: isError ? "TypeError: x is undefined" : "fine" }] }, isError } as any);
-	};
-	const shows = () => plain(row(pi, "bash", "a", { command: "make" }).render(80));
-	await pi.runner.emit({ type: "agent_start" });
-	await run("a", true);
-	assert.deepEqual(shows(), ["  Ran 1 shell command"]);
-	await run("b", false);
-	await pi.runner.emit({ type: "agent_end", messages: [] });
-	assert.deepEqual(shows(), ["  Ran 2 shell commands"]);
-	await pi.runner.emit({ type: "agent_start" });
-	await run("a", true);
-	await pi.runner.emit({ type: "agent_end", messages: [] });
-	assert.deepEqual(shows(), ["● Ran 1 shell command", "  $ make · TypeError: x is undefined"]);
 	await pi.dispose();
 });
 
@@ -158,20 +138,18 @@ test("a call that joins a finished group keeps its time counting", async (t) => 
 	await pi.dispose();
 });
 
-test("a call that's stopped with escape isn't a failure, and a failed edit says why if nothing came after it", async () => {
+test("a call that's stopped with escape isn't a failure, and a failed edit says why once opened", async () => {
 	const pi = await startPi({ extensions, mode: "print" });
-	const shows = (tool: string, text: string) => {
-		const context = { toolCallId: "s1", args: { path: "a.py" }, expanded: false, isError: true, isPartial: false, executionStarted: true, cwd: pi.cwd, state: {}, invalidate() {} } as any;
+	const shows = (tool: string, text: string, expanded = false) => {
+		const context = { toolCallId: "s1", args: { path: "a.py" }, expanded, isError: true, isPartial: false, executionStarted: true, cwd: pi.cwd, state: {}, invalidate() {} } as any;
 		const renderers = pi.runner.resolveToolRenderers(tool, () => undefined)!;
 		const header = renderers.renderCall!(context.args, theme, context);
-		const body = renderers.renderResult!({ content: [{ type: "text", text }] } as any, { expanded: false, isPartial: false }, theme, context).render(60);
+		const body = renderers.renderResult!({ content: [{ type: "text", text }] } as any, { expanded, isPartial: false }, theme, context).render(60);
 		return [...plain(header.render(60)), ...plain(body)].map((line) => line.trimEnd());
 	};
 	assert.deepEqual(shows("write", "Operation aborted"), ["  Stopped writing a.py"]);
 	assert.deepEqual(shows("edit", "Text not found"), ["  Couldn't edit a.py"]);
-	await pi.runner.emit({ type: "tool_execution_start", toolCallId: "s1", toolName: "edit", args: { path: "a.py" } } as any);
-	await pi.runner.emit({ type: "agent_end", messages: [] });
-	assert.deepEqual(shows("edit", "Text not found"), ["● Couldn't edit a.py", "  └ Text not found"]);
+	assert.deepEqual(shows("edit", "Text not found", true), ["● Couldn't edit a.py", "  └ Text not found"]);
 	await pi.dispose();
 });
 
@@ -187,26 +165,22 @@ test("a shell command that's stopped with escape is dim", async () => {
 	await pi.dispose();
 });
 
-test("a click on the error opens only the calls that failed, and one on the rest of the line all of them", async () => {
-	const calls = ["echo one", "echo two", "echo oops; exit 1"].map((command, i) => fauxToolCall("bash", { command }, { id: `b${i}` }));
+test("a click on the failed count opens only the calls that failed, and one on the rest of the line all of them", async () => {
+	const calls = ["echo one", "echo oops; exit 1", "echo two"].map((command, i) => fauxToolCall("bash", { command }, { id: `b${i}` }));
 	const pi = await startPi({ extensions, replies: [fauxAssistantMessage(calls), fauxAssistantMessage("Done.")] });
 	await pi.session.prompt("run them");
 	const first = () => row(pi, "bash", "b0", calls[0].arguments);
-	const shows = () => plain(first().render(80)).filter((line) => /[├└].*\$ /.test(line)).map((line) => line.split("$ ")[1]);
-	const head = "● Ran 3 shell commands";
+	const shows = () => plain(first().render(80)).filter((line) => line.includes("$ ")).map((line) => line.split("$ ")[1]);
+	const head = "● Ran 3 shell commands · 1 failed";
 	const clickAt = (x: number, y = 0) => (first() as any).handleMouse({ type: "click", button: "left", x, y });
-	const [failed, rest] = [head.length + 3, 5];
-	const all = ["echo one", "echo two", "echo oops; exit 1"];
+	const [failed, rest] = [head.indexOf("1 failed"), 5];
+	const all = ["echo one", "echo oops; exit 1", "echo two"];
 
-	assert.deepEqual(plain(first().render(80)), [head, "  $ echo oops; exit 1 · exited with code 1"]);
-	for (const [x, y, shown] of [[rest, 0, all], [failed, 0, [all[2]]], [failed, 0, []], [rest, 1, [all[2]]], [rest, 0, all], [rest, 0, []]] as const) {
-		clickAt(x, y);
+	assert.deepEqual(plain(first().render(80)), ["  Ran 3 shell commands"]);
+	for (const [x, shown] of [[rest, all], [failed, [all[1]]], [failed, []], [rest, all], [rest, []]] as const) {
+		clickAt(x);
 		assert.deepEqual(shows(), shown);
 	}
-	// The next run moves on from it
-	pi.faux.setResponses([fauxAssistantMessage("Hi.")]);
-	await pi.session.prompt("thanks");
-	assert.deepEqual(plain(first().render(80)), ["  Ran 3 shell commands"]);
 	await pi.dispose();
 });
 

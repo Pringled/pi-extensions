@@ -4,7 +4,6 @@ import { relative, resolve, sep } from "node:path";
 import {
 	getLanguageFromPath,
 	highlightCode,
-	keyText,
 	Theme,
 	type ExtensionAPI,
 	type ToolRenderers,
@@ -252,7 +251,7 @@ function clip(lines: string[]): [shown: string, more: string] {
 }
 
 const groupState = (group: Group) => ({ running: group.members.some((m) => !m.done), failed: group.members.filter((m) => m.error).length });
-// Only failures get a dot, so they stand out while scrolling
+// Only failures get a dot, and only in opened rows: Pi fixes most itself, and its reply says what's still wrong
 const failMark = (theme: any, failed: unknown) => (failed ? theme.fg("error", "● ") : "  ");
 const failNote = (theme: any, text: string) => (text ? theme.fg("dim", " · ") + theme.bold(theme.fg("error", text)) : "");
 /** How many calls failed, and which when the group has other kinds too: "1 failed", "2 shell commands failed". */
@@ -261,17 +260,6 @@ function failText({ members }: Group): string {
 	const [, , one, many] = VERBS[failed[0]?.kind ?? "bash"];
 	const isMixed = members.some((m) => m.kind !== failed[0]?.kind) && failed.every((m) => m.kind === failed[0].kind);
 	return failed.length ? `${failed.length}${isMixed ? ` ${failed.length === 1 ? one : many}` : ""} failed` : "";
-}
-
-/** What a line of output starts with when it says what went wrong, such as "TypeError:" or "FAILED". */
-const ERROR = /^(?:[\w.]*(?:Error|Exception)|error(?:\[\w+\])?|ERROR|FAILED|fatal|panic)\b:?(?=[^:]{0,40}:?\s\S)/;
-
-/** The line of a failed call's output that says what went wrong, or else its last one, such as "exited with code 2". */
-function reason(result: Result): string {
-	const lines = stripTerminalSequences(resultText(result)).split("\n").map((line) => line.replace(/^E\s+/, "").replace(/[\x00-\x1f\x7f]/g, " ").trim()).filter(Boolean);
-	const error = lines.filter((line) => ERROR.test(line) && !/^error:? command exited/i.test(line)).at(-1);
-	// The test's name says more than its path, and Node's error codes only repeat the error's name
-	return (error ?? lines.at(-1) ?? "").replace(/^FAILED \S*::/, "FAILED ").replace(/^(\w+) \[ERR_\w+\]/, "$1").replace(/^Command exited/, "exited");
 }
 
 /** Whether a call ended because the user pressed escape, which Pi reports as an error. */
@@ -940,12 +928,10 @@ const changeCount = (theme: any, lines: string[]): string =>
 
 const isFileTool = (toolName: string) => toolName === "edit" || toolName === "write";
 
-function errorText(theme: any, text: string, expanded: boolean): Component {
-	const lines = text.trim().split("\n");
-	const body = expanded ? lines.join("\n") : lines[0] + (lines.length > 1 ? theme.fg("dim", `  (${keyText("app.tools.expand")} details)`) : "");
+function errorText(theme: any, text: string): Component {
 	return {
 		invalidate() {},
-		render: (width: number) => wrapTextWithAnsi(theme.fg("error", body), Math.max(1, width - 4)).map((line, i) => (i === 0 ? theme.fg("error", "  └ ") : "    ") + line),
+		render: (width: number) => wrapTextWithAnsi(theme.fg("error", text.trim()), Math.max(1, width - 4)).map((line, i) => (i === 0 ? theme.fg("error", "  └ ") : "    ") + line),
 	};
 }
 
@@ -993,7 +979,6 @@ export default async function (pi: ExtensionAPI) {
 		if (!done) current.ended = undefined;
 		groupOf.set(id, current);
 		addWork(id).groups.add(current);
-		lastCall = id;
 		return current;
 	};
 
@@ -1003,17 +988,9 @@ export default async function (pi: ExtensionAPI) {
 		workOf.set(id, work);
 		return work;
 	};
-	// Agents fix most failures themselves, so only one in the last call of a finished run stands out, until the next run
-	let lastCall: string | undefined;
-	let openCall: string | undefined;
-	const setOpenCall = (id: string | undefined) => {
-		const changed = [openCall, id];
-		openCall = id;
-		for (const call of changed) if (call) rowInvalidate.get(groupOf.get(call)?.members[0].id ?? call)?.();
-	};
 	const redraw = (earlier: Work) => earlier.ids.forEach((id) => rowInvalidate.get(id)?.());
 	const foldEarlier = () => {
-		work = lastCall = undefined;
+		work = undefined;
 		if (!foldsEarlier) return;
 		for (const earlier of new Set(workOf.values())) {
 			if (earlier.isEarlier) continue;
@@ -1026,7 +1003,7 @@ export default async function (pi: ExtensionAPI) {
 		for (const g of new Set(groupOf.values())) if (g.timer) clearInterval(g.timer);
 		groupOf.clear();
 		workOf.clear();
-		current = work = lastCall = openCall = undefined;
+		current = work = undefined;
 		ready = false;
 	};
 
@@ -1065,16 +1042,11 @@ export default async function (pi: ExtensionAPI) {
 				// pi-tasklist's todo calls neither join nor end a group
 				else if (isFileTool(part.name)) {
 					current = undefined;
-					lastCall = part.id;
 					addWork(part.id).files.push({ id: part.id, toolName: part.name, args: part.arguments, result, isError: result?.isError });
-				} else if (part.name !== "todo") {
-					lastCall = part.id;
-					current = work = undefined;
-				}
+				} else if (part.name !== "todo") current = work = undefined;
 			}
 		}
 		current = work = undefined;
-		openCall = lastCall;
 		ready = true;
 		for (const invalidate of rowInvalidate.values()) invalidate();
 		// History rows were drawn before they were grouped; a full redraw clears their stale lines
@@ -1092,7 +1064,6 @@ export default async function (pi: ExtensionAPI) {
 	pi.on("agent_start", async () => {
 		live = true;
 		current = work = undefined;
-		setOpenCall(undefined);
 	});
 	// Not for a message that steers a run, since its own changes are still the latest, nor when a job's report starts one
 	pi.on("before_agent_start", async (event) => {
@@ -1101,7 +1072,6 @@ export default async function (pi: ExtensionAPI) {
 	pi.on("agent_end", async () => {
 		live = false;
 		current = undefined;
-		setOpenCall(lastCall);
 	});
 	pi.on("message_end", async (event) => {
 		const msg = event.message as any;
@@ -1110,7 +1080,6 @@ export default async function (pi: ExtensionAPI) {
 	pi.on("tool_execution_start", async (event) => {
 		// Calls a codemode script makes show inside its own row, so they don't join or end a group
 		if (event.parentToolCallId || event.toolName === "todo") return;
-		lastCall = event.toolCallId;
 		if (!kindOf(event.toolName)) {
 			current = undefined;
 			if (isFileTool(event.toolName)) addWork(event.toolCallId).files.push({ id: event.toolCallId, toolName: event.toolName, args: event.args });
@@ -1210,20 +1179,7 @@ export default async function (pi: ExtensionAPI) {
 		}
 		// Always the summary, even for one call ("Ran 1 shell command"), like Claude Code; a click or ctrl+o shows each one
 		const text = summary(group, false);
-		const last = group.members.find((m) => m.id === openCall && m.error);
-		const why = last?.result ? reason(last.result) : "";
-		const kind = ERROR.exec(why)?.[0] ?? "";
-		const more = theme.fg("muted", "…");
-		return clickable(group, {
-			invalidate() {},
-			render(width) {
-				const line = spread(failMark(theme, last) + theme.fg("dim", text) + stopNote(theme, group), "", width);
-				if (!last) return [line];
-				// A long command leaves room for what went wrong
-				const name = truncateToWidth(theme.fg("muted", `  ${last.kind === "fetch" ? page(last.args?.url) : last.label}`), Math.max(Math.floor(width / 3), width - visibleWidth(why) - 3), more);
-				return [line, truncateToWidth(name + (why && theme.fg("dim", " · ") + theme.fg("error", kind) + theme.fg("text", why.slice(kind.length))), width, more)];
-			},
-		}, context.expanded);
+		return clickable(group, { invalidate() {}, render: (width) => [spread(`  ${theme.fg("dim", text)}` + stopNote(theme, group), "", width)] }, context.expanded);
 	};
 
 	/** Whether a group shows as a tree: ctrl+o's state, unless a click changed it since ctrl+o was last toggled. */
@@ -1237,7 +1193,7 @@ export default async function (pi: ExtensionAPI) {
 	const clickable = (group: Group, row: Component, expanded?: boolean): Component =>
 		new MouseRegion(row, (event) => {
 			if (event.type !== "click" || event.button !== "left") return undefined;
-			const failedOnly = shown(group, expanded) ? onFailed(group, event) : event.y === 1;
+			const failedOnly = shown(group, expanded) && onFailed(group, event);
 			// A click on the other part of the line switches between all calls and the failed ones
 			group.open = !shown(group, expanded) || (event.y === 0 && failedOnly !== showsFailed(group, expanded));
 			group.failedOnly = failedOnly;
@@ -1307,7 +1263,7 @@ export default async function (pi: ExtensionAPI) {
 			const [body, more] = lines ? clip(lines) : [];
 			const text = lines ? `${prefix}${body}${more && `\n${more}`}` : truncateToWidth(label(toolName, args, cwd), 400);
 			const done = finished(context);
-			const mark = failMark(theme, context.isError);
+			const mark = failMark(theme, context.isError && context.expanded);
 			// Wrapped lines continue under the text, past the dot, instead of at the left edge
 			return {
 				invalidate() {},
@@ -1360,7 +1316,7 @@ export default async function (pi: ExtensionAPI) {
 			return { invalidate() {}, render(width) {
 				const failed = context.isError && !state.stopped;
 				const verb = state.stopped ? `Stopped ${active.toLowerCase()}` : failed ? `Couldn't ${active === "Editing" ? "edit" : "write"}` : state.changes === undefined ? active : state.isRewrite ? "Rewrote" : done;
-				const [head, tail] = [`${failMark(theme, failed && context.toolCallId === openCall)}${theme.fg("dim", verb)} `, `  ${state.changes ?? ""}`];
+				const [head, tail] = [`${failMark(theme, failed && context.expanded)}${theme.fg("dim", verb)} `, `  ${state.changes ?? ""}`];
 				return [truncateToWidth(head + fileName(theme, context.expanded ? shortPath(args?.path, cwd) : withoutMiddle(shortPath(args?.path, cwd)), width - visibleWidth(head + tail)) + tail, width)];
 			} };
 		},
@@ -1371,7 +1327,7 @@ export default async function (pi: ExtensionAPI) {
 			const { state } = context as any;
 			state.stopped = context.isError && wasStopped(result as Result);
 			if (state.stopped) return empty();
-			if (context.isError) return expanded || context.toolCallId === openCall ? errorText(theme, resultText(result as Result), expanded) : empty();
+			if (context.isError) return expanded ? errorText(theme, resultText(result as Result)) : empty();
 			const args = context.args as any;
 			// A file that was written over shows what changed, or what's in it now if little is left of the old one
 			state.isRewrite = isNew && typeof (result as any).details?.diff === "string";
@@ -1412,8 +1368,7 @@ export default async function (pi: ExtensionAPI) {
 	const otherTool = (toolName: string, own: ToolRenderers): ToolRenderers => ({
 		renderShell: "self",
 		renderCall(args: any, theme, context) {
-			rowInvalidate.set(context.toolCallId, context.invalidate);
-			const mark = failMark(theme, context.isError && context.toolCallId === openCall);
+			const mark = failMark(theme, context.isError && context.expanded);
 			const first = firstString(args);
 			const fallback = () => new Text(theme.fg("toolTitle", theme.bold(toolName)) + (first ? theme.fg("dim", ` ${first.split("\n")[0]}`) : ""), 0, 0);
 			return frame(own.renderCall ? own.renderCall(args, theme, unframed(context)) : fallback(), mark);
