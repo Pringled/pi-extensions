@@ -249,7 +249,7 @@ function clip(lines: string[]): [shown: string, more: string] {
 const groupState = (group: Group) => ({ running: group.members.some((m) => !m.done), failed: group.members.filter((m) => m.error).length });
 // Only failures get a dot, and only in opened rows, since Pi usually fixes them itself
 const failMark = (theme: any, failed: unknown) => (failed ? theme.fg("error", "● ") : "  ");
-const failNote = (theme: any, text: string, open = false) => (text ? theme.fg("dim", " · ") + (open ? theme.bold(theme.fg("error", text)) : theme.fg("dim", text)) : "");
+const failNote = (theme: any, text: string, open = false) => (text ? theme.fg("muted", " · ") + (open ? theme.bold(theme.fg("error", text)) : theme.fg("muted", text)) : "");
 /** How many calls failed: "1 failed". */
 function failText({ members }: Group): string {
 	const failed = members.filter((m) => m.error).length;
@@ -258,7 +258,7 @@ function failText({ members }: Group): string {
 
 /** Whether a call ended because the user pressed escape, which Pi reports as an error. */
 const wasStopped = (result?: Result) => /(?:^|\n)(?:Operation|Command) aborted$/.test(result ? resultText(result).trimEnd() : "");
-const stopNote = (theme: any, group: Group) => (group.members.some((m) => m.stopped) ? theme.fg("dim", " · stopped") : "");
+const stopNote = (theme: any, group: Group) => (group.members.some((m) => m.stopped) ? theme.fg("muted", " · stopped") : "");
 
 const seconds = (group: Group) => Math.round(((group.ended ?? Date.now()) - group.started) / 1000);
 
@@ -402,10 +402,13 @@ function pythonModules(code: string, path: string): Set<string> {
 	return names;
 }
 
-/** Highlights code with Shiki when the file type is covered; undefined lets pi's own highlighter take over. */
-function shikiLines(code: string, path: string, palette: Palette): string[] | undefined {
+function langOf(path: string): string | undefined {
 	const name = path.split("/").pop() ?? "";
-	const lang = FILE_TO_LANG[name] ?? EXT_TO_LANG[name.split(".").pop()?.toLowerCase() ?? ""];
+	return FILE_TO_LANG[name] ?? EXT_TO_LANG[name.split(".").pop()?.toLowerCase() ?? ""];
+}
+
+/** Highlights code with Shiki when the file type is covered; undefined lets pi's own highlighter take over. */
+function shikiLines(code: string, path: string, palette: Palette, lang = langOf(path)): string[] | undefined {
 	if (!lang || !shiki) return undefined;
 	try {
 		const paint = (hex: string, text: string, italic = false) => {
@@ -924,7 +927,7 @@ const isFileTool = (toolName: string) => toolName === "edit" || toolName === "wr
 function errorText(theme: any, text: string, expanded: boolean): Component {
 	const lines = text.trim().split("\n");
 	const body = expanded ? lines.join("\n") : lines[0] + (lines.length > 1 ? `  (${keyText("app.tools.expand")} details)` : "");
-	const color = expanded ? "error" : "dim";
+	const color = expanded ? "error" : "muted";
 	return {
 		invalidate() {},
 		render: (width: number) => wrapTextWithAnsi(theme.fg(color, body), Math.max(1, width - 4)).map((line, i) => (i === 0 ? theme.fg(color, "  └ ") : "    ") + line),
@@ -942,6 +945,12 @@ export default async function (pi: ExtensionAPI) {
 	(globalThis as any)[Symbol.for("pi-polish.showsMoveHint")] = true;
 	// Lets pi-checkpoints draw its diffs the way edits look here
 	(globalThis as any)[Symbol.for("pi-polish.diff")] = (lines: string[], theme: any, path: string, isNew: boolean) => new DiffView(lines, theme, path, isNew);
+	// Gives code in replies the colors it has in edits. Shell commands would turn almost fully orange, and diffs lose their green and red
+	(globalThis as any)[Symbol.for("pi-polish.code")] = (code: string, name: string, theme: any) => {
+		const lang = EXT_TO_LANG[name.toLowerCase()] ?? name.toLowerCase();
+		const isCovered = shiki?.getLoadedLanguages().includes(lang) && !["bash", "shell", "shellscript", "diff"].includes(lang);
+		return isCovered ? shikiLines(code, "", paletteFor(theme), lang) : undefined;
+	};
 	const cwd = process.cwd();
 	const groupOf = new Map<string, Group>();
 	const rowInvalidate = new Map<string, () => void>();
@@ -1175,7 +1184,7 @@ export default async function (pi: ExtensionAPI) {
 		}
 		// Always the summary, even for one call ("Ran 1 shell command"), like Claude Code; a click or ctrl+o shows each one
 		const text = summary(group, false);
-		return clickable(group, { invalidate() {}, render: (width) => [spread(`  ${theme.fg("dim", text)}` + failNote(theme, failText(group)) + stopNote(theme, group), "", width)] }, context.expanded);
+		return clickable(group, { invalidate() {}, render: (width) => [spread(`  ${theme.fg("muted", text)}` + failNote(theme, failText(group)) + stopNote(theme, group), "", width)] }, context.expanded);
 	};
 
 	/** Whether a group shows as a tree: ctrl+o's state, unless a click changed it since ctrl+o was last toggled. */
@@ -1211,7 +1220,7 @@ export default async function (pi: ExtensionAPI) {
 		const numbers = changeCount(theme, changed.flatMap((file) => (hasDiff(file) ? editLines(file.result) : newLines(file.args))));
 		const name = paths.size === 1 ? withoutMiddle(shortPath([...paths][0], cwd)) : `${paths.size} files`;
 		const calls = summary({ members: [...earlier.groups].flatMap((group) => group.members), started: 0 }, false);
-		return theme.fg("dim", `${isNew ? "Wrote" : "Edited"} ${name}`) + (numbers && ` ${numbers}`) + (calls && theme.fg("dim", `, ${calls.charAt(0).toLowerCase()}${calls.slice(1)}`));
+		return theme.fg("muted", `${isNew ? "Wrote" : "Edited"} ${name}`) + (numbers && ` ${numbers}`) + (calls && theme.fg("muted", `, ${calls.charAt(0).toLowerCase()}${calls.slice(1)}`));
 	};
 	/** Draws one line for an earlier turn's work in place of its first row, and none of the others until it's opened. */
 	const folded = (own: ToolRenderers): ToolRenderers => ({
@@ -1224,7 +1233,7 @@ export default async function (pi: ExtensionAPI) {
 			const open = shown(earlier, allOpen());
 			if (earlier.ids[0] !== context.toolCallId) return open ? row() : empty();
 			const text = workSummary(earlier, theme);
-			const line = { invalidate() {}, render: (width: number) => [truncateToWidth(`${theme.fg("dim", open ? "▾" : "▸")} ${text}`, width, "…")] };
+			const line = { invalidate() {}, render: (width: number) => [truncateToWidth(`${theme.fg("muted", open ? "▾" : "▸")} ${text}`, width, "…")] };
 			const box = new Container();
 			box.addChild(new MouseRegion(line, (event) => {
 				if (event.type !== "click" || event.button !== "left") return undefined;
@@ -1313,7 +1322,7 @@ export default async function (pi: ExtensionAPI) {
 			return { invalidate() {}, render(width) {
 				const failed = context.isError && !state.stopped;
 				const verb = state.stopped ? `Stopped ${active.toLowerCase()}` : failed ? `Couldn't ${active === "Editing" ? "edit" : "write"}` : state.changes === undefined ? active : state.isRewrite ? "Rewrote" : done;
-				const [head, tail] = [`${failMark(theme, failed && context.expanded)}${theme.fg("dim", verb)} `, `  ${state.changes ?? ""}`];
+				const [head, tail] = [`${failMark(theme, failed && context.expanded)}${theme.fg("muted", verb)} `, `  ${state.changes ?? ""}`];
 				return [truncateToWidth(head + fileName(theme, context.expanded ? shortPath(args?.path, cwd) : withoutMiddle(shortPath(args?.path, cwd)), width - visibleWidth(head + tail)) + tail, width)];
 			} };
 		},
