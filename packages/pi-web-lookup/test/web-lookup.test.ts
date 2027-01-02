@@ -7,6 +7,16 @@ import { test } from "node:test";
 import { fauxAssistantMessage, fauxToolCall, startPi } from "../../../test/harness.mts";
 
 const extensions = ["packages/pi-web-lookup/extensions/web-lookup.ts"];
+const latinPage = (head: string) => Buffer.from("<html><head>" + head + "</head><body><p>café</p></body></html>", "latin1");
+const encoded: Record<string, [string, Buffer]> = {
+	"/meta": ["text/html", latinPage('<meta charset="ISO-8859-1">')],
+	"/meta-equiv": ["text/html; charset=unknown", latinPage("<meta http-equiv='Content-Type' content='text/html; charset=windows-1252'>")],
+	"/meta-untyped": ["", latinPage("<meta charset=windows-1252>")],
+	"/meta-header": ["text/html; charset=utf-8", Buffer.from("<html><head><meta charset=windows-1252></head><body><p>café</p></body></html>")],
+	"/meta-comment": ["text/html", Buffer.from("<html><head><!-- <meta charset=windows-1252> --></head><body><p>café</p></body></html>")],
+	"/meta-text": ["text/plain", Buffer.from("<meta charset=windows-1252> café")],
+};
+
 const pages: Record<string, [string, string]> = {
 	"/page": [
 		"text/html",
@@ -29,6 +39,10 @@ const pages: Record<string, [string, string]> = {
 async function fetchPage(path: string) {
 	const server = createServer((req, res) => {
 		if (req.url === "/latin1") return res.writeHead(200, { "content-type": "text/plain; charset=ISO-8859-1" }).end(Buffer.from("café", "latin1"));
+		if (req.url && req.url in encoded) {
+			const [type, body] = encoded[req.url];
+			return res.writeHead(200, type ? { "content-type": type } : {}).end(body);
+		}
 		// Streamed without a content-length, so only counting while it downloads catches it
 		if (req.url === "/huge") {
 			res.writeHead(200, { "content-type": "text/plain" });
@@ -69,6 +83,19 @@ for (const [path, expected] of [
 ] as const) {
 	test(`${path} comes back as ${expected}`, async () => {
 		assert.match((await fetchPage(path)).text, expected);
+	});
+}
+
+for (const [path, expected] of [
+	["/meta", "café"],
+	["/meta-equiv", "café"],
+	["/meta-untyped", "café"],
+	["/meta-header", "café"],
+	["/meta-comment", "café"],
+	["/meta-text", "<meta charset=windows-1252> café"],
+] as const) {
+	test(path + " is read with the charset the server or the page declares", async () => {
+		assert.equal((await fetchPage(path)).text, expected);
 	});
 }
 
